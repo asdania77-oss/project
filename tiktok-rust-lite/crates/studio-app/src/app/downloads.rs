@@ -13,6 +13,15 @@ pub(super) struct ExtensionHub {
     pub camera_pending: bool,
     pub camera_busy: bool,
     pub wishes_busy: bool,
+    /// Installed state parallel to `engine_updater::CDN_EXTENSION_PACKS`.
+    pub packs_installed: Vec<bool>,
+    pub pack_busy: Option<String>,
+    pub pack_pending: bool,
+    pub pack_message: String,
+    pub user_exts: Vec<studio_core::extensions::InstalledExtension>,
+    pub user_busy: bool,
+    pub user_message: String,
+    pub url_input: String,
     pub message: String,
     pub restart: bool,
     cancel: Arc<AtomicBool>,
@@ -29,7 +38,31 @@ impl ExtensionHub {
             Ok(active) => hub.wishes_active = active,
             Err(err) => hub.message = err,
         }
+        hub.refresh_user_extensions(userdata);
         hub
+    }
+
+    pub fn refresh_packs(&mut self, project_root: &Path) {
+        self.packs_installed = studio_core::engine_updater::CDN_EXTENSION_PACKS
+            .iter()
+            .map(|pack| {
+                studio_core::engine_updater::is_cdn_pack_installed(project_root, pack.id)
+            })
+            .collect();
+    }
+
+    pub fn refresh_user_extensions(&mut self, userdata: &Path) {
+        self.user_exts = studio_core::extensions::list_installed_extensions(userdata);
+    }
+}
+
+fn format_pack_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.0} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
     }
 }
 
@@ -139,6 +172,96 @@ impl StudioLiteApp {
         });
     }
 
+    /// Download one optional pack from the same official TikTok CDN package
+    /// as the engine (Scene Transitions FX, Graffiti, Browser Source,
+    /// Language Pack). Verified in `studio_core::engine_updater`.
+    fn start_pack_download(&mut self, pack_id: &'static str) {
+        if self.hub.pack_busy.is_some()
+            || self.hub.camera_busy
+            || self.mobile_cast_inflight
+            || self.engine_download_inflight
+        {
+            return;
+        }
+        self.hub.pack_busy = Some(pack_id.to_string());
+        self.hub.pack_message.clear();
+        self.hub.cancel.store(false, Ordering::SeqCst);
+        let cancel = self.hub.cancel.clone();
+        let root = self.project_root.clone();
+        let tx = self.tx.clone();
+        let ctx = self.egui_ctx.clone();
+        thread::spawn(move || {
+            let result =
+                studio_core::engine_updater::install_cdn_pack(&root, pack_id, &cancel, |_| {});
+            let _ = tx.send(WorkerMsg::CdnPackInstalled {
+                pack_id: pack_id.to_string(),
+                result,
+            });
+            ctx.request_repaint();
+        });
+    }
+
+    fn start_user_url_install(&mut self) {
+        let url = self.hub.url_input.trim().to_string();
+        if url.is_empty() || self.hub.user_busy {
+            return;
+        }
+        self.hub.user_busy = true;
+        self.hub.user_message.clear();
+        self.hub.cancel.store(false, Ordering::SeqCst);
+        let cancel = self.hub.cancel.clone();
+        let userdata = self.userdata_dir();
+        let tx = self.tx.clone();
+        let ctx = self.egui_ctx.clone();
+        thread::spawn(move || {
+            let result = studio_core::extensions::install_extension_from_url(&userdata, &url, &cancel)
+                .map(|ext| ext.name);
+            let _ = tx.send(WorkerMsg::UserExtensionInstalled(result));
+            ctx.request_repaint();
+        });
+    }
+
+    fn start_user_file_install(&mut self) {
+        if self.hub.user_busy {
+            return;
+        }
+        self.hub.user_busy = true;
+        self.hub.user_message.clear();
+        let userdata = self.userdata_dir();
+        let tx = self.tx.clone();
+        let ctx = self.egui_ctx.clone();
+        thread::spawn(move || {
+            let ps_cmd = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); \
+                Add-Type -AssemblyName System.Windows.Forms; \
+                $d = New-Object System.Windows.Forms.OpenFileDialog; \
+                $d.Filter = 'Extension pack (*.zip)|*.zip|All files (*.*)|*.*'; \
+                if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.FileName) }";
+            let picked = Command::new(studio_core::engine_updater::windows_powershell_exe())
+                .args(["-NoProfile", "-NonInteractive", "-Sta", "-Command", ps_cmd])
+                .output()
+                .map_err(|err| format!("Could not open the file picker: {err}"))
+                .and_then(|out| {
+                    if !out.status.success() {
+                        return Err(format!(
+                            "File picker failed: {}",
+                            String::from_utf8_lossy(&out.stderr).trim()
+                        ));
+                    }
+                    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+                });
+            let result = match picked {
+                Ok(path) if path.is_empty() => Err("Extension install cancelled".to_string()),
+                Ok(path) => {
+                    studio_core::extensions::install_extension_from_file(&userdata, Path::new(&path))
+                        .map(|ext| ext.name)
+                }
+                Err(err) => Err(err),
+            };
+            let _ = tx.send(WorkerMsg::UserExtensionInstalled(result));
+            ctx.request_repaint();
+        });
+    }
+
     pub(super) fn ui_extension_hub(&mut self, ctx: &egui::Context) {
         if !self.hub.open {
             return;
@@ -165,6 +288,9 @@ impl StudioLiteApp {
                     .size(12.0),
                 );
                 ui.add_space(10.0);
+                egui::ScrollArea::vertical()
+                    .max_height(540.0)
+                    .show(ui, |ui| {
                 addon_card(
                     ui,
                     "Viewer Wishes",
@@ -321,18 +447,206 @@ impl StudioLiteApp {
                         }
                     },
                 );
+
+                for (idx, pack) in studio_core::engine_updater::CDN_EXTENSION_PACKS
+                    .iter()
+                    .enumerate()
+                {
+                    let active = self.hub.packs_installed.get(idx).copied().unwrap_or(false);
+                    let busy = self.hub.pack_busy.as_deref() == Some(pack.id);
+                    addon_card(ui, pack.title, pack.summary, active, false, |ui| {
+                        if busy {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(format!("Downloading {}...", pack.title));
+                                if ui.button("Cancel").clicked() {
+                                    self.hub.cancel.store(true, Ordering::SeqCst);
+                                }
+                            });
+                        } else if active {
+                            if ui
+                                .add_enabled(idle, egui::Button::new("Remove"))
+                                .on_hover_text(if pack.id == "browser-source" {
+                                    "Browser/overlay sources stop working until reinstalled."
+                                } else {
+                                    "Takes effect after restarting TikTok Rust Lite."
+                                })
+                                .clicked()
+                            {
+                                match studio_core::engine_updater::uninstall_cdn_pack(
+                                    &self.project_root,
+                                    pack.id,
+                                ) {
+                                    Ok(()) => {
+                                        let root = self.project_root.clone();
+                                        self.hub.refresh_packs(&root);
+                                        self.hub.pack_pending = true;
+                                        self.mark_scene_dirty();
+                                    }
+                                    Err(e) => self.hub.pack_message = e,
+                                }
+                            }
+                        } else if !self.engine_standalone {
+                            ui.small("Install the standalone engine first in Settings > Stream.");
+                        } else if ui
+                            .add_enabled(
+                                idle
+                                    && !self.hub.camera_busy
+                                    && !self.mobile_cast_inflight
+                                    && self.hub.pack_busy.is_none(),
+                                egui::Button::new(format!("Download {}", pack.title))
+                                    .fill(OBS_BLUE_SELECTED),
+                            )
+                            .clicked()
+                        {
+                            self.start_pack_download(pack.id);
+                        }
+                    });
+                }
+                if !self.hub.pack_message.is_empty() {
+                    ui.small(&self.hub.pack_message);
+                    ui.add_space(7.0);
+                }
+                egui::Frame::new()
+                    .fill(BG_SURFACE)
+                    .stroke(Stroke::new(1.0_f32, BORDER_CONTROL))
+                    .corner_radius(7)
+                    .inner_margin(14)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(
+                            RichText::new("Your extensions")
+                                .strong()
+                                .size(15.0)
+                                .color(TEXT_PRIMARY),
+                        );
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new(
+                                "Install asset packs (overlays, backgrounds, sounds, HTML widgets)                                  from a .zip file or an https:// link you choose. Packs are checked                                  for size and safe contents; native executables are rejected.                                  Files land in your extensions folder, ready to pick as sources.",
+                            )
+                            .size(12.0)
+                            .color(TEXT_SECONDARY),
+                        );
+                        ui.add_space(6.0);
+                        if self.hub.user_exts.is_empty() {
+                            ui.small("No extensions installed from file or URL yet.");
+                        }
+                        let user_exts = self.hub.user_exts.clone();
+                        for ext in &user_exts {
+                            ui.horizontal(|ui| {
+                                let mut title = ext.name.clone();
+                                if !ext.version.is_empty() {
+                                    title.push_str(&format!(" {}", ext.version));
+                                }
+                                ui.label(RichText::new(title).strong().size(13.0));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui
+                                        .add_enabled(idle && !self.hub.user_busy, egui::Button::new("Remove"))
+                                        .clicked()
+                                    {
+                                        match studio_core::extensions::remove_extension(
+                                            &self.userdata_dir(),
+                                            &ext.id,
+                                        ) {
+                                            Ok(()) => {
+                                                let userdata = self.userdata_dir();
+                                                self.hub.refresh_user_extensions(&userdata);
+                                                self.hub.user_message =
+                                                    format!("Removed '{}'.", ext.name);
+                                            }
+                                            Err(e) => self.hub.user_message = e,
+                                        }
+                                    }
+                                    if ext.present && ui.button("Open folder").clicked() {
+                                        let folder = studio_core::extensions::extensions_dir(
+                                            &self.userdata_dir(),
+                                        )
+                                        .join(&ext.id);
+                                        let _ = Command::new("explorer.exe").arg(folder).spawn();
+                                    }
+                                });
+                            });
+                            let mut detail = format!(
+                                "{} files \u{b7} {} \u{b7} {}",
+                                ext.file_count,
+                                format_pack_size(ext.total_bytes),
+                                ext.source
+                            );
+                            if !ext.kind.is_empty() {
+                                detail = format!("{} \u{b7} {}", ext.kind, detail);
+                            }
+                            if !ext.present {
+                                detail.push_str(" \u{b7} folder missing");
+                            }
+                            ui.small(detail);
+                            if !ext.description.is_empty() {
+                                ui.small(&ext.description);
+                            }
+                            ui.add_space(4.0);
+                        }
+                        ui.add_space(2.0);
+                        if self.hub.user_busy {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label("Installing extension...");
+                                if ui.button("Cancel").clicked() {
+                                    self.hub.cancel.store(true, Ordering::SeqCst);
+                                }
+                            });
+                        } else {
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add_enabled(
+                                        idle,
+                                        egui::Button::new("Install from .zip file...")
+                                            .fill(OBS_BLUE_SELECTED),
+                                    )
+                                    .clicked()
+                                {
+                                    self.start_user_file_install();
+                                }
+                            });
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.hub.url_input)
+                                        .hint_text("https://.../pack.zip")
+                                        .desired_width(300.0),
+                                );
+                                if ui
+                                    .add_enabled(
+                                        idle && !self.hub.url_input.trim().is_empty(),
+                                        egui::Button::new("Install from URL"),
+                                    )
+                                    .clicked()
+                                {
+                                    self.start_user_url_install();
+                                }
+                            });
+                        }
+                        if !self.hub.user_message.is_empty() {
+                            ui.add_space(4.0);
+                            ui.small(&self.hub.user_message);
+                        }
+                    });
+                ui.add_space(7.0);
+                    });
                 if !idle {
                     ui.small("Finish streaming, recording or device setup before making changes.");
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if (self.hub.mobile_pending
                         || self.hub.wishes_pending
-                        || self.hub.camera_pending)
+                        || self.hub.camera_pending
+                        || self.hub.pack_pending)
                         && ui
                             .add_enabled(
                                 idle && !self.mobile_cast_inflight
                                     && !self.hub.wishes_busy
-                                    && !self.hub.camera_busy,
+                                    && !self.hub.camera_busy
+                                    && self.hub.pack_busy.is_none()
+                                    && !self.hub.user_busy,
                                 egui::Button::new("Restart TikTok Rust Lite")
                                     .fill(OBS_BLUE_SELECTED),
                             )

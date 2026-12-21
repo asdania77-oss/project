@@ -712,6 +712,23 @@ impl Default for ObsLayer {
     }
 }
 
+/// Crop (left, top, right, bottom, in source pixels) for cursor-follow zoom.
+///
+/// The zoom window is `visible / zoom_factor` on each axis, positioned so the
+/// focus point (the cursor, in source coordinates) is its exact center:
+/// `zoom_left = focus_x - zoom_w / 2`. That position is then clamped inside
+/// the layer's existing visible region `[crop_left, source_w - crop_right]`
+/// (likewise vertically), so near an edge the window stops at the edge and
+/// the cursor sits off-center by exactly the clamped amount instead of the
+/// window showing area outside the source. Because the layer box on the
+/// canvas is unchanged, the cropped window is stretched back over the same
+/// box and the cursor lands at the center of the displayed zoom area
+/// whenever the clamp does not engage.
+///
+/// Returns `None` (caller keeps the unzoomed crop) when the focus lies
+/// outside the visible region: the cursor is over source area the user
+/// cropped away, so zooming to the clamped edge would center on a point
+/// that is not the cursor and the cursor would not even be visible.
 pub fn zoom_follow_crop(
     layer: &ObsLayer,
     focus_x: f32,
@@ -734,21 +751,27 @@ pub fn zoom_follow_crop(
         return None;
     }
 
-    let left = layer.crop_left.clamp(0.0, source_w - 1.0);
-    let top = layer.crop_top.clamp(0.0, source_h - 1.0);
-    let right = layer
-        .crop_right
-        .clamp(0.0, (source_w - left - 1.0).max(0.0));
-    let bottom = layer
-        .crop_bottom
-        .clamp(0.0, (source_h - top - 1.0).max(0.0));
+    // A non-finite saved crop edge must not propagate NaN into the zoom
+    // crop sent to the bridge/compositor; treat it as no crop on that edge.
+    let crop_edge = |value: f32| if value.is_finite() { value } else { 0.0 };
+    let left = crop_edge(layer.crop_left).clamp(0.0, source_w - 1.0);
+    let top = crop_edge(layer.crop_top).clamp(0.0, source_h - 1.0);
+    let right = crop_edge(layer.crop_right).clamp(0.0, (source_w - left - 1.0).max(0.0));
+    let bottom = crop_edge(layer.crop_bottom).clamp(0.0, (source_h - top - 1.0).max(0.0));
     let visible_w = source_w - left - right;
     let visible_h = source_h - top - bottom;
+    if focus_x < left
+        || focus_x > source_w - right
+        || focus_y < top
+        || focus_y > source_h - bottom
+    {
+        return None;
+    }
     let zoom_factor = zoom_factor.clamp(MIN_ZOOM_FOLLOW_SCALE, MAX_ZOOM_FOLLOW_SCALE);
-    let zoom_w = (visible_w / zoom_factor).max(1.0);
-    let zoom_h = (visible_h / zoom_factor).max(1.0);
-    let focus_x = focus_x.clamp(left, source_w - right);
-    let focus_y = focus_y.clamp(top, source_h - bottom);
+    // Keep at least one source pixel, but never wider than the visible
+    // region, so the clamp range below can never invert.
+    let zoom_w = (visible_w / zoom_factor).clamp(1.0_f32.min(visible_w), visible_w);
+    let zoom_h = (visible_h / zoom_factor).clamp(1.0_f32.min(visible_h), visible_h);
     let zoom_left = (focus_x - zoom_w / 2.0).clamp(left, source_w - right - zoom_w);
     let zoom_top = (focus_y - zoom_h / 2.0).clamp(top, source_h - bottom - zoom_h);
 
@@ -1924,6 +1947,107 @@ pub fn hit_test_handles(layer_screen_rect: Rect, pos: Pos2, radius: f32) -> Opti
     None
 }
 
+/// Pure canvas-space rectangle math for one resize-handle drag step.
+///
+/// Free mode (`preserve_aspect == false`, the default): only the edge(s) the
+/// handle belongs to move, by exactly `delta_canvas`. An edge handle moves
+/// that one edge (dragging `Bottom` changes only the bottom edge; x, width
+/// and the top edge stay put), and a corner handle moves its two edges while
+/// the opposite corner stays anchored. The dragged edge stops at
+/// `min_size` instead of crossing the opposite edge.
+///
+/// Aspect-locked mode (`preserve_aspect == true`, only when the layer's
+/// "Lock aspect ratio" toggle is on or Shift is held for a temporary lock):
+/// the rectangle scales proportionally, anchored at the opposite edge/corner
+/// (for edge handles the perpendicular start edge stays fixed, as before).
+pub fn resize_rect_by_handle(
+    rect: Rect,
+    handle: DragHandle,
+    delta_canvas: Vec2,
+    min_size: Vec2,
+    preserve_aspect: bool,
+) -> Rect {
+    use DragHandle::*;
+    if !delta_canvas.x.is_finite() || !delta_canvas.y.is_finite() {
+        return rect;
+    }
+    if handle == MoveInside {
+        return rect.translate(delta_canvas);
+    }
+    let min_w = if min_size.x.is_finite() {
+        min_size.x.max(0.0)
+    } else {
+        0.0
+    };
+    let min_h = if min_size.y.is_finite() {
+        min_size.y.max(0.0)
+    } else {
+        0.0
+    };
+    let drags_left = matches!(handle, Left | TopLeft | BottomLeft);
+    let drags_right = matches!(handle, Right | TopRight | BottomRight);
+    let drags_top = matches!(handle, Top | TopLeft | TopRight);
+    let drags_bottom = matches!(handle, Bottom | BottomLeft | BottomRight);
+
+    if preserve_aspect {
+        let (w, h) = (rect.width(), rect.height());
+        if w <= 0.0 || h <= 0.0 {
+            return rect;
+        }
+        let dw = if drags_left {
+            -delta_canvas.x
+        } else if drags_right {
+            delta_canvas.x
+        } else {
+            0.0
+        };
+        let dh = if drags_top {
+            -delta_canvas.y
+        } else if drags_bottom {
+            delta_canvas.y
+        } else {
+            0.0
+        };
+        if dw == 0.0 && dh == 0.0 {
+            return rect;
+        }
+        let dx = dw / w;
+        let dy = dh / h;
+        let scale = 1.0 + if dx.abs() >= dy.abs() { dx } else { dy };
+        // Never shrink either dimension below its minimum.
+        let min_scale = (min_w / w).max(min_h / h);
+        let scale = scale.max(min_scale);
+        let size = Vec2::new(w * scale, h * scale);
+        let min = Pos2::new(
+            if drags_left {
+                rect.right() - size.x
+            } else {
+                rect.left()
+            },
+            if drags_top {
+                rect.bottom() - size.y
+            } else {
+                rect.top()
+            },
+        );
+        return Rect::from_min_size(min, size);
+    }
+
+    let mut min = rect.min;
+    let mut max = rect.max;
+    if drags_left {
+        min.x = (min.x + delta_canvas.x).min(max.x - min_w);
+    } else if drags_right {
+        max.x = (max.x + delta_canvas.x).max(min.x + min_w);
+    }
+    if drags_top {
+        min.y = (min.y + delta_canvas.y).min(max.y - min_h);
+    } else if drags_bottom {
+        max.y = (max.y + delta_canvas.y).max(min.y + min_h);
+    }
+    Rect::from_min_max(min, max)
+}
+
 pub fn apply_handle_drag(
     layer: &mut ObsLayer,
     handle: DragHandle,
@@ -1932,36 +2056,33 @@ pub fn apply_handle_drag(
     canvas_h: f32,
     snap_threshold: f32,
 ) {
-    use DragHandle::*;
     if !layer.allows_drag(handle) {
         return;
     }
-    if handle == MoveInside {
+    if handle == DragHandle::MoveInside {
         layer.x += delta_canvas.x;
         layer.y += delta_canvas.y;
         snap_layer_to_guides(layer, canvas_w, canvas_h, snap_threshold);
         return;
     }
-    let left = matches!(handle, Left | TopLeft | BottomLeft);
-    let top = matches!(handle, Top | TopLeft | TopRight);
-    let dw = match handle {
-        Top | Bottom => 0.0,
-        _ if left => -delta_canvas.x,
-        _ => delta_canvas.x,
-    };
-    let dh = match handle {
-        Left | Right => 0.0,
-        _ if top => -delta_canvas.y,
-        _ => delta_canvas.y,
-    };
-    let (w, h) = (layer.width, layer.height);
-    layer.resize_by(dw, dh, f32::MAX);
-    if left {
-        layer.x += w - layer.width;
-    }
-    if top {
-        layer.y += h - layer.height;
-    }
+    // One-sided resize by default; proportional only under the layer's
+    // aspect-ratio lock (the scratch layer carries a temporary Shift lock).
+    let rect = Rect::from_min_size(
+        Pos2::new(layer.x, layer.y),
+        Vec2::new(layer.width, layer.height),
+    );
+    let min_dim = layer.kind.min_display_size();
+    let resized = resize_rect_by_handle(
+        rect,
+        handle,
+        delta_canvas,
+        Vec2::splat(min_dim),
+        layer.ratio_locked,
+    );
+    layer.x = resized.min.x;
+    layer.y = resized.min.y;
+    layer.width = resized.width();
+    layer.height = resized.height();
 }
 
 /// Canvas-space guide lines a layer snapped to: `x` is a vertical line, `y` a horizontal one.
@@ -2005,9 +2126,13 @@ pub fn snap_layer_to_guides(
     guides
 }
 
-/// OBS-style canvas handle resize rule: proportional by default, free stretch while `Shift` is held.
+/// Canvas handle resize rule: free one-sided resize by default (only the
+/// dragged edge/corner moves); holding `Shift` applies a temporary
+/// aspect-ratio lock for that drag. A layer whose persistent "Lock aspect
+/// ratio" toggle (`ratio_locked`) is on stays proportional either way; see
+/// `apply_drag_step`.
 pub fn canvas_resize_preserves_aspect(shift_held: bool) -> bool {
-    !shift_held
+    shift_held
 }
 
 /// One drag frame. `raw` accumulates the unsnapped geometry so slow drags can leave a snap
@@ -2026,9 +2151,10 @@ pub fn apply_drag_step(
         return SnapGuides::default();
     }
     raw.locked = target.locked;
-    // Only the scratch layer carries the canvas aspect constraint so Shift+Drag can stretch
-    // freely without mutating the persistent `target.ratio_locked` setting.
-    raw.ratio_locked = preserve_aspect;
+    // Only the scratch layer carries the canvas aspect constraint, so the
+    // temporary Shift lock never mutates the persistent `target.ratio_locked`
+    // toggle. The toggle itself still forces proportional resizing.
+    raw.ratio_locked = preserve_aspect || target.ratio_locked;
     apply_handle_drag(raw, handle, delta_canvas, canvas_w, canvas_h, 0.0);
     if !target.locked {
         target.x = raw.x;
@@ -2358,6 +2484,74 @@ mod tests {
     }
 
     #[test]
+    fn zoom_follow_crop_centers_focus_and_clamps_at_visible_edges() {
+        let layer = ObsLayer {
+            kind: LayerKind::Monitor,
+            source_width: 1920.0,
+            source_height: 1080.0,
+            ..ObsLayer::default()
+        };
+        // Interior focus: exact center of the zoom window on both axes,
+        // for a range of scales and off-center cursor positions.
+        for (focus_x, focus_y, scale) in [
+            (960.0, 540.0, 2.0),
+            (500.5, 300.5, 4.0),
+            (1234.25, 777.75, 2.5),
+            (960.0, 540.0, 1.0),
+        ] {
+            let (l, t, r, b) =
+                zoom_follow_crop(&layer, focus_x, focus_y, scale).expect("interior zoom");
+            let center_x = l + (1920.0 - l - r) / 2.0;
+            let center_y = t + (1080.0 - t - b) / 2.0;
+            assert!((center_x - focus_x).abs() < 0.001, "x {center_x} != {focus_x}");
+            assert!((center_y - focus_y).abs() < 0.001, "y {center_y} != {focus_y}");
+            assert!(((1920.0 - l - r) - 1920.0 / scale).abs() < 0.001);
+            assert!(((1080.0 - t - b) - 1080.0 / scale).abs() < 0.001);
+        }
+        // Corner focus: window clamps flush to the corner, cursor off-center
+        // by exactly half the window, never outside the source.
+        assert_eq!(
+            zoom_follow_crop(&layer, 0.0, 0.0, 2.0),
+            Some((0.0, 0.0, 960.0, 540.0))
+        );
+        assert_eq!(
+            zoom_follow_crop(&layer, 1920.0, 1080.0, 2.0),
+            Some((960.0, 540.0, 0.0, 0.0))
+        );
+        // Focus outside the source is not zoomable.
+        assert_eq!(zoom_follow_crop(&layer, -1.0, 540.0, 2.0), None);
+        assert_eq!(zoom_follow_crop(&layer, 960.0, 1081.0, 2.0), None);
+    }
+
+    #[test]
+    fn zoom_follow_crop_ignores_focus_over_cropped_away_area() {
+        // Fill-style crop: only x in [420, 1500] of the source is visible.
+        let mut layer = ObsLayer {
+            kind: LayerKind::Monitor,
+            source_width: 1920.0,
+            source_height: 1080.0,
+            crop_left: 420.0,
+            crop_right: 420.0,
+            ..ObsLayer::default()
+        };
+        // Cursor over the cropped-away left strip: no zoom, caller keeps the
+        // unzoomed crop instead of centering on the crop edge.
+        assert_eq!(zoom_follow_crop(&layer, 100.0, 540.0, 2.0), None);
+        assert_eq!(zoom_follow_crop(&layer, 1800.0, 540.0, 2.0), None);
+        // Cursor at the visible center stays centered; window is half the
+        // visible width (1080 / 2), not half the full source width.
+        let (l, t, r, b) = zoom_follow_crop(&layer, 960.0, 540.0, 2.0).expect("visible zoom");
+        assert_eq!((l, t, r, b), (690.0, 270.0, 690.0, 270.0));
+        // A corrupted non-finite crop edge degrades to no crop, not NaN out.
+        layer.crop_left = f32::NAN;
+        layer.crop_right = f32::INFINITY;
+        let crop = zoom_follow_crop(&layer, 960.0, 540.0, 2.0).expect("sanitized zoom");
+        assert!(
+            crop.0.is_finite() && crop.1.is_finite() && crop.2.is_finite() && crop.3.is_finite()
+        );
+    }
+
+    #[test]
     fn zoom_follow_flag_is_saved_but_not_forwarded_as_source_payload() {
         let mut layer = ObsLayer {
             payload: json!({"deviceId": "screen-1"}),
@@ -2481,17 +2675,185 @@ mod tests {
     }
 
     #[test]
-    fn default_canvas_drag_step_preserves_aspect_across_corners_and_edges() {
+    fn resize_rect_by_handle_moves_only_the_dragged_edges() {
+        // Rect (200,150)..(840,510): 640x360.
+        let rect = Rect::from_min_size(Pos2::new(200.0, 150.0), Vec2::new(640.0, 360.0));
+        let min = Vec2::splat(32.0);
+        for (handle, delta, expected) in [
+            // Edge handles move one edge only; the perpendicular cursor
+            // component is ignored and the opposite edge stays anchored.
+            (
+                DragHandle::Bottom,
+                Vec2::new(37.0, 90.0),
+                (200.0, 150.0, 640.0, 450.0),
+            ),
+            (
+                DragHandle::Top,
+                Vec2::new(-37.0, -90.0),
+                (200.0, 60.0, 640.0, 450.0),
+            ),
+            (
+                DragHandle::Left,
+                Vec2::new(-160.0, 55.0),
+                (40.0, 150.0, 800.0, 360.0),
+            ),
+            (
+                DragHandle::Right,
+                Vec2::new(160.0, -55.0),
+                (200.0, 150.0, 800.0, 360.0),
+            ),
+            // Corner handles move their two edges; the opposite corner
+            // stays exactly in place (no scaling from the center).
+            (
+                DragHandle::BottomRight,
+                Vec2::new(160.0, 10.0),
+                (200.0, 150.0, 800.0, 370.0),
+            ),
+            (
+                DragHandle::TopLeft,
+                Vec2::new(-160.0, -20.0),
+                (40.0, 130.0, 800.0, 380.0),
+            ),
+            (
+                DragHandle::TopRight,
+                Vec2::new(160.0, -30.0),
+                (200.0, 120.0, 800.0, 390.0),
+            ),
+            (
+                DragHandle::BottomLeft,
+                Vec2::new(-160.0, 25.0),
+                (40.0, 150.0, 800.0, 385.0),
+            ),
+        ] {
+            let out = resize_rect_by_handle(rect, handle, delta, min, false);
+            assert_eq!(
+                (out.min.x, out.min.y, out.width(), out.height()),
+                expected,
+                "handle {handle:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resize_rect_by_handle_stops_at_minimum_size_without_moving_opposite_edge() {
+        let rect = Rect::from_min_size(Pos2::new(200.0, 150.0), Vec2::new(640.0, 360.0));
+        let min = Vec2::splat(32.0);
+        // Dragging Bottom far past the top edge stops at the minimum
+        // height; the top edge and the width never move.
+        let out = resize_rect_by_handle(
+            rect,
+            DragHandle::Bottom,
+            Vec2::new(0.0, -1000.0),
+            min,
+            false,
+        );
+        assert_eq!(
+            (out.min.x, out.min.y, out.width(), out.height()),
+            (200.0, 150.0, 640.0, 32.0)
+        );
+        // Dragging a corner past the opposite corner stops at the minimum
+        // size with the opposite corner still anchored.
+        let out = resize_rect_by_handle(
+            rect,
+            DragHandle::TopLeft,
+            Vec2::new(1000.0, 1000.0),
+            min,
+            false,
+        );
+        assert_eq!(
+            (out.min.x, out.min.y, out.width(), out.height()),
+            (808.0, 478.0, 32.0, 32.0)
+        );
+        assert_eq!(out.max, rect.max);
+        // Non-finite deltas are ignored; MoveInside just translates.
+        assert_eq!(
+            resize_rect_by_handle(
+                rect,
+                DragHandle::Bottom,
+                Vec2::new(f32::NAN, 10.0),
+                min,
+                false
+            ),
+            rect
+        );
+        assert_eq!(
+            resize_rect_by_handle(
+                rect,
+                DragHandle::MoveInside,
+                Vec2::new(5.0, -7.0),
+                min,
+                false
+            ),
+            rect.translate(Vec2::new(5.0, -7.0))
+        );
+    }
+
+    #[test]
+    fn resize_rect_by_handle_aspect_lock_scales_from_opposite_corner() {
+        let rect = Rect::from_min_size(Pos2::new(200.0, 150.0), Vec2::new(640.0, 360.0));
+        let min = Vec2::splat(32.0);
+        // Locked TopLeft drag: proportional 1.25x, bottom-right anchored.
+        let out = resize_rect_by_handle(
+            rect,
+            DragHandle::TopLeft,
+            Vec2::new(-160.0, -20.0),
+            min,
+            true,
+        );
+        assert_eq!(
+            (out.min.x, out.min.y, out.width(), out.height()),
+            (40.0, 60.0, 800.0, 450.0)
+        );
+        assert_eq!(out.max, rect.max);
+        // Locked Bottom drag keeps the aspect (the one case where the
+        // perpendicular dimension must follow), anchored top-left.
+        let out = resize_rect_by_handle(
+            rect,
+            DragHandle::Bottom,
+            Vec2::new(0.0, 90.0),
+            min,
+            true,
+        );
+        assert_eq!(
+            (out.min.x, out.min.y, out.width(), out.height()),
+            (200.0, 150.0, 800.0, 450.0)
+        );
+    }
+
+    #[test]
+    fn default_canvas_drag_step_resizes_one_side_only() {
         let canvas = Vec2::new(1920.0, 1080.0);
-        for (handle, delta) in [
-            (DragHandle::BottomRight, Vec2::new(160.0, 10.0)),
-            (DragHandle::TopLeft, Vec2::new(-160.0, -20.0)),
-            (DragHandle::TopRight, Vec2::new(160.0, -30.0)),
-            (DragHandle::BottomLeft, Vec2::new(-160.0, 25.0)),
-            (DragHandle::Left, Vec2::new(-160.0, 0.0)),
-            (DragHandle::Right, Vec2::new(160.0, 0.0)),
-            (DragHandle::Top, Vec2::new(0.0, -90.0)),
-            (DragHandle::Bottom, Vec2::new(0.0, 90.0)),
+        for (handle, delta, expected) in [
+            (
+                DragHandle::Bottom,
+                Vec2::new(0.0, 90.0),
+                (200.0, 150.0, 640.0, 450.0),
+            ),
+            (
+                DragHandle::Top,
+                Vec2::new(0.0, -90.0),
+                (200.0, 60.0, 640.0, 450.0),
+            ),
+            (
+                DragHandle::Left,
+                Vec2::new(-160.0, 0.0),
+                (40.0, 150.0, 800.0, 360.0),
+            ),
+            (
+                DragHandle::Right,
+                Vec2::new(160.0, 0.0),
+                (200.0, 150.0, 800.0, 360.0),
+            ),
+            (
+                DragHandle::BottomRight,
+                Vec2::new(160.0, 10.0),
+                (200.0, 150.0, 800.0, 370.0),
+            ),
+            (
+                DragHandle::TopLeft,
+                Vec2::new(-160.0, -20.0),
+                (40.0, 130.0, 800.0, 380.0),
+            ),
         ] {
             let mut target = ObsLayer {
                 kind: LayerKind::Monitor,
@@ -2512,26 +2874,53 @@ mod tests {
                 12.0,
                 canvas_resize_preserves_aspect(false),
             );
-            assert!(
-                (target.width / target.height - 16.0 / 9.0).abs() < 1e-4,
-                "handle {handle:?} distorted aspect to {}x{}",
-                target.width,
-                target.height
+            assert_eq!(
+                (target.x, target.y, target.width, target.height),
+                expected,
+                "handle {handle:?}"
             );
-            assert_eq!((target.width, target.height), (800.0, 450.0));
             assert!(!target.ratio_locked);
         }
     }
 
     #[test]
-    fn shift_canvas_drag_step_stretches_freely_even_when_layer_ratio_locked() {
+    fn shift_or_ratio_lock_toggle_preserves_aspect_on_canvas_drag() {
         let canvas = Vec2::new(1920.0, 1080.0);
-        let mut cam = ObsLayer {
-            kind: LayerKind::Camera,
+        // Shift held: temporary lock even though the toggle is off, and
+        // the toggle itself is not mutated.
+        let mut layer = ObsLayer {
+            kind: LayerKind::Monitor,
             x: 100.0,
             y: 80.0,
             width: 480.0,
             height: 270.0,
+            ratio_locked: false,
+            ..ObsLayer::default()
+        };
+        let mut raw = layer.clone();
+        apply_drag_step(
+            &mut raw,
+            &mut layer,
+            DragHandle::Right,
+            Vec2::new(120.0, 0.0),
+            canvas,
+            12.0,
+            canvas_resize_preserves_aspect(true),
+        );
+        assert_eq!(
+            (layer.x, layer.y, layer.width, layer.height),
+            (100.0, 80.0, 600.0, 337.5)
+        );
+        assert!(!layer.ratio_locked);
+
+        // "Lock aspect ratio" toggle on: proportional with or without
+        // Shift, anchored at the opposite corner/edge.
+        let mut cam = ObsLayer {
+            kind: LayerKind::Camera,
+            x: 200.0,
+            y: 150.0,
+            width: 640.0,
+            height: 360.0,
             ratio_locked: true,
             ..ObsLayer::default()
         };
@@ -2539,27 +2928,31 @@ mod tests {
         apply_drag_step(
             &mut raw,
             &mut cam,
-            DragHandle::Right,
-            Vec2::new(120.0, 0.0),
+            DragHandle::Bottom,
+            Vec2::new(0.0, 90.0),
             canvas,
             12.0,
-            canvas_resize_preserves_aspect(true),
+            canvas_resize_preserves_aspect(false),
         );
-        assert_eq!((cam.width, cam.height), (600.0, 270.0));
+        assert_eq!(
+            (cam.x, cam.y, cam.width, cam.height),
+            (200.0, 150.0, 800.0, 450.0)
+        );
         assert!(cam.ratio_locked);
 
         apply_drag_step(
             &mut raw,
             &mut cam,
             DragHandle::TopLeft,
-            Vec2::new(-40.0, 30.0),
+            Vec2::new(-80.0, 0.0),
             canvas,
             12.0,
             canvas_resize_preserves_aspect(true),
         );
+        // 800x450 scaled by 1.1 from the anchored bottom-right (1000, 600).
         assert_eq!(
             (cam.x, cam.y, cam.width, cam.height),
-            (60.0, 110.0, 640.0, 240.0)
+            (120.0, 105.0, 880.0, 495.0)
         );
         assert!(cam.ratio_locked);
     }

@@ -476,6 +476,49 @@ mod tests {
     }
 
     #[test]
+    fn cropped_source_rect_keeps_fractional_zoom_center_at_any_scale() {
+        // Cursor-follow zoom at 4x on 1920x1080 with focus (500.5, 300.5)
+        // gives fractional crops; the integer capture rect must stay
+        // centered on the focus within half a pixel.
+        let (x, y, w, h) = compute_cropped_source_rect(
+            1920,
+            1080,
+            1920.0,
+            1080.0,
+            (260.5, 165.5, 1179.5, 644.5),
+        );
+        assert_eq!((x, y, w, h), (261, 166, 480, 270));
+        assert!((x as f32 + w as f32 / 2.0 - 500.5).abs() <= 0.5);
+        assert!((y as f32 + h as f32 / 2.0 - 300.5).abs() <= 0.5);
+        // Same zoom when the buffer is physical 1920x1080 but source units
+        // are logical 1536x864 (125% scaling): crop in logical units maps
+        // to the same physical rect.
+        let logical = compute_cropped_source_rect(
+            1920,
+            1080,
+            1536.0,
+            864.0,
+            (260.5 * 0.8, 165.5 * 0.8, 1179.5 * 0.8, 644.5 * 0.8),
+        );
+        assert_eq!(logical, (261, 166, 480, 270));
+        // Degenerate/non-finite crops stay inside the buffer.
+        assert_eq!(
+            compute_cropped_source_rect(
+                1920,
+                1080,
+                1920.0,
+                1080.0,
+                (f32::NAN, 0.0, f32::INFINITY, 0.0),
+            ),
+            (0, 0, 1920, 1080)
+        );
+        assert_eq!(
+            compute_cropped_source_rect(100, 100, 100.0, 100.0, (90.0, 90.0, 90.0, 90.0)),
+            (90, 90, 1, 1)
+        );
+    }
+
+    #[test]
     fn decode_ico_best_rgba_picks_largest_png_entry_and_rejects_corrupt_buffers() {
         fn encode_png(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
             let img = RgbaImage::from_pixel(w, h, Rgba(rgba));

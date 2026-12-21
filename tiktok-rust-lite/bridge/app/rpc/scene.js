@@ -118,6 +118,25 @@ module.exports = function createSceneRpcHandlers(ctx) {
     });
   };
 
+  // Follow the layer box with the browser capture resolution/zoom (the CSS
+  // viewport stays at the logical source size) and record the real capture
+  // texture size on the entry, so the transform built right after maps that
+  // texture exactly into the layer rect instead of the logical size.
+  // syncDisplayScale itself is hysteretic, so drag-rate calls stay cheap and
+  // only restart capture on a material size change.
+  const syncBrowserCaptureScale = (clientId, entry, layer) => {
+    if (!entry || entry.backend !== 'ls_browser') return;
+    const rec = state.browserWindows.get(clientId);
+    if (!rec) return;
+    rec.setAutoFit?.(Boolean(layer?.payload?.autoFitBounds));
+    const plan = rec.syncDisplayScale?.(layer);
+    if (plan && Number(plan.width) >= 16 && Number(plan.height) >= 16) {
+      entry.captureWidth = Number(plan.width);
+      entry.captureHeight = Number(plan.height);
+      entry.captureZoom = Number(plan.zoom) || 1;
+    }
+  };
+
   // Use the same sources for detection and attachment. Some OpenGL/SDL
   // windows only appear in the native Windows picker, not in EnumGames.
   async function windowLists(nativeWindows) {
@@ -823,6 +842,12 @@ module.exports = function createSceneRpcHandlers(ctx) {
                 height,
               layer: { ...layer },
               signature: sig,
+              // Real browser capture texture size (may be display-scaled
+              // below the logical source size). Dropping it made every
+              // later transform use the logical size as its denominator.
+              captureWidth: Number(created.captureWidth) || 0,
+              captureHeight: Number(created.captureHeight) || 0,
+              captureZoom: Number(created.captureZoom) || 1,
             };
             state.visualLayerMap.set(clientId, entry);
             orderedVisualIds.push(created.visualId);
@@ -840,9 +865,7 @@ module.exports = function createSceneRpcHandlers(ctx) {
         }
       } else {
         existing.layer = { ...layer };
-        if (existing.backend === 'ls_browser') {
-          state.browserWindows.get(clientId)?.setAutoFit(Boolean(layer.payload?.autoFitBounds));
-        }
+        syncBrowserCaptureScale(clientId, existing, layer);
         if (
           (existing.backend === 'ls_game_client_wgc' ||
             existing.backend === 'ls_window' ||
@@ -1253,9 +1276,7 @@ module.exports = function createSceneRpcHandlers(ctx) {
     }
     const nextLayer = params.layer || {};
     entry.layer = { ...(entry.layer || {}), ...nextLayer };
-    if (entry.backend === 'ls_browser') {
-      state.browserWindows.get(clientId)?.setAutoFit(Boolean(entry.layer.payload?.autoFitBounds));
-    }
+    syncBrowserCaptureScale(clientId, entry, entry.layer);
     const uniAttr = buildVisualUniAttrForEntry(
       entry,
       entry.layer,

@@ -336,7 +336,7 @@ fn transform(ui: &mut egui::Ui, layer: &mut ObsLayer) -> bool {
             changed |= ui.checkbox(&mut layer.locked, "Lock position").changed();
             changed |= ui
                 .checkbox(&mut layer.ratio_locked, "Lock aspect ratio")
-                .on_hover_text("Hold Ctrl while resizing on the canvas for a temporary lock.")
+                .on_hover_text("Hold Shift while resizing on the canvas for a temporary lock.")
                 .changed();
             if croppable
                 && ui

@@ -279,7 +279,7 @@ impl StudioLiteApp {
                                 ui.add_space(6.0);
                                 ui.label(RichText::new("Optional features").strong());
                                 ui.small(
-                                    "Manage Viewer Wishes and Mobile Casting in Extension Hub.",
+                                    "Manage Viewer Wishes, Mobile Casting, Camera Support, official plug-in packs and your own asset-pack extensions in Extension Hub.",
                                 );
                                 open_hub = icon_label_button(
                                     ui,

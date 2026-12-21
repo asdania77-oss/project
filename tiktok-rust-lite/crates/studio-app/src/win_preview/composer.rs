@@ -126,14 +126,32 @@ pub fn compute_cropped_source_rect(
     } else {
         1.0
     };
-    let cl = (crop.0.max(0.0) * sx).round() as i32;
-    let ct = (crop.1.max(0.0) * sy).round() as i32;
-    let cr = (crop.2.max(0.0) * sx).round() as i32;
-    let cb = (crop.3.max(0.0) * sy).round() as i32;
-    let x = cl.clamp(0, bw - 1);
-    let y = ct.clamp(0, bh - 1);
-    let w = (bw - x - cr.max(0)).max(1).min(bw - x);
-    let h = (bh - y - cb.max(0)).max(1).min(bh - y);
+    // Round the two edges of the visible interval, not the two crop
+    // amounts independently: with fractional crops (cursor-follow zoom
+    // centers on a half-pixel focus, so its crops are fractional) rounding
+    // left and right crops separately can shift the interval's center by a
+    // pixel, while rounding both edges keeps the center within half a
+    // buffer pixel of the exact fractional center at any DPI scale ratio
+    // between buffer pixels and source units.
+    let axis = |buf: i32, scale: f32, crop_start: f32, crop_end: f32| {
+        let start = if crop_start.is_finite() {
+            crop_start.max(0.0)
+        } else {
+            0.0
+        };
+        let end = if crop_end.is_finite() {
+            crop_end.max(0.0)
+        } else {
+            0.0
+        };
+        let lo = (start * scale).round() as i32;
+        let hi = (buf as f32 - end * scale).round() as i32;
+        let lo = lo.clamp(0, buf - 1);
+        let hi = hi.clamp(lo + 1, buf);
+        (lo, hi - lo)
+    };
+    let (x, w) = axis(bw, sx, crop.0, crop.2);
+    let (y, h) = axis(bh, sy, crop.1, crop.3);
     (x, y, w, h)
 }
 
@@ -982,6 +1000,32 @@ struct BlitLayer<'a> {
     filters: &'a [VisualFilterConfig],
     flip_h: bool,
     flip_v: bool,
+    /// Destination clip rect `(left, top, right, bottom)` in canvas pixels,
+    /// right/bottom exclusive: the layer's exact resize-box rect. Painting is
+    /// intersected with it once per layer, so a source buffer that is larger
+    /// than the box (minimum-size capture/resize buffers) can never spill
+    /// outside the box.
+    clip: (i32, i32, i32, i32),
+}
+
+/// Source-pixel range of `b` that lands inside both the canvas and the
+/// layer clip rect, as `(x_start, x_end, y_start, y_end)`.
+fn clipped_src_range(
+    b: &BlitLayer<'_>,
+    out_w: usize,
+    out_h: usize,
+) -> (usize, usize, usize, usize) {
+    let x_start = 0.max(-b.dst_x).max(b.clip.0 - b.dst_x) as usize;
+    let x_end = (b.src_w as i32)
+        .min(out_w as i32 - b.dst_x)
+        .min(b.clip.2 - b.dst_x)
+        .max(0) as usize;
+    let y_start = 0.max(-b.dst_y).max(b.clip.1 - b.dst_y) as usize;
+    let y_end = (b.src_h as i32)
+        .min(out_h as i32 - b.dst_y)
+        .min(b.clip.3 - b.dst_y)
+        .max(0) as usize;
+    (x_start, x_end, y_start, y_end)
 }
 
 fn blit_bgra_onto_canvas(
@@ -993,10 +1037,7 @@ fn blit_bgra_onto_canvas(
     if b.filters.iter().any(preview_filter) {
         return blend_layer::<true>(canvas_pixels, out_w, out_h, b);
     }
-    let y_start = 0.max(-b.dst_y) as usize;
-    let y_end = (b.src_h as i32).min(out_h as i32 - b.dst_y).max(0) as usize;
-    let x_start = 0.max(-b.dst_x) as usize;
-    let x_end = (b.src_w as i32).min(out_w as i32 - b.dst_x).max(0) as usize;
+    let (x_start, x_end, y_start, y_end) = clipped_src_range(b, out_w, out_h);
     if y_start >= y_end || x_start >= x_end {
         return;
     }
@@ -1034,10 +1075,7 @@ fn blend_layer<const GDI_BGRA: bool>(
     out_h: usize,
     b: &BlitLayer<'_>,
 ) {
-    let y_start = 0.max(-b.dst_y) as usize;
-    let y_end = (b.src_h as i32).min(out_h as i32 - b.dst_y).max(0) as usize;
-    let x_start = 0.max(-b.dst_x) as usize;
-    let x_end = (b.src_w as i32).min(out_w as i32 - b.dst_x).max(0) as usize;
+    let (x_start, x_end, y_start, y_end) = clipped_src_range(b, out_w, out_h);
     if y_start >= y_end || x_start >= x_end {
         return;
     }
@@ -1187,9 +1225,36 @@ fn keyed_gdi_frame_uses_bgra_and_ignores_unused_alpha_byte() {
             filters: &[key],
             flip_h: true,
             flip_v: false,
+            clip: (0, 0, 2, 1),
         },
     );
     assert_eq!(pixels, [Color32::RED, Color32::BLUE]);
+}
+
+#[test]
+fn preview_content_is_clipped_to_the_exact_layer_rect() {
+    // A 2x2 layer still gets a 4x4 minimum resize buffer; painting must stay
+    // inside the 2x2 resize box instead of spilling to 4x4.
+    let mut cache = PreviewImageCache::default();
+    cache.put_original(
+        "mem://tiny".into(),
+        RgbaImage::from_pixel(8, 8, image::Rgba([220, 45, 87, 255])),
+    );
+    let layer = ObsLayer {
+        kind: LayerKind::Color,
+        x: 10.0,
+        y: 12.0,
+        width: 2.0,
+        height: 2.0,
+        image_path: "mem://tiny".into(),
+        ..Default::default()
+    };
+    let frame = compose_local_obs_preview(64, 64, &[layer], &mut cache, None, true, None).unwrap();
+    let at = |x: usize, y: usize| frame.image.pixels[y * 64 + x].to_array();
+    assert_eq!(at(10, 12), [220, 45, 87, 255]);
+    assert_eq!(at(11, 13), [220, 45, 87, 255]);
+    assert_eq!(at(12, 12), [11, 13, 17, 255]);
+    assert_eq!(at(10, 14), [11, 13, 17, 255]);
 }
 
 pub fn compose_local_obs_preview(
@@ -1242,6 +1307,12 @@ pub fn compose_local_obs_preview(
         let dst_y = (layer.y * scale_y).round() as i32;
         let dst_right = ((layer.x + layer.width) * scale_x).round() as i32;
         let dst_bottom = ((layer.y + layer.height) * scale_y).round() as i32;
+        if dst_right <= dst_x || dst_bottom <= dst_y {
+            continue;
+        }
+        // Capture/resize buffers keep a 4px minimum, but painting is clipped
+        // to the exact rect above (see BlitLayer::clip), so the minimum can
+        // never make content spill outside the resize box.
         let dst_w = ((dst_right - dst_x).max(4) as usize).clamp(4, out_w * 2);
         let dst_h = ((dst_bottom - dst_y).max(4) as usize).clamp(4, out_h * 2);
 
@@ -1287,6 +1358,7 @@ pub fn compose_local_obs_preview(
                                     filters: &layer.filters,
                                     flip_h: layer.flip_h,
                                     flip_v: layer.flip_v,
+                                    clip: (dst_x, dst_y, dst_right, dst_bottom),
                                 },
                             );
                         },
@@ -1345,6 +1417,7 @@ pub fn compose_local_obs_preview(
                                     filters: &layer.filters,
                                     flip_h: layer.flip_h,
                                     flip_v: layer.flip_v,
+                                    clip: (dst_x, dst_y, dst_right, dst_bottom),
                                 },
                             );
                         },
@@ -1410,6 +1483,7 @@ pub fn compose_local_obs_preview(
                             filters: &layer.filters,
                             flip_h: layer.flip_h,
                             flip_v: layer.flip_v,
+                            clip: (dst_x, dst_y, dst_right, dst_bottom),
                         },
                     );
                 } else if layer.kind == LayerKind::Browser {

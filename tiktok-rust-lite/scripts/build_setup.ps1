@@ -21,6 +21,42 @@ if (-not $SkipNpmCi) {
     if ($npmEc -ne 0) { exit $npmEc }
 }
 
+# Icon/logo are real source assets (scripts/generate_icon.py), embedded into
+# both exes via build.rs and packed into the installer for shortcuts. Fail
+# fast with a clear message instead of a cryptic resource/include_bytes
+# error mid-compile, and never fall back to a generated placeholder.
+$IconPath = Join-Path $ProjectRoot "assets\tiktok-rust-lite.ico"
+$LogoPath = Join-Path $ProjectRoot "assets\tiktok-rust-lite-logo.png"
+foreach ($asset in @($IconPath, $LogoPath)) {
+    if (-not (Test-Path $asset)) {
+        throw "Missing icon/logo asset: $asset (regenerate with: python scripts\generate_icon.py)"
+    }
+}
+$icoBytes = [IO.File]::ReadAllBytes($IconPath)
+if ($icoBytes.Length -lt 6 -or $icoBytes[0] -ne 0 -or $icoBytes[1] -ne 0 -or
+    $icoBytes[2] -ne 1 -or $icoBytes[3] -ne 0) {
+    throw "Invalid icon asset (bad .ico magic): $IconPath"
+}
+$icoCount = [BitConverter]::ToUInt16($icoBytes, 4)
+$icoSizes = @()
+for ($i = 0; $i -lt $icoCount; $i++) {
+    $w = $icoBytes[6 + $i * 16]; if ($w -eq 0) { $w = 256 }
+    $icoSizes += [int]$w
+}
+foreach ($need in @(16, 24, 32, 48, 64, 128, 256)) {
+    if ($icoSizes -notcontains $need) {
+        throw "Icon asset $IconPath is missing the ${need}x${need} size (has: $($icoSizes -join ','))"
+    }
+}
+$logoBytes = [IO.File]::ReadAllBytes($LogoPath)
+$pngMagic = @(137, 80, 78, 71, 13, 10, 26, 10)
+for ($i = 0; $i -lt 8; $i++) {
+    if ($logoBytes[$i] -ne $pngMagic[$i]) {
+        throw "Invalid logo asset (bad PNG magic): $LogoPath"
+    }
+}
+Write-Host "Icon/logo assets OK (ico sizes: $($icoSizes -join ','))"
+
 Write-Host "[1/3] Building tiktok-rust-lite.exe (release)..."
 cargo build --release -p tiktok-studio-lite
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -41,9 +77,12 @@ $RequiredPayloadFiles = @(
     "bridge\app\node_modules\protobufjs\package.json",
     "bridge\app\node_modules\protobufjs\index.js",
     "bridge\app\node_modules\long\package.json",
+    "bridge\app\package.json",
     "scripts\extract_mediasdk_proto.js",
     "assets\tiktok-rust-lite-logo.png",
-    "assets\tiktok-rust-lite.ico"
+    "assets\tiktok-rust-lite.ico",
+    "NOTICE",
+    "LICENSE"
 )
 foreach ($rel in $RequiredPayloadFiles) {
     if (-not (Test-Path (Join-Path $ProjectRoot $rel))) {
@@ -57,7 +96,11 @@ $PayloadPath = Join-Path $ProjectRoot "target\installer_payload.bin"
 
 $Files = New-Object System.Collections.Generic.List[object]
 function Add-PayloadFile([string]$AbsPath, [string]$RelPath) {
+    # Proprietary TikTok/ByteDance binaries are never embedded: the engine
+    # (MediaSDK etc.) is downloaded at install time and Authenticode-verified
+    # by the installer instead. Only our own app exe may be an .exe here.
     if ($RelPath -match '\.(dll|node|asar|pak)$|mediasdk_proto\.json|^\.runtime/|^\.userdata/|__pycache__' -or
+        ($RelPath -match '\.exe$' -and $RelPath -ne "tiktok-rust-lite.exe") -or
         ($RelPath -match '\.ico$' -and $RelPath -ne "assets/tiktok-rust-lite.ico")) {
         throw "Refused forbidden proprietary file in installer payload: $RelPath"
     }
@@ -67,11 +110,12 @@ function Add-PayloadFile([string]$AbsPath, [string]$RelPath) {
 Add-PayloadFile $AppExe "tiktok-rust-lite.exe"
 Add-PayloadFile (Join-Path $ProjectRoot "assets\tiktok-rust-lite-logo.png") "assets/tiktok-rust-lite-logo.png"
 Add-PayloadFile (Join-Path $ProjectRoot "assets\tiktok-rust-lite.ico") "assets/tiktok-rust-lite.ico"
-foreach ($rootFile in @("README.md", "LICENSE", "NOTICE")) {
-    $p = Join-Path $ProjectRoot $rootFile
-    if (Test-Path $p) { Add-PayloadFile $p $rootFile }
-}
+Add-PayloadFile (Join-Path $ProjectRoot "NOTICE") "NOTICE"
+Add-PayloadFile (Join-Path $ProjectRoot "LICENSE") "LICENSE"
+$readme = Join-Path $ProjectRoot "README.md"
+if (Test-Path $readme) { Add-PayloadFile $readme "README.md" }
 Add-PayloadFile (Join-Path $ProjectRoot "bridge\stage_runtime.ps1") "bridge/stage_runtime.ps1"
+Add-PayloadFile (Join-Path $ProjectRoot "bridge\app\package.json") "bridge/app/package.json"
 Add-PayloadFile (Join-Path $ProjectRoot "bridge\app\bridge.js") "bridge/app/bridge.js"
 Add-PayloadFile (Join-Path $ProjectRoot "bridge\app\protocol_core.js") "bridge/app/protocol_core.js"
 Add-PayloadFile (Join-Path $ProjectRoot "bridge\app\browser_source_preload.js") "bridge/app/browser_source_preload.js"
@@ -97,6 +141,32 @@ if (Test-Path $NodeMods) {
         }
         Add-PayloadFile $f.FullName $rel
     }
+}
+
+$PackedRels = @($Files | ForEach-Object { $_.Rel })
+foreach ($need in @(
+    "tiktok-rust-lite.exe",
+    "assets/tiktok-rust-lite.ico",
+    "assets/tiktok-rust-lite-logo.png",
+    "NOTICE",
+    "LICENSE",
+    "bridge/stage_runtime.ps1",
+    "bridge/app/bridge.js",
+    "bridge/app/runtime/preview_surface.js",
+    "bridge/app/node_modules/protobufjs/index.js",
+    "bridge/app/node_modules/protobufjs/package.json",
+    "bridge/app/node_modules/long/package.json",
+    "scripts/extract_mediasdk_proto.js"
+)) {
+    if ($PackedRels -notcontains $need) {
+        throw "Installer payload is incomplete: $need was not packed"
+    }
+}
+if (-not ($PackedRels | Where-Object { $_ -match '^bridge/app/node_modules/long/.+\.js$' })) {
+    throw "Installer payload is incomplete: no long runtime JS was packed"
+}
+if (-not ($PackedRels | Where-Object { $_ -match '^bridge/app/node_modules/protobufjs/src/.+\.js$' })) {
+    throw "Installer payload is incomplete: no protobufjs src JS was packed"
 }
 
 # Serialize TTLB raw stream and compress with raw Deflate

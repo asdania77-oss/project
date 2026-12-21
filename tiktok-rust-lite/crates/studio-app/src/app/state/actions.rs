@@ -296,6 +296,7 @@ impl StudioLiteApp {
     ) {
         thread::spawn(move || {
             studio_core::engine_updater::cleanup_pending_camera_uninstall(&project_root);
+            studio_core::engine_updater::cleanup_pending_cdn_pack_uninstalls(&project_root);
             match BridgeClient::spawn_official_headless(&project_root) {
                 Ok(client) => {
                     let ping = match wait_for_bridge_readiness(

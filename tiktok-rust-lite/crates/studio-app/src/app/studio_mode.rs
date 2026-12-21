@@ -109,8 +109,9 @@ impl ActiveCanvasDrag {
     }
 }
 
-const CANVAS_RESIZE_HINT: &str = "Drag to resize · Shift+Drag stretch · Alt+Drag crop";
-const CANVAS_RESIZE_NO_CROP_HINT: &str = "Drag to resize · Shift+Drag stretch";
+const CANVAS_RESIZE_HINT: &str =
+    "Drag to resize one side · Shift+Drag keep ratio · Alt+Drag crop";
+const CANVAS_RESIZE_NO_CROP_HINT: &str = "Drag to resize one side · Shift+Drag keep ratio";
 
 fn canvas_handle_hint(kind: LayerKind) -> &'static str {
     if kind.supports_crop() {
@@ -1618,7 +1619,18 @@ impl StudioLiteApp {
                 }
                 WorkerMsg::ZoomFollowUpdated(result) => {
                     self.zoom_follow_inflight.store(false, Ordering::SeqCst);
+                    if result.is_ok() {
+                        self.zoom_follow_retry_after = None;
+                    }
                     if let Err(err) = result {
+                        // Forget what we tried to send so the next tick
+                        // retries even if the cursor has not moved;
+                        // otherwise the live zoom stays off-center until
+                        // the pointer happens to move.
+                        self.zoom_follow_last_pointer = None;
+                        self.zoom_follow_last_sent.clear();
+                        self.zoom_follow_retry_after =
+                            Some(Instant::now() + Duration::from_secs(1));
                         self.error_banner = Some(format!("Cursor zoom update failed: {err}"));
                     }
                 }
@@ -2012,6 +2024,39 @@ impl StudioLiteApp {
                     }
                     if self.bridge.is_none() {
                         self.busy_label = Some("Starting engine...".into());
+                    }
+                }
+                WorkerMsg::CdnPackInstalled { pack_id, result } => {
+                    self.hub.pack_busy = None;
+                    let root = self.project_root.clone();
+                    self.hub.refresh_packs(&root);
+                    match result {
+                        Ok(()) => {
+                            self.hub.pack_message.clear();
+                            if self.bridge.is_some() {
+                                self.hub.pack_pending = true;
+                            }
+                        }
+                        Err(err) => {
+                            self.hub.pack_message = format!("{pack_id}: {err}");
+                        }
+                    }
+                }
+                WorkerMsg::UserExtensionInstalled(result) => {
+                    self.hub.user_busy = false;
+                    let userdata = self.userdata_dir();
+                    self.hub.refresh_user_extensions(&userdata);
+                    match result {
+                        Ok(name) => {
+                            self.hub.user_message =
+                                format!("Installed '{name}'. Its files are ready to use as sources.");
+                            self.hub.url_input.clear();
+                        }
+                        Err(err) => {
+                            if err != "Extension install cancelled" {
+                                self.hub.user_message = err;
+                            }
+                        }
                     }
                 }
                 WorkerMsg::WishesInstalled(result) => {
@@ -3268,9 +3313,11 @@ impl StudioLiteApp {
                         .on_hover_text(canvas_handle_hint(layer.kind));
                 }
 
-                let stretching = !cropping
+                // Shift is a temporary aspect-ratio lock; the persistent
+                // "Lock aspect ratio" toggle locks it either way.
+                let ratio_locking = !cropping
                     && !layer.locked
-                    && ui.input(|i| i.modifiers.shift)
+                    && (layer.ratio_locked || ui.input(|i| i.modifiers.shift))
                     && self.active_drag.as_ref().is_none_or(|d| {
                         d.layer_id == layer.id && d.handle != DragHandle::MoveInside
                     });
@@ -3281,9 +3328,7 @@ impl StudioLiteApp {
                     bounds.height(),
                     if cropping {
                         "  · Crop"
-                    } else if stretching {
-                        "  · Stretch"
-                    } else if layer.ratio_locked {
+                    } else if ratio_locking {
                         "  · Ratio locked"
                     } else {
                         ""
@@ -3681,50 +3726,62 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_canvas_drag_preserves_ratio_and_shift_drag_stretches_freely() {
+    fn default_canvas_drag_resizes_one_side_and_shift_drag_keeps_ratio() {
         let mut l = ObsLayer {
             kind: LayerKind::Monitor,
-            x: 0.,
-            y: 0.,
-            width: 1920.,
-            height: 1080.,
+            x: 100.,
+            y: 50.,
+            width: 1600.,
+            height: 900.,
             ..Default::default()
         };
+        // Default corner drag (Shift NOT held): only the right and bottom
+        // edges move, each by its own cursor delta; top-left stays put.
         let mut drag = ActiveCanvasDrag::start(l.clone(), DragHandle::BottomRight, FULL_VIEWPORT);
-        // Default drag (Shift NOT held) preserves 16:9 aspect ratio cleanly.
         drag_selection(
             &mut drag,
             &mut l,
-            Vec2::new(-240., -540.),
+            Vec2::new(-400., -450.),
             1920.,
             1080.,
             false,
         );
-        assert_eq!((l.width, l.height), (960., 540.));
+        assert_eq!((l.x, l.y, l.width, l.height), (100., 50., 1200., 450.));
         assert!(!l.ratio_locked);
 
-        // Holding Shift allows free non-proportional width stretch.
-        drag_selection(&mut drag, &mut l, Vec2::new(40., 0.), 1920., 1080., true);
-        assert_eq!((l.width, l.height), (1000., 540.));
+        // Default bottom-edge drag: only the bottom edge moves. Width, x
+        // and the top edge are unchanged even if the cursor drifts sideways.
+        let mut edge_drag = ActiveCanvasDrag::start(l.clone(), DragHandle::Bottom, FULL_VIEWPORT);
+        drag_selection(
+            &mut edge_drag,
+            &mut l,
+            Vec2::new(500., 150.),
+            1920.,
+            1080.,
+            false,
+        );
+        assert_eq!((l.x, l.y, l.width, l.height), (100., 50., 1200., 600.));
 
-        // Releasing Shift resumes proportional scaling without mutating `ratio_locked`.
-        drag_selection(&mut drag, &mut l, Vec2::new(100., 0.), 1920., 1080., false);
-        assert_eq!((l.width, l.height), (1100., 594.));
+        // Holding Shift applies a temporary aspect-ratio lock without
+        // mutating the persistent `ratio_locked` toggle.
+        let mut drag = ActiveCanvasDrag::start(l.clone(), DragHandle::BottomRight, FULL_VIEWPORT);
+        drag_selection(&mut drag, &mut l, Vec2::new(-300., 0.), 1920., 1080., true);
+        assert_eq!((l.x, l.y, l.width, l.height), (100., 50., 900., 450.));
         assert!(!l.ratio_locked);
 
-        // Even when `layer.ratio_locked` is true (e.g. Camera), Shift+Drag temporarily stretches
-        // freely on canvas without clearing `layer.ratio_locked`.
+        // With the "Lock aspect ratio" toggle on (e.g. Camera), dragging
+        // stays proportional even without Shift.
         l.ratio_locked = true;
         let mut edge_drag = ActiveCanvasDrag::start(l.clone(), DragHandle::Bottom, FULL_VIEWPORT);
         drag_selection(
             &mut edge_drag,
             &mut l,
-            Vec2::new(0., 106.),
+            Vec2::new(0., 45.),
             1920.,
             1080.,
-            true,
+            false,
         );
-        assert_eq!((l.width, l.height), (1100., 700.));
+        assert_eq!((l.x, l.y, l.width, l.height), (100., 50., 990., 495.));
         assert!(l.ratio_locked);
     }
 
@@ -3796,11 +3853,11 @@ mod tests {
 
         assert_eq!(
             canvas_handle_hint(LayerKind::Camera),
-            "Drag to resize · Shift+Drag stretch · Alt+Drag crop"
+            "Drag to resize one side · Shift+Drag keep ratio · Alt+Drag crop"
         );
         assert_eq!(
             canvas_handle_hint(LayerKind::Color),
-            "Drag to resize · Shift+Drag stretch"
+            "Drag to resize one side · Shift+Drag keep ratio"
         );
     }
 

@@ -265,6 +265,11 @@ pub(in crate::app) enum WorkerMsg {
     WishesInstalled(Result<(), String>),
     CameraProgress(EngineDownloadProgress),
     CameraInstalled(Result<(), String>),
+    CdnPackInstalled {
+        pack_id: String,
+        result: Result<(), String>,
+    },
+    UserExtensionInstalled(Result<String, String>),
     MobileCastProgress(EngineDownloadProgress),
     MobileCastFinished(Result<usize, String>),
     MobileCastFirewallChecked(MobileCastFirewallStatus),
@@ -979,6 +984,15 @@ pub struct StudioLiteApp {
     pub(in crate::app) window_probe_inflight: bool,
     pub(in crate::app) zoom_follow_inflight: Arc<AtomicBool>,
     pub(in crate::app) zoom_follow_last_pointer: Option<(i32, i32)>,
+    /// Geometry last sent to the bridge per zoom-follow layer:
+    /// (id, [x, y, width, height, source_w, source_h, crop_l, crop_t,
+    /// crop_r, crop_b] as f32 bits). Dedupe compares this, not just the
+    /// pointer, so a window/display moving or resizing under a stationary
+    /// cursor still recenters the zoom.
+    pub(in crate::app) zoom_follow_last_sent: Vec<(String, [u32; 10])>,
+    /// After a failed zoom update, retry no sooner than this instant so a
+    /// persistently inactive source does not spam the bridge every tick.
+    pub(in crate::app) zoom_follow_retry_after: Option<Instant>,
     pub(in crate::app) zoom_follow_last_scene_gen: u64,
     pub(in crate::app) last_zoom_follow_check: Instant,
     pub(in crate::app) preview_frames_after_sync: u32,
@@ -1215,6 +1229,7 @@ impl StudioLiteApp {
             &userdata_dir(&project_root),
             auto_open_modal.as_deref() == Some("extension_hub"),
         );
+        hub.refresh_packs(&project_root);
         hub.camera_active = studio_core::engine_updater::is_camera_installed(&project_root);
         hub.camera_pending =
             studio_core::engine_updater::is_camera_uninstall_pending(&project_root);
@@ -1389,6 +1404,8 @@ impl StudioLiteApp {
             window_probe_inflight: false,
             zoom_follow_inflight: Arc::new(AtomicBool::new(false)),
             zoom_follow_last_pointer: None,
+            zoom_follow_last_sent: Vec::new(),
+            zoom_follow_retry_after: None,
             zoom_follow_last_scene_gen: 0,
             last_zoom_follow_check: Instant::now(),
             preview_frames_after_sync: 0,

@@ -553,15 +553,28 @@ function resolveLayerWithLiveSourceSize(layer, entry = null) {
   const backend = String(entry.backend || '');
   // Display-scaled native Browser Sources deliver a smaller SharedMemory texture while keeping
   // logical sourceWidth/sourceHeight intact for the editor UI; map the capture texture to layer.width/height.
-  if (backend === 'ls_browser' && String(entry.kind || '').toLowerCase() === 'browser') {
+  // The compatibility path delivers a bw x bh PNG as ls_image, so key on the
+  // browser kind plus a recorded capture size, not only on ls_browser.
+  if (
+    String(entry.kind || '').toLowerCase() === 'browser' &&
+    (backend === 'ls_browser' || backend === 'ls_image')
+  ) {
     const capW = Number(entry.captureWidth) || 0;
     const capH = Number(entry.captureHeight) || 0;
-    const hasCrop =
-      (Number(safeLayer.cropLeft) || 0) > 0 ||
-      (Number(safeLayer.cropTop) || 0) > 0 ||
-      (Number(safeLayer.cropRight) || 0) > 0 ||
-      (Number(safeLayer.cropBottom) || 0) > 0;
-    if (!hasCrop && Number.isFinite(capW) && capW >= 16 && Number.isFinite(capH) && capH >= 16) {
+    if (Number.isFinite(capW) && capW >= 16 && Number.isFinite(capH) && capH >= 16) {
+      // Crop edges are authored in logical source pixels. Convert them into
+      // capture-texture pixels so size/scale/clip all describe the real
+      // texture; otherwise a cropped (e.g. auto-fit) overlay keeps a logical
+      // size denominator and its content spills past the layer box.
+      const logicalW = Number(safeLayer.sourceWidth) > 0 ? Number(safeLayer.sourceWidth) : capW;
+      const logicalH =
+        Number(safeLayer.sourceHeight) > 0 ? Number(safeLayer.sourceHeight) : capH;
+      const ratioX = capW / logicalW;
+      const ratioY = capH / logicalH;
+      safeLayer.cropLeft = Math.max(0, Number(safeLayer.cropLeft) || 0) * ratioX;
+      safeLayer.cropRight = Math.max(0, Number(safeLayer.cropRight) || 0) * ratioX;
+      safeLayer.cropTop = Math.max(0, Number(safeLayer.cropTop) || 0) * ratioY;
+      safeLayer.cropBottom = Math.max(0, Number(safeLayer.cropBottom) || 0) * ratioY;
       safeLayer.sourceWidth = capW;
       safeLayer.sourceHeight = capH;
     }

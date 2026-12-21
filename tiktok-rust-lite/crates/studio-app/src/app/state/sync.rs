@@ -15,6 +15,52 @@ fn preview_tick(last: Instant, now: Instant, interval: Duration) -> Option<Insta
     })
 }
 
+/// Maps a screen-space cursor position into source coordinates for
+/// cursor-follow zoom. `bounds` is the captured area in physical screen
+/// pixels `(left, top, width, height)` — a display rect or a window client
+/// rect, both read under a per-monitor-DPI-aware thread context, so they
+/// share the cursor's physical-pixel space at any Windows display scaling
+/// (100%/125%/150%...). The source size may be in different units (e.g. a
+/// logical 1536x864 source for a physical 1920x1080 display at 125%), so
+/// the mapping is by ratio, never by raw offset: the same fraction across
+/// the bounds is the same fraction across the source, and crop values stay
+/// in the source units the bridge/compositor expect.
+///
+/// The `+ 0.5` uses the center of the cursor's hotspot pixel: Win32 reports
+/// the integer pixel the hotspot is in, and that pixel spans
+/// `[n, n + 1)` in continuous coordinates, so its center is `n + 0.5`.
+/// Without it the zoom window centers half a source pixel up-left of the
+/// cursor (magnified by the zoom scale on the canvas).
+///
+/// Returns `None` when the cursor is outside `bounds`.
+#[cfg(any(test, target_os = "windows"))]
+fn pointer_focus_in_source(
+    pointer: (i32, i32),
+    bounds: (i32, i32, i32, i32),
+    source_w: f32,
+    source_h: f32,
+) -> Option<(f32, f32)> {
+    let (left, top, width, height) = bounds;
+    if width <= 0
+        || height <= 0
+        || !source_w.is_finite()
+        || !source_h.is_finite()
+        || source_w <= 0.0
+        || source_h <= 0.0
+        || pointer.0 < left
+        || pointer.1 < top
+        || pointer.0 >= left + width
+        || pointer.1 >= top + height
+    {
+        return None;
+    }
+    let dx = (pointer.0 - left) as f32 + 0.5;
+    let dy = (pointer.1 - top) as f32 + 0.5;
+    // Multiply before dividing so the common 1:1 case (source size equals
+    // bounds size) is exact instead of accumulating division rounding.
+    Some((dx * source_w / width as f32, dy * source_h / height as f32))
+}
+
 #[cfg(target_os = "windows")]
 fn apply_zoom_follow_to_layer(
     layer: &mut ObsLayer,
@@ -51,18 +97,14 @@ fn apply_zoom_follow_to_layer(
         }
         _ => None,
     };
-    let Some((left, top, width, height)) =
-        bounds.filter(|(_, _, width, height)| *width > 0 && *height > 0)
+    let Some(bounds) = bounds.filter(|(_, _, width, height)| *width > 0 && *height > 0) else {
+        return;
+    };
+    let Some((focus_x, focus_y)) =
+        pointer_focus_in_source(pointer, bounds, layer.source_width, layer.source_height)
     else {
         return;
     };
-    if pointer.0 < left || pointer.1 < top || pointer.0 >= left + width || pointer.1 >= top + height
-    {
-        return;
-    }
-
-    let focus_x = (pointer.0 - left) as f32 / width as f32 * layer.source_width;
-    let focus_y = (pointer.1 - top) as f32 / height as f32 * layer.source_height;
     if let Some((crop_left, crop_top, crop_right, crop_bottom)) =
         crate::obs_model::zoom_follow_crop(layer, focus_x, focus_y, layer.zoom_follow_scale())
     {
@@ -116,12 +158,67 @@ fn zoom_follow_applies_source_crop_around_the_pointer_at_selected_scale() {
         layer.crop_right,
         layer.crop_bottom,
     ];
-    let expected = [260.0, 165.0, 1180.0, 645.0];
+    // Focus is the center of hotspot pixel (500, 300), i.e. (500.5, 300.5);
+    // the 480x270 zoom window (1920x1080 at 4x) centers exactly on it.
+    let expected = [260.5, 165.5, 1179.5, 644.5];
     assert!(
         actual
             .into_iter()
             .zip(expected)
             .all(|(actual, expected)| (actual - expected).abs() < 0.001)
+    );
+}
+
+#[test]
+fn pointer_focus_maps_screen_to_source_by_ratio_with_pixel_center() {
+    let close = |actual: Option<(f32, f32)>, expected: (f32, f32)| {
+        let (x, y) = actual.expect("focus inside bounds");
+        assert!(
+            (x - expected.0).abs() < 0.001 && (y - expected.1).abs() < 0.001,
+            "({x}, {y}) != {expected:?}"
+        );
+    };
+    // 1:1 physical source: focus is the hotspot pixel's center.
+    close(
+        pointer_focus_in_source((500, 300), (0, 0, 1920, 1080), 1920.0, 1080.0),
+        (500.5, 300.5),
+    );
+    // Secondary display left of primary (negative origin), same size.
+    close(
+        pointer_focus_in_source((-1420, 372), (-1920, 72, 1920, 1080), 1920.0, 1080.0),
+        (500.5, 300.5),
+    );
+    // 125% Windows scaling: physical bounds 1920x1080, logical source
+    // 1536x864. Center of the display maps to center of the source, and a
+    // quarter across maps to a quarter across — ratio, not raw offset.
+    close(
+        pointer_focus_in_source((959, 539), (0, 0, 1920, 1080), 1536.0, 864.0),
+        (767.6, 431.6),
+    );
+    close(
+        pointer_focus_in_source((479, 269), (0, 0, 1920, 1080), 1536.0, 864.0),
+        (383.6, 215.6),
+    );
+    // Window client area offset on screen, source smaller than client
+    // (capture downscaled): fractions still line up.
+    close(
+        pointer_focus_in_source((300, 250), (100, 50, 800, 600), 400.0, 300.0),
+        (100.25, 100.25),
+    );
+    // Outside the bounds (each side), degenerate bounds/source: no focus.
+    for pointer in [(-1, 300), (1920, 300), (500, -1), (500, 1080)] {
+        assert_eq!(
+            pointer_focus_in_source(pointer, (0, 0, 1920, 1080), 1920.0, 1080.0),
+            None
+        );
+    }
+    assert_eq!(
+        pointer_focus_in_source((0, 0), (0, 0, 0, 1080), 1920.0, 1080.0),
+        None
+    );
+    assert_eq!(
+        pointer_focus_in_source((0, 0), (0, 0, 1920, 1080), f32::NAN, 1080.0),
+        None
     );
 }
 
@@ -670,6 +767,7 @@ impl StudioLiteApp {
             .any(ObsLayer::zoom_follow_enabled)
         {
             self.zoom_follow_last_pointer = None;
+            self.zoom_follow_last_sent.clear();
             self.zoom_follow_last_scene_gen = self.program_scene_gen;
             return;
         }
@@ -687,6 +785,7 @@ impl StudioLiteApp {
             .collect();
         if layers.is_empty() {
             self.zoom_follow_last_pointer = None;
+            self.zoom_follow_last_sent.clear();
             self.zoom_follow_last_scene_gen = self.program_scene_gen;
             return;
         }
@@ -699,12 +798,50 @@ impl StudioLiteApp {
         if self.zoom_follow_inflight.load(Ordering::SeqCst) {
             return;
         }
+        if self
+            .zoom_follow_retry_after
+            .is_some_and(|retry_after| Instant::now() < retry_after)
+        {
+            return;
+        }
         let Some(pointer) = crate::win_preview::cursor_screen_position() else {
             return;
         };
-        if self.zoom_follow_last_pointer == Some(pointer)
+        // Compute the zoom crop first, then dedupe on the geometry that
+        // would be sent — not on the pointer alone. A game/window moving
+        // or resizing under a stationary cursor (or a display mode change)
+        // changes the correct crop even though the pointer never moved;
+        // pointer-only dedupe left the live zoom centered on the old spot.
+        let displays = crate::win_preview::desktop_display_bounds();
+        let mut zoomed_layers = Vec::with_capacity(layers.len());
+        for mut layer in layers {
+            apply_zoom_follow_to_layer(&mut layer, pointer, &displays, &self.preview_windows);
+            zoomed_layers.push(layer);
+        }
+        let signature: Vec<(String, [u32; 10])> = zoomed_layers
+            .iter()
+            .map(|layer| {
+                (
+                    layer.id.clone(),
+                    [
+                        layer.x.to_bits(),
+                        layer.y.to_bits(),
+                        layer.width.to_bits(),
+                        layer.height.to_bits(),
+                        layer.source_width.to_bits(),
+                        layer.source_height.to_bits(),
+                        layer.crop_left.to_bits(),
+                        layer.crop_top.to_bits(),
+                        layer.crop_right.to_bits(),
+                        layer.crop_bottom.to_bits(),
+                    ],
+                )
+            })
+            .collect();
+        if signature == self.zoom_follow_last_sent
             && self.zoom_follow_last_scene_gen == self.program_scene_gen
         {
+            self.zoom_follow_last_pointer = Some(pointer);
             return;
         }
         let Some(client) = self.bridge.clone() else {
@@ -714,14 +851,13 @@ impl StudioLiteApp {
             return;
         }
 
-        let displays = crate::win_preview::desktop_display_bounds();
-        let mut updates = Vec::with_capacity(layers.len());
-        for mut layer in layers {
-            apply_zoom_follow_to_layer(&mut layer, pointer, &displays, &self.preview_windows);
-            updates.push(json!({ "id": layer.id, "layer": layer.to_bridge_json() }));
-        }
+        let updates: Vec<Value> = zoomed_layers
+            .iter()
+            .map(|layer| json!({ "id": layer.id, "layer": layer.to_bridge_json() }))
+            .collect();
 
         self.zoom_follow_last_pointer = Some(pointer);
+        self.zoom_follow_last_sent = signature;
         self.zoom_follow_last_scene_gen = self.program_scene_gen;
         let tx = self.tx.clone();
         thread::spawn(move || {

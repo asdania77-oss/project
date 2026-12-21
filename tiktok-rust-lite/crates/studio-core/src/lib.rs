@@ -3,6 +3,7 @@ pub mod authenticode;
 pub mod bridge_client;
 pub mod diagnostic_log;
 pub mod engine_updater;
+pub mod extensions;
 pub mod runtime_guard;
 pub mod session_import;
 pub mod win32_util;

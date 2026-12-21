@@ -4,6 +4,18 @@ All notable changes to **TikTok Rust Lite** are documented in this file.
 
 ## Unreleased
 
+### Zoom follow cursor centering
+
+- The cursor hotspot pixel center is now the exact center of the zoom window (half-pixel correction, ratio mapping so physical display/window bounds line up with logical source units at any Windows display scaling), clamped flush inside the source's visible region at the edges.
+- Zoom no longer engages when the cursor is over source area the user cropped away; the unzoomed crop is kept instead of centering on the crop edge.
+- Live zoom updates dedupe on the geometry actually sent, so a window/display moving or resizing under a stationary cursor recenters the zoom, and a failed update retries (with 1s backoff) instead of staying off-center until the pointer moves.
+- Local preview capture rects round both interval edges, keeping fractional zoom crops centered within half a pixel.
+
+### Extension Hub: more installable extensions
+
+- New official packs in **Tools > Extension Hub**, carved out of the same TikTok LIVE Studio package on TikTok's official CDN as the engine/Camera/Mobile Casting (package MD5 + Authenticode verified, no new download URLs): **Scene Transitions FX** (`effect_universal_canvas_filter.dll`), **Graffiti Drawing Source** (`graffiti_visual_source.dll`, plug-in only — drawing UI not wired up yet), **Browser Source Support** (add/repair the browser plug-in without reinstalling the engine) and **Language Pack** (non-English `locales/*.pak`). Installed packs are preserved across engine updates and can be removed (deferred to restart while files are locked).
+- **Your extensions**: install asset packs (overlays, backgrounds, sounds, HTML widgets) from a local `.zip` or a user-pasted `https://` URL, with size caps, safe extraction (path-traversal/symlink/CRC checks), native-executable rejection, optional `extension.json` manifest, install registry in userdata `extensions/installed.json`, Open folder and Remove. The hub list now scrolls.
+
 ### Gift Goal (Target Hadiah) + Top 3 Pemberi Hadiah
 
 - Live Feed now has a **Gift Goal (Target Hadiah)** panel: every gift adds its coins/diamonds automatically (combo streaks count their delta only, never double), with collected/target, a progress bar and percent (display capped at 100% while the total keeps counting), an editable target with presets, Reset, and Copy text. Target and collected persist in the profile.

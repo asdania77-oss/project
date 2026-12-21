@@ -81,7 +81,7 @@ Dragging a resize handle keeps the source proportions by default; hold **Shift**
 - **Sources** supports game, window and display capture, cameras, local media, Mobile Cast (auto-rotating portrait/landscape) and browser overlays. Import scenes from OBS Studio or Streamlabs Desktop, or export both layouts via **Scenes > Export Scenes...**.
 - **Studio Mode** separates Preview and Program. Transition a scene to Program to change what viewers see.
 - **Live Feed** shows chat, gifts, follows, shares, likes and real viewer avatars. Pop it out with **Pin** (always-on-top over games, stays visible when minimized) and **Glass** (`0%–100%` background-only transparency with **Clear** backdrop while chat text and profile photos stay 100% opaque). Customize card styles under **Live Feed > Settings > Custom CSS**. Alert Box styling is independent.
-- **Tools > Extension Hub** provides optional Mobile Casting and the Viewer Wishes gift catalog.
+- **Tools > Extension Hub** provides optional Mobile Casting, Camera Support, the Viewer Wishes gift catalog, Scene Transitions FX, Graffiti Drawing Source, Browser Source Support and a Language Pack (all from TikTok's official CDN package), plus asset-pack extensions installed from your own `.zip` file or `https://` link.
 - **Help > LIVE Diagnostics** shows recent capture, encoder and outgoing video statistics. Auto-sync can retry a reconnect up to three times. Selecting Stop cancels pending retries.
 
 See [source controls and troubleshooting](docs/USER_GUIDE.md#source-controls) and [preview memory tests and measurement guidance](docs/PERFORMANCE.md).

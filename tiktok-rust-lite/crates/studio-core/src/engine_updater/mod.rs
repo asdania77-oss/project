@@ -70,6 +70,7 @@ pub fn uninstall_camera_support(project_root: &Path) -> Result<(), String> {
 
 /// Used during engine updates when Camera Support was already installed so upgraded
 /// runtimes retain matching versioned `CAMERA_FILTER` and `libeffect` DLLs.
+#[cfg(test)]
 fn classify_engine_or_camera_file(path: &str) -> Option<bool> {
     classify_engine_file(path).or_else(|| camera_file(path).then_some(false))
 }
@@ -203,6 +204,257 @@ pub fn install_camera_support(
     }
     publish_staged_camera_support(&stage, &rt)
 }
+/// Optional packs carved out of the *same* pinned TikTok LIVE Studio installer
+/// package the engine, Camera Support and Mobile Casting already download from
+/// TikTok's official CDN. No other download URL is introduced: each pack is a
+/// file filter over that package's NSIS manifest, verified against the
+/// package `md5.json` and, for PE binaries, Windows Authenticode with the
+/// trusted-publisher allowlist before anything is published into `.runtime`.
+pub struct CdnExtensionPack {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub summary: &'static str,
+}
+
+pub const CDN_EXTENSION_PACKS: &[CdnExtensionPack] = &[
+    CdnExtensionPack {
+        id: "scene-transitions",
+        title: "Scene Transitions FX",
+        summary: "MediaSDK canvas transition filter (fade, slide, swipe, fade to color) \
+                  used when switching scenes. Official TikTok plug-in from the engine package.",
+    },
+    CdnExtensionPack {
+        id: "graffiti-source",
+        title: "Graffiti Drawing Source",
+        summary: "Official TikTok graffiti visual-source plug-in from the engine package. \
+                  Installs the MediaSDK plug-in; a drawing source UI is not wired up yet.",
+    },
+    CdnExtensionPack {
+        id: "browser-source",
+        title: "Browser Source Support",
+        summary: "Native browser/overlay capture plug-in. Normally included with the engine; \
+                  install here to add or repair it without reinstalling the whole engine.",
+    },
+    CdnExtensionPack {
+        id: "language-pack",
+        title: "Language Pack",
+        summary: "Extra Chromium/MediaSDK UI languages from the official TikTok package \
+                  (the base engine ships English only).",
+    },
+];
+
+const CANVAS_FILTER: &str =
+    "resources/app/electron/sdk/lib/MediaSDK_V2/plugins/effect_universal_canvas_filter.dll";
+const GRAFFITI_SOURCE: &str =
+    "resources/app/electron/sdk/lib/MediaSDK_V2/plugins/graffiti_visual_source.dll";
+
+fn cdn_pack(id: &str) -> Option<&'static CdnExtensionPack> {
+    CDN_EXTENSION_PACKS.iter().find(|pack| pack.id == id)
+}
+
+/// Returns `true` when `rel_slash` (a path inside the TikTok installer
+/// package) belongs to the named optional pack.
+pub fn classify_cdn_pack_file(pack_id: &str, rel_slash: &str) -> bool {
+    let clean = rel_slash.trim_start_matches('/');
+    if clean.is_empty() || clean.contains("..") {
+        return false;
+    }
+    let low = clean.to_ascii_lowercase();
+    match pack_id {
+        "scene-transitions" => low == CANVAS_FILTER.to_ascii_lowercase(),
+        "graffiti-source" => low == GRAFFITI_SOURCE.to_ascii_lowercase(),
+        "browser-source" => BROWSER_FILES.iter().any(|p| low == p.to_ascii_lowercase()),
+        "language-pack" => {
+            low.starts_with("locales/")
+                && low.ends_with(".pak")
+                && low != "locales/en-us.pak"
+                && !low["locales/".len()..].contains('/')
+        }
+        _ => false,
+    }
+}
+
+fn cdn_pack_uninstall_marker(rt: &Path, pack_id: &str) -> PathBuf {
+    rt.join(format!(".ext_uninstall_pending-{pack_id}"))
+}
+
+fn cdn_pack_ready(rt: &Path, pack_id: &str) -> bool {
+    match pack_id {
+        "scene-transitions" => runtime_file_ready(&rt.join(CANVAS_FILTER)),
+        "graffiti-source" => runtime_file_ready(&rt.join(GRAFFITI_SOURCE)),
+        "browser-source" => browser_support_ready(rt),
+        "language-pack" => std::fs::read_dir(rt.join("locales"))
+            .map(|entries| {
+                entries.flatten().any(|entry| {
+                    let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                    name.ends_with(".pak") && name != "en-us.pak" && runtime_file_ready(&entry.path())
+                })
+            })
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
+pub fn is_cdn_pack_installed(project_root: &Path, pack_id: &str) -> bool {
+    let rt = project_root.join(".runtime");
+    cdn_pack(pack_id).is_some()
+        && !cdn_pack_uninstall_marker(&rt, pack_id).exists()
+        && cdn_pack_ready(&rt, pack_id)
+}
+
+fn cdn_pack_files(rt: &Path, pack_id: &str) -> Vec<PathBuf> {
+    match pack_id {
+        "scene-transitions" => vec![rt.join(CANVAS_FILTER)],
+        "graffiti-source" => vec![rt.join(GRAFFITI_SOURCE)],
+        "browser-source" => BROWSER_FILES.iter().map(|p| rt.join(p)).collect(),
+        "language-pack" => std::fs::read_dir(rt.join("locales"))
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| {
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                            .unwrap_or_default();
+                        name.ends_with(".pak") && name != "en-us.pak"
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// Deletes pack files whose uninstall was deferred because the running
+/// engine held them open. Called before the bridge boots, mirroring
+/// `cleanup_pending_camera_uninstall`.
+pub fn cleanup_pending_cdn_pack_uninstalls(project_root: &Path) {
+    let rt = project_root.join(".runtime");
+    if is_reparse_point(&rt) {
+        return;
+    }
+    for pack in CDN_EXTENSION_PACKS {
+        let marker = cdn_pack_uninstall_marker(&rt, pack.id);
+        if !marker.exists() {
+            continue;
+        }
+        for file in cdn_pack_files(&rt, pack.id) {
+            let _ = std::fs::remove_file(&file);
+        }
+        if cdn_pack_files(&rt, pack.id).iter().all(|f| !f.exists()) {
+            let _ = std::fs::remove_file(&marker);
+        }
+    }
+}
+
+pub fn uninstall_cdn_pack(project_root: &Path, pack_id: &str) -> Result<(), String> {
+    let pack = cdn_pack(pack_id).ok_or_else(|| format!("Unknown extension pack: {pack_id}"))?;
+    let rt = project_root.join(".runtime");
+    if !rt.exists() {
+        return Ok(());
+    }
+    if is_reparse_point(&rt) {
+        return Err("Refusing to modify a linked .runtime directory".into());
+    }
+    let marker = cdn_pack_uninstall_marker(&rt, pack.id);
+    std::fs::write(&marker, b"1").map_err(|e| format!("Marking {} uninstall: {e}", pack.title))?;
+    cleanup_pending_cdn_pack_uninstalls(project_root);
+    // A still-present marker means a file is locked by the running engine;
+    // the pack already reads as uninstalled and cleanup finishes on restart.
+    Ok(())
+}
+
+/// Downloads one optional pack from the same TikTok CDN installer package and
+/// version as the staged engine (recorded in `.staged_source.json`), exactly
+/// like Camera Support. Fails closed on MD5 or Authenticode mismatch.
+pub fn install_cdn_pack(
+    project_root: &Path,
+    pack_id: &str,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(EngineDownloadProgress),
+) -> Result<(), String> {
+    let pack = cdn_pack(pack_id).ok_or_else(|| format!("Unknown extension pack: {pack_id}"))?;
+    let rt = project_root.join(".runtime");
+    if !rt.is_dir() || is_reparse_point(&rt) {
+        return Err("Install the standalone engine first in Settings > Stream.".into());
+    }
+    let _ = std::fs::remove_file(cdn_pack_uninstall_marker(&rt, pack.id));
+    if cdn_pack_ready(&rt, pack.id) {
+        return Ok(());
+    }
+    let marker: Value = serde_json::from_slice(
+        &std::fs::read(rt.join(".staged_source.json")).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    let url = marker["sourceDir"]
+        .as_str()
+        .and_then(|s| s.strip_prefix("cdn:"))
+        .ok_or("This extension needs the engine staged from TikTok LIVE Studio")?;
+    let version = marker["version"]
+        .as_str()
+        .ok_or("Missing MediaSDK version")?;
+    if !url.contains(&format!("/{version}/"))
+        || staged_runtime_version(project_root).as_deref() != Some(version)
+    {
+        return Err("MediaSDK version mismatch".into());
+    }
+    if !is_allowed_tiktok_release_url(url) {
+        return Err("Invalid extension download URL".into());
+    }
+    validate_runtime_version(Some(version))?;
+    let pack_id_owned = pack.id.to_owned();
+    let (manifest, hashes) = download::load_manifest(url, cancel, |p| {
+        classify_cdn_pack_file(&pack_id_owned, p).then_some(false)
+    })?;
+    let rel_paths: Vec<String> = manifest.files.iter().map(|f| f.rel_path.clone()).collect();
+    let has_pe = rel_paths.iter().any(|p| {
+        let low = p.to_ascii_lowercase();
+        low.ends_with(".exe") || low.ends_with(".dll")
+    });
+    let stage = project_root.join(format!(".ext_staging-{}-{}", pack.id, std::process::id()));
+    let _guard = download::prepare_stage(&stage)?;
+    download::stage_files(
+        url,
+        manifest,
+        &hashes,
+        &stage,
+        cancel,
+        &format!("Downloading {}...", pack.title),
+        &mut on_progress,
+    )?;
+    // The language pack contains no PE binaries; MD5 verification against the
+    // package manifest (done while staging) is its integrity check.
+    if has_pe {
+        crate::authenticode::verify_staged_directory_authenticode(&stage, true, cancel)?;
+    }
+    if !cdn_pack_ready(&stage, pack.id) {
+        return Err(format!("Incomplete {} package", pack.title));
+    }
+    if cancel.load(Ordering::SeqCst) {
+        return Err("Download cancelled".into());
+    }
+    for rel in &rel_paths {
+        let dst = rt.join(rel);
+        if dst
+            .ancestors()
+            .take_while(|p| p.starts_with(&rt))
+            .any(is_reparse_point)
+        {
+            return Err(format!(
+                "Refusing to install {} across a linked path: {}",
+                pack.title,
+                dst.display()
+            ));
+        }
+        move_staged_camera_file(&stage.join(rel), &dst, pack.title)?;
+    }
+    if !cdn_pack_ready(&rt, pack.id) {
+        return Err(format!("{} was not found in the engine package", pack.title));
+    }
+    Ok(())
+}
+
 mod download;
 mod nsis;
 mod winhttp;
@@ -222,7 +474,7 @@ pub use nsis::{
     parse_nsis_engine_manifest, parse_nsis_manifest_with_filter,
 };
 use nsis::{fetch_nsis_md5_manifest, inflate_raw_deflate};
-use winhttp::winhttp_client;
+pub(crate) use winhttp::winhttp_client;
 
 /// Pinned to the last upstream commit that touched `gift-ids.json` (fec90fe2, 2026-08-07)
 /// so a changed, removed or hijacked upstream repository cannot silently alter the Viewer
@@ -1064,11 +1316,23 @@ pub fn prepare_engine_from_cdn<'a>(
     });
 
     check_cancelled(cancel)?;
+    // Independently installed optional packs survive an engine update, the
+    // same way Camera Support already does.
     let keep_camera = is_camera_installed(project_root);
-    let classifier = if keep_camera {
-        classify_engine_or_camera_file
-    } else {
-        classify_engine_file
+    let keep_packs: Vec<&'static str> = CDN_EXTENSION_PACKS
+        .iter()
+        .map(|pack| pack.id)
+        .filter(|id| is_cdn_pack_installed(project_root, id))
+        .collect();
+    let classifier = |path: &str| {
+        classify_engine_file(path)
+            .or_else(|| (keep_camera && camera_file(path)).then_some(false))
+            .or_else(|| {
+                keep_packs
+                    .iter()
+                    .any(|id| classify_cdn_pack_file(id, path))
+                    .then_some(false)
+            })
     };
     let (manifest, hashes) = download::load_manifest(&release.url, cancel, classifier)?;
     let files_total = manifest.files.len();
@@ -1445,6 +1709,27 @@ mod tests {
             ),
             None
         );
+
+        // Optional CDN extension packs carved out of the same TikTok package
+        assert!(classify_cdn_pack_file(
+            "scene-transitions",
+            "resources/app/electron/sdk/lib/MediaSDK_V2/plugins/effect_universal_canvas_filter.dll"
+        ));
+        assert!(classify_cdn_pack_file(
+            "graffiti-source",
+            "resources/app/electron/sdk/lib/MediaSDK_V2/plugins/graffiti_visual_source.dll"
+        ));
+        assert!(classify_cdn_pack_file(
+            "browser-source",
+            "resources/app/electron/sdk/lib/MediaSDK_V2/plugins/browser_visual_source.dll"
+        ));
+        assert!(classify_cdn_pack_file("browser-source", "capture_service_client.dll"));
+        assert!(classify_cdn_pack_file("language-pack", "locales/id.pak"));
+        assert!(!classify_cdn_pack_file("language-pack", "locales/en-US.pak"));
+        assert!(!classify_cdn_pack_file("language-pack", "locales/sub/fr.pak"));
+        assert!(!classify_cdn_pack_file("scene-transitions", "lynx.dll"));
+        assert!(!classify_cdn_pack_file("unknown-pack", "locales/id.pak"));
+        assert!(!classify_cdn_pack_file("language-pack", "../locales/id.pak"));
 
         // Optional Mobile Casting pack classifier
         assert!(classify_mobile_casting_file(

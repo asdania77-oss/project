@@ -1370,7 +1370,7 @@ impl StudioLiteApp {
                     t_mod |= ui
                         .checkbox(&mut layer.ratio_locked, "Lock aspect ratio")
                         .on_hover_text(
-                            "Hold Ctrl while resizing on the canvas for a temporary lock.",
+                            "Hold Shift while resizing on the canvas for a temporary lock.",
                         )
                         .changed();
                     if croppable

@@ -124,8 +124,8 @@ pub(super) mod winhttp_client {
             ),
             None => (host_port.to_string(), 443),
         };
-        if host.is_empty() {
-            return Err(format!("Empty host in URL: {url}"));
+        if host.is_empty() || host.contains('@') || host.contains(char::is_whitespace) {
+            return Err(format!("Invalid host in URL: {url}"));
         }
         Ok((host, port, path.to_string()))
     }
@@ -146,6 +146,7 @@ pub(super) mod winhttp_client {
         base_url: &str,
         h_request: HInternet,
         host: &str,
+        restrict_to_tiktok_domains: bool,
     ) -> Result<String, String> {
         let mut loc_len: Dword = 0;
         // SAFETY: `WinHttpQueryHeaders` with a null buffer writes the required buffer size in
@@ -203,7 +204,7 @@ pub(super) mod winhttp_client {
             ));
         };
         let (next_host, _, _) = parse_https_url(&next_url)?;
-        if !is_allowed_download_redirect_host(&next_host) {
+        if restrict_to_tiktok_domains && !is_allowed_download_redirect_host(&next_host) {
             return Err(format!(
                 "Download redirect to a host outside the allowed TikTok domains rejected: {next_host}"
             ));
@@ -216,6 +217,29 @@ pub(super) mod winhttp_client {
         range: Option<(u64, u64)>,
         cancel: Option<&std::sync::atomic::AtomicBool>,
         on_chunk: impl FnMut(usize),
+    ) -> Result<(u32, Vec<u8>), String> {
+        https_get_bytes_inner(url, range, cancel, on_chunk, None, true)
+    }
+
+    /// Downloads a user-supplied HTTPS URL (Extension Hub "install from URL").
+    /// Redirects may go to any HTTPS host because the user chose the URL, but
+    /// the body is hard-capped at `max_bytes` while streaming.
+    pub fn https_get_bytes_user_url(
+        url: &str,
+        max_bytes: usize,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+        on_chunk: impl FnMut(usize),
+    ) -> Result<(u32, Vec<u8>), String> {
+        https_get_bytes_inner(url, None, cancel, on_chunk, Some(max_bytes), false)
+    }
+
+    fn https_get_bytes_inner(
+        url: &str,
+        range: Option<(u64, u64)>,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+        on_chunk: impl FnMut(usize),
+        max_bytes: Option<usize>,
+        restrict_redirects: bool,
     ) -> Result<(u32, Vec<u8>), String> {
         let ua = wide_null_str("TikTok LIVE Studio/1.41.2");
         // SAFETY: `ua` is a valid NUL-terminated UTF-16 string; null proxy strings are permitted
@@ -245,7 +269,7 @@ pub(super) mod winhttp_client {
             OwnedHandle(h)
         };
 
-        request_once(&session, url, range, cancel, on_chunk, MAX_REDIRECT_HOPS)
+        request_once(&session, url, range, cancel, on_chunk, MAX_REDIRECT_HOPS, max_bytes, restrict_redirects)
     }
 
     /// Issues one HTTPS GET (with an optional Range header) through WinHTTP. Automatic 3xx
@@ -259,6 +283,8 @@ pub(super) mod winhttp_client {
         cancel: Option<&std::sync::atomic::AtomicBool>,
         mut on_chunk: impl FnMut(usize),
         hops_left: usize,
+        max_bytes: Option<usize>,
+        restrict_redirects: bool,
     ) -> Result<(u32, Vec<u8>), String> {
         let (host, port, path) = parse_https_url(url)?;
 
@@ -349,8 +375,8 @@ pub(super) mod winhttp_client {
                     "Too many download redirects (limit {MAX_REDIRECT_HOPS})"
                 ));
             }
-            let next_url = follow_redirect_target(url, req.0, &host)?;
-            return request_once(session, &next_url, range, cancel, on_chunk, hops_left - 1);
+            let next_url = follow_redirect_target(url, req.0, &host, restrict_redirects)?;
+            return request_once(session, &next_url, range, cancel, on_chunk, hops_left - 1, max_bytes, restrict_redirects);
         }
 
         // Do not buffer a whole installer when a server ignores the Range header.
@@ -405,6 +431,12 @@ pub(super) mod winhttp_client {
             if expected.is_some_and(|n| body.len() + read_now as usize > n) {
                 return Err("CDN exceeded requested range".into());
             }
+            if max_bytes.is_some_and(|n| body.len() + read_now as usize > n) {
+                return Err(format!(
+                    "Download exceeds {} MB safety limit",
+                    max_bytes.unwrap_or(0) / (1024 * 1024)
+                ));
+            }
             body.extend_from_slice(&scratch[..read_now as usize]);
             on_chunk(read_now as usize);
         }
@@ -421,6 +453,15 @@ pub(super) mod winhttp_client {
     pub fn https_get_bytes(
         _url: &str,
         _range: Option<(u64, u64)>,
+        _cancel: Option<&std::sync::atomic::AtomicBool>,
+        _on_chunk: impl FnMut(usize),
+    ) -> Result<(u32, Vec<u8>), String> {
+        Err("WinHTTP engine updater is only supported on Windows".into())
+    }
+
+    pub fn https_get_bytes_user_url(
+        _url: &str,
+        _max_bytes: usize,
         _cancel: Option<&std::sync::atomic::AtomicBool>,
         _on_chunk: impl FnMut(usize),
     ) -> Result<(u32, Vec<u8>), String> {

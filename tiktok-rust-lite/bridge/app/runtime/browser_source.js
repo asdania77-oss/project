@@ -539,9 +539,16 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
           if (typeof win.webContents.setZoomFactor === 'function') {
             win.webContents.setZoomFactor(initialZoom);
           }
-          const captureLayer = capturePlan.scaled
-            ? { ...layer, sourceWidth: initialCapW, sourceHeight: initialCapH }
-            : layer;
+          // Always describe the real capture texture: source size is the
+          // capture size and crop edges (authored in logical source pixels)
+          // are converted into capture pixels, matching
+          // resolveLayerWithLiveSourceSize for later transform updates.
+          const captureLayer = sceneVisual.resolveLayerWithLiveSourceSize(layer, {
+            backend: 'ls_browser',
+            kind: 'browser',
+            captureWidth: initialCapW,
+            captureHeight: initialCapH,
+          });
           uniAttr = buildVisualUniAttrFromLayer(captureLayer, canvasW, canvasH, fps, 8);
           res = await callMediaSdk('ls_browser.Create', {
             visualUniAttr: uniAttr,
@@ -581,7 +588,15 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
         logDebug('capture=compatibility');
         fs.writeFileSync(slot0, TRANSPARENT_1X1_PNG);
         fs.writeFileSync(latestPath, TRANSPARENT_1X1_PNG);
-        uniAttr = buildVisualUniAttrFromLayer(layer, canvasW, canvasH, fps, 5);
+        // The PNG frames are bw x bh; describe that texture (with crop
+        // converted from logical pixels), not the unclamped logical size.
+        const imageLayer = sceneVisual.resolveLayerWithLiveSourceSize(layer, {
+          backend: 'ls_image',
+          kind: 'browser',
+          captureWidth: bw,
+          captureHeight: bh,
+        });
+        uniAttr = buildVisualUniAttrFromLayer(imageLayer, canvasW, canvasH, fps, 5);
         res = await callMediaSdk('ls_image.Create', {
           visualUniAttr: uniAttr,
           createParam: { materialParam: { path: slot0, size: { x: bw, y: bh }, loop: true } },
