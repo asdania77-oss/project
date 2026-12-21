@@ -21,15 +21,16 @@ if (-not $SkipNpmCi) {
     if ($npmEc -ne 0) { exit $npmEc }
 }
 
-# Icon/logo are real source assets (scripts/generate_icon.py), embedded into
-# both exes via build.rs and packed into the installer for shortcuts. Fail
-# fast with a clear message instead of a cryptic resource/include_bytes
-# error mid-compile, and never fall back to a generated placeholder.
+# Icon/logo are the original app assets from assets/ (copper gear with the
+# TikTok note). They are embedded into both exes via build.rs and packed
+# into the installer for shortcuts. Fail fast with a clear message instead
+# of a cryptic resource/include_bytes error mid-compile, and never fall
+# back to generated/placeholder artwork.
 $IconPath = Join-Path $ProjectRoot "assets\tiktok-rust-lite.ico"
 $LogoPath = Join-Path $ProjectRoot "assets\tiktok-rust-lite-logo.png"
 foreach ($asset in @($IconPath, $LogoPath)) {
     if (-not (Test-Path $asset)) {
-        throw "Missing icon/logo asset: $asset (regenerate with: python scripts\generate_icon.py)"
+        throw "Missing original icon/logo asset: $asset (restore it from the original source assets; do not generate replacement artwork)"
     }
 }
 $icoBytes = [IO.File]::ReadAllBytes($IconPath)
