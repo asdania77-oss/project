@@ -1133,8 +1133,15 @@ impl BridgeClient {
                     let is_live_event =
                         evt_name == "im.events" || evt_name == "im.hostNotice";
                     if let Ok(mut evs) = events_reader.lock() {
-                        if evs.len() >= 512 {
-                            evs.remove(0);
+                        // Bounded queue (no unbounded memory if the UI
+                        // stalls), but shed expendable non-chat events
+                        // first so comments are the last thing dropped.
+                        while evs.len() >= 2048 {
+                            let shed = evs
+                                .iter()
+                                .position(|(name, _)| name != "im.events" && name != "im.hostNotice")
+                                .unwrap_or(0);
+                            evs.remove(shed);
                         }
                         evs.push((evt_name.to_string(), data));
                     }

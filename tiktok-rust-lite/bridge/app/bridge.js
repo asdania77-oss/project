@@ -335,6 +335,10 @@ const state = {
 
 function sendEvent(eventName, data) {
   if (state.resSocket && !state.resSocket.destroyed) {
+    // Backpressure guard: if the app falls behind, shed expendable
+    // status chatter instead of letting the socket buffer grow without
+    // bound. Chat-bearing im.events are never shed here.
+    if (eventName === 'im.status' && state.resSocket.writableLength > 4194304) return;
     state.resSocket.write(JSON.stringify({ event: eventName, data }) + '\n');
   }
 }

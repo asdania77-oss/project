@@ -81,6 +81,8 @@ $RequiredPayloadFiles = @(
     "bridge\app\package.json",
     "scripts\extract_mediasdk_proto.js",
     "docs\SISI-SERVER.md",
+    "docs\TIKTOK-SDK.md",
+    "sdk\sdk-manifest.json",
     "assets\tiktok-rust-lite-logo.png",
     "assets\tiktok-rust-lite.ico",
     "NOTICE",
@@ -134,6 +136,12 @@ Add-PayloadFile (Join-Path $ProjectRoot "scripts\extract_mediasdk_proto.js") "sc
 # Sisi live-event server is compiled into tiktok-rust-lite.exe itself and
 # auto-starts with the app; its docs ship in the same installer package.
 Add-PayloadFile (Join-Path $ProjectRoot "docs\SISI-SERVER.md") "docs/SISI-SERVER.md"
+# TikTok SDK package manifest + inventory ship in the installer so the
+# installed app documents exactly which official SDKs/features it carries
+# (MediaSDK engine itself is downloaded from the official source at
+# install time and Authenticode-verified, never redistributed).
+Add-PayloadFile (Join-Path $ProjectRoot "docs\TIKTOK-SDK.md") "docs/TIKTOK-SDK.md"
+Add-PayloadFile (Join-Path $ProjectRoot "sdk\sdk-manifest.json") "sdk/sdk-manifest.json"
 
 $NodeMods = Join-Path $ProjectRoot "bridge\app\node_modules"
 if (Test-Path $NodeMods) {
@@ -162,7 +170,9 @@ foreach ($need in @(
     "bridge/app/node_modules/protobufjs/package.json",
     "bridge/app/node_modules/long/package.json",
     "scripts/extract_mediasdk_proto.js",
-    "docs/SISI-SERVER.md"
+    "docs/SISI-SERVER.md",
+    "docs/TIKTOK-SDK.md",
+    "sdk/sdk-manifest.json"
 )) {
     if ($PackedRels -notcontains $need) {
         throw "Installer payload is incomplete: $need was not packed"

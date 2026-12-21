@@ -1,0 +1,40 @@
+{
+  "package": "tiktok-rust-lite-sdk-manifest",
+  "version": 1,
+  "sdks": [
+    {
+      "name": "TikTok LIVE engine + MediaSDK",
+      "status": "installed-by-setup-from-official-source",
+      "redistributed_in_installer": false,
+      "verification": "Authenticode signature check after download",
+      "notes": "Proprietary TikTok/ByteDance binaries are not bundled; the installer downloads the official engine at install time."
+    },
+    {
+      "name": "Boost Card (webcast boost)",
+      "status": "embedded-feature",
+      "evidence": ["bridge/app/rpc/boost.js", "bridge/app/protocol/boost_feed.js", "Boost UI in dock", "sisi commands boost_status/open_boost_cards"]
+    },
+    {
+      "name": "Webcast IM push (chat/gift/like/share/follow)",
+      "status": "embedded-feature",
+      "evidence": ["bridge/app/runtime/live_im.js"],
+      "transport": "websocket-push-only, no polling"
+    },
+    {
+      "name": "TikTok account login (QR/session)",
+      "status": "embedded-feature",
+      "evidence": ["bridge/app/rpc/auth.js"],
+      "notes": "LIVE Studio style login, not the developer Login Kit."
+    },
+    {
+      "name": "Login Kit / Share Kit / Display API / Content Posting API",
+      "status": "requires-tiktok-developer-approval, no desktop SDK",
+      "redistributed_in_installer": false
+    },
+    {
+      "name": "LIVE guest/co-host (linkmic) API",
+      "status": "not available in public source; guest request removed by host order",
+      "redistributed_in_installer": false
+    }
+  ]
+}

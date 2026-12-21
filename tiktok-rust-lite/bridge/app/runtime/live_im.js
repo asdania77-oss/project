@@ -19,17 +19,22 @@ module.exports = function createLiveImRuntime(ctx) {
     ttFetchBinary,
   } = ctx;
 
-// Anti-suspend safeguard: exponential backoff with jitter for every
-// reconnect/retry, and a long pause when TikTok answers 403/429 instead
-// of retrying blindly. Inbound WS push stays instant; only outbound
-// request rhythm is paced so the account never looks like a spam bot.
+// Chat masuk MURNI push WebSocket real-time (perintah host 2026-12-22:
+// "Jangan ada polling polling pengaman juga"). Tidak ada polling chat dan
+// tidak ada jeda pengaman di jalur masuk: satu fetch bootstrap di awal
+// hanya untuk mengambil alamat push server + cursor, sesudah itu semua
+// chat datang lewat WS dan langsung diteruskan ke Live Feed + server
+// sisi. WS putus = reconnect cepat tapi stabil (250ms naik bertahap,
+// cap 2s, tanpa busy-loop). Pengaman anti-suspend hanya untuk request
+// KELUAR: jeda panjang bila TikTok membalas 403/429 pada bootstrap.
 function safeguardBackoffMs(attempt, baseMs, capMs) {
   const grown = Math.min(capMs, baseMs * Math.pow(2, Math.min(attempt, 10)));
   return Math.round(grown + Math.random() * grown * 0.25);
 }
-const SAFEGUARD_POLL_MIN_MS = 1000; // poll fallback cap: <=60 req/min
-const SAFEGUARD_POLL_MAX_MS = 5000;
 const SAFEGUARD_RATE_LIMIT_PAUSE_MS = 120000;
+const WS_RECONNECT_BASE_MS = 250;
+const WS_RECONNECT_CAP_MS = 2000;
+const WS_HANDSHAKE_TIMEOUT_MS = 6000;
 
 function buildWsClientFrame(opcode, payloadBuf) {
   const data = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(payloadBuf || '');
@@ -83,10 +88,16 @@ function connectImWebSocket(wsUrl, extraHeaders, handlers) {
   // message is never held back waiting to coalesce with the next packet.
   if (typeof sock.setNoDelay === 'function') sock.setNoDelay(true);
   sock.setTimeout(35000);
+  // A hung handshake must not stall chat: fail fast and reconnect.
+  const handshakeTimer = setTimeout(() => {
+    if (!upgraded) finishClose(new Error('WebSocket handshake timeout'));
+  }, WS_HANDSHAKE_TIMEOUT_MS);
+  if (handshakeTimer.unref) handshakeTimer.unref();
 
   function finishClose(err) {
     if (closed) return;
     closed = true;
+    clearTimeout(handshakeTimer);
     try {
       sock.destroy();
     } catch {
@@ -225,6 +236,7 @@ function connectImWebSocket(wsUrl, extraHeaders, handlers) {
         return;
       }
       upgraded = true;
+      clearTimeout(handshakeTimer);
       if (handlers.onOpen) handlers.onOpen();
     }
     drainFrames();
@@ -268,7 +280,9 @@ const liveIm = {
   fetchRule: 1,
   wsClient: null,
   wsConnected: false,
-  pollTimer: null,
+  reconnectTimer: null,
+  pushInfo: null,
+  bootstrapInFlight: false,
   hbTimer: null,
   watchdogTimer: null,
   seenIds: new Set(),
@@ -284,9 +298,9 @@ const liveIm = {
   },
 
   clearTimers() {
-    if (this.pollTimer) {
-      clearTimeout(this.pollTimer);
-      this.pollTimer = null;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
     }
     if (this.hbTimer) {
       clearInterval(this.hbTimer);
@@ -327,6 +341,9 @@ const liveIm = {
     this.cursor = '';
     this.internalExt = '';
     this.fetchRule = 1;
+    this.pushInfo = null;
+    this.wsFailCount = 0;
+    this.failCount = 0;
     this.clearTimers();
     this.closeWsOnly();
     this.seenIds.clear();
@@ -398,38 +415,63 @@ const liveIm = {
     }
   },
 
-  async tryUpgradeWebSocket(gen, response) {
-    if (!this.active || gen !== this.gen || this.wsClient || !response.pushServer) return;
+  // Reconnect WS cepat tapi stabil: 250ms, naik bertahap cap 2s.
+  // Setelah 3x gagal berturut-turut, ambil alamat push server baru lewat
+  // satu fetch bootstrap (bukan polling) lalu sambung WS lagi.
+  scheduleReconnect(gen) {
+    if (!this.active || gen !== this.gen || this.wsConnected) return;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.wsFailCount = (this.wsFailCount || 0) + 1;
+    const delay = Math.min(
+      WS_RECONNECT_CAP_MS,
+      WS_RECONNECT_BASE_MS * Math.pow(2, Math.min(this.wsFailCount - 1, 3))
+    );
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.active || gen !== this.gen || this.wsConnected || this.wsClient) return;
+      if (this.wsFailCount >= 3 || !this.pushInfo) {
+        this.bootstrap(gen).catch((err) => debugBridgeCatch('liveIm.bootstrap', err));
+      } else {
+        this.connectWs(gen).catch((err) => debugBridgeCatch('liveIm.connectWs', err));
+      }
+    }, delay);
+    if (this.reconnectTimer.unref) this.reconnectTimer.unref();
+  },
+
+  async connectWs(gen) {
+    if (!this.active || gen !== this.gen || this.wsClient || !this.pushInfo) return;
+    const info = this.pushInfo;
     const wsUrl = buildImWebSocketUrl({
-      pushServer: response.pushServer,
-      routeParams: response.routeParams,
+      pushServer: info.pushServer,
+      routeParams: info.routeParams,
       roomId: this.roomId,
       deviceId: state.deviceId,
       cursor: this.cursor,
       internalExt: this.internalExt,
     });
-    if (!wsUrl) return;
-
-    this.fetchRule = 2;
+    if (!wsUrl) {
+      this.scheduleReconnect(gen);
+      return;
+    }
     const cookieHdr = await this.buildCookieHeaderForUrl(wsUrl);
     if (!this.active || gen !== this.gen || this.wsClient) return;
-
     const ua = (session.defaultSession && session.defaultSession.getUserAgent()) || 'Mozilla/5.0';
     const codec = this.ensureCodec();
-    const hbMs = Math.max(10000, Number(response.heartbeatDuration) || 10000);
-
+    const hbMs = Math.max(10000, Number(info.heartbeatDuration) || 10000);
+    // Watchdog longgar: room sepi bisa lama tanpa frame. Hanya anggap
+    // mati bila sunyi jauh melebihi ritme heartbeat server.
+    const watchdogMs = Math.max(60000, hbMs * 4);
     const resetWatchdog = () => {
       if (this.watchdogTimer) clearTimeout(this.watchdogTimer);
       this.watchdogTimer = setTimeout(() => {
         if (!this.active || gen !== this.gen) return;
         this.closeWsOnly();
-        this.fetchRule = 1;
-        sendEvent('im.status', { roomId: this.roomId, state: 'connected', transport: 'poll' });
-        this.schedulePoll(gen, 250, '0');
-      }, 30000);
+        sendEvent('im.status', { roomId: this.roomId, state: 'reconnecting', transport: 'ws' });
+        this.scheduleReconnect(gen);
+      }, watchdogMs);
       if (this.watchdogTimer.unref) this.watchdogTimer.unref();
     };
-
+    let opened = false;
     this.wsClient = connectImWebSocket(
       wsUrl,
       { Cookie: cookieHdr, 'User-Agent': ua },
@@ -439,16 +481,13 @@ const liveIm = {
             this.closeWsOnly();
             return;
           }
+          opened = true;
           this.wsConnected = true;
           this.wsFailCount = 0;
           this.failCount = 0;
-          this.fetchRule = 1;
-          if (this.pollTimer) {
-            clearTimeout(this.pollTimer);
-            this.pollTimer = null;
-          }
           sendEvent('im.status', { roomId: this.roomId, state: 'connected', transport: 'ws' });
           resetWatchdog();
+          if (this.hbTimer) clearInterval(this.hbTimer);
           this.hbTimer = setInterval(() => {
             if (!this.active || gen !== this.gen || !this.wsClient) return;
             this.wsClient.sendBinary(codec.encodeHeartbeatFrame());
@@ -463,8 +502,7 @@ const liveIm = {
             if (!frame) return;
             if (frame.payloadType === 'close') {
               this.closeWsOnly();
-              this.fetchRule = 1;
-              this.schedulePoll(gen, 250, '0');
+              this.scheduleReconnect(gen);
               return;
             }
             if (frame.response) {
@@ -472,44 +510,48 @@ const liveIm = {
               const nextCursor = (frame.headers && frame.headers.im_cursor) || resp.cursor;
               if (nextCursor) this.cursor = nextCursor;
               if (resp.internalExt) this.internalExt = resp.internalExt;
+              if (resp.pushServer) {
+                this.pushInfo = {
+                  pushServer: resp.pushServer,
+                  routeParams: resp.routeParams || {},
+                  heartbeatDuration: resp.heartbeatDuration,
+                };
+              }
               if (resp.needAck && this.wsClient) {
                 this.wsClient.sendBinary(codec.encodeAckFrame(frame.logid, resp.internalExt));
               }
               if (frame.payloadType === 'msg') {
+                // Push murni: langsung emit, tanpa debounce/batch/jeda.
                 this.dedupAndEmit(resp, 'ws');
               }
             }
           } catch (err) {
+            // Frame aneh tidak boleh menjatuhkan koneksi chat.
             debugBridgeCatch('liveIm.onBinary', err);
           }
         },
-        onError: () => {},
+        onError: (err) => {
+          debugBridgeCatch('liveIm.wsError', err);
+        },
         onClose: () => {
           if (!this.active || gen !== this.gen) return;
+          const wasOpen = opened;
           this.closeWsOnly();
-          this.fetchRule = 1;
-          sendEvent('im.status', { roomId: this.roomId, state: 'connected', transport: 'poll' });
-          // Safeguard: repeated WS drops back off (1s,2s,4s... cap 30s
-          // + jitter) instead of hammering reconnects.
-          this.wsFailCount = (this.wsFailCount || 0) + 1;
-          this.schedulePoll(gen, safeguardBackoffMs(this.wsFailCount - 1, 1000, 30000), '-1');
+          sendEvent('im.status', { roomId: this.roomId, state: 'reconnecting', transport: 'ws' });
+          if (wasOpen) this.wsFailCount = 0;
+          this.scheduleReconnect(gen);
         },
       }
     );
   },
 
-  schedulePoll(gen, delayMs, lastRtt) {
-    if (!this.active || gen !== this.gen || this.wsConnected) return;
-    if (this.pollTimer) clearTimeout(this.pollTimer);
-    this.pollTimer = setTimeout(() => {
-      this.pollOnce(gen, lastRtt);
-    }, Math.max(100, delayMs));
-    if (this.pollTimer.unref) this.pollTimer.unref();
-  },
-
-  async pollOnce(gen, lastRtt = '0') {
-    if (!this.active || gen !== this.gen || this.wsConnected) return;
-    const t0 = Date.now();
+  // Satu fetch bootstrap: ambil alamat push server + cursor + event awal,
+  // lalu serahkan semuanya ke WebSocket push. Ini BUKAN polling — tidak
+  // ada fetch berkala; fetch hanya diulang bila WS gagal 3x berturut-turut
+  // (alamat push mungkin basi) atau server belum memberi pushServer.
+  async bootstrap(gen) {
+    if (!this.active || gen !== this.gen || this.wsConnected || this.bootstrapInFlight) return;
+    this.bootstrapInFlight = true;
     const tz =
       (Intl &&
         Intl.DateTimeFormat &&
@@ -524,18 +566,15 @@ const liveIm = {
       deviceId: state.deviceId,
       cursor: this.cursor,
       internalExt: this.internalExt,
-      fetchRule: this.fetchRule,
-      lastRtt,
+      fetchRule: 1,
+      lastRtt: '0',
       tz,
       locale,
     });
-
     try {
       const { bodyBuffer, status } = await ttFetchBinary(fetchUrl, {
         method: 'GET',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-        },
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
         timeoutMs: 12000,
       });
       if (!this.active || gen !== this.gen) return;
@@ -544,46 +583,43 @@ const liveIm = {
         if (resp) {
           if (resp.cursor) this.cursor = resp.cursor;
           if (resp.internalExt) this.internalExt = resp.internalExt;
-          if (!this.wsConnected) {
-            sendEvent('im.status', { roomId: this.roomId, state: 'connected', transport: 'poll' });
-          }
-          this.dedupAndEmit(resp, 'poll');
-          if (resp.fetchType === 1 && resp.pushServer && !this.wsClient) {
-            this.tryUpgradeWebSocket(gen, resp).catch((err) =>
-              debugBridgeCatch('liveIm.tryUpgradeWebSocket', err)
-            );
-          }
+          this.dedupAndEmit(resp, 'ws');
           this.failCount = 0;
-          // Poll fallback only (WS push is primary and instant).
-          // Anti-suspend safeguard: respect the server-suggested
-          // interval, bounded to 1s..5s (<=60 requests/minute), so
-          // fallback polling never looks like request spam.
-          const nextDelay = Math.min(
-            SAFEGUARD_POLL_MAX_MS,
-            Math.max(SAFEGUARD_POLL_MIN_MS, Number(resp.fetchInterval) || SAFEGUARD_POLL_MIN_MS)
-          );
-          this.schedulePoll(gen, nextDelay, String(Date.now() - t0));
+          if (resp.pushServer) {
+            this.pushInfo = {
+              pushServer: resp.pushServer,
+              routeParams: resp.routeParams || {},
+              heartbeatDuration: resp.heartbeatDuration,
+            };
+            this.wsFailCount = 0;
+            await this.connectWs(gen);
+            return;
+          }
+          // Server belum memberi alamat push: coba bootstrap lagi sebentar
+          // lagi (bukan polling chat — belum ada jalur push untuk disambung).
+          this.scheduleReconnect(gen);
           return;
         }
       }
-      // Safeguard: 403/429 means TikTok is rate-limiting/forbidding us —
-      // pause long (exponential, cap 15min) instead of retrying blindly,
-      // which is exactly what gets accounts/gifts suspended faster.
       this.failCount = (this.failCount || 0) + 1;
       if (status === 403 || status === 429) {
+        // Pengaman aksi KELUAR saja: TikTok membatasi request kita, jeda
+        // panjang sebelum bootstrap berikutnya. Chat masuk tidak disentuh
+        // karena memang belum ada koneksi push yang bisa diperlambat.
         sendEvent('im.status', {
           roomId: this.roomId,
           state: 'reconnecting',
-          transport: 'poll',
+          transport: 'ws',
           error: `safeguard: server ${status}, pausing outbound requests`,
         });
-        this.schedulePoll(
-          gen,
-          safeguardBackoffMs(this.failCount - 1, SAFEGUARD_RATE_LIMIT_PAUSE_MS, 900000),
-          '-1'
-        );
+        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null;
+          this.bootstrap(gen).catch((err) => debugBridgeCatch('liveIm.bootstrap', err));
+        }, safeguardBackoffMs(this.failCount - 1, SAFEGUARD_RATE_LIMIT_PAUSE_MS, 900000));
+        if (this.reconnectTimer.unref) this.reconnectTimer.unref();
       } else {
-        this.schedulePoll(gen, safeguardBackoffMs(this.failCount - 1, 1000, 30000), '-1');
+        this.scheduleReconnect(gen);
       }
     } catch (err) {
       if (!this.active || gen !== this.gen) return;
@@ -591,10 +627,12 @@ const liveIm = {
       sendEvent('im.status', {
         roomId: this.roomId,
         state: 'reconnecting',
-        transport: 'poll',
+        transport: 'ws',
         error: String(err && err.message ? err.message : err),
       });
-      this.schedulePoll(gen, safeguardBackoffMs(this.failCount - 1, 1000, 30000), '-1');
+      this.scheduleReconnect(gen);
+    } finally {
+      this.bootstrapInFlight = false;
     }
   },
 
@@ -612,8 +650,8 @@ const liveIm = {
       debugBridgeCatch('liveIm.start.syncCookies', err)
     );
     if (!this.active || gen !== this.gen) return { ok: false };
-    sendEvent('im.status', { roomId: rid, state: 'connecting', transport: 'poll' });
-    this.pollOnce(gen, '0');
+    sendEvent('im.status', { roomId: rid, state: 'connecting', transport: 'ws' });
+    this.bootstrap(gen).catch((err) => debugBridgeCatch('liveIm.bootstrap', err));
     return { ok: true, roomId: rid };
   },
 };
@@ -624,7 +662,8 @@ const liveIm = {
     connectImWebSocket,
     liveIm,
     safeguardBackoffMs,
-    SAFEGUARD_POLL_MIN_MS,
+    WS_RECONNECT_BASE_MS,
+    WS_RECONNECT_CAP_MS,
     SAFEGUARD_RATE_LIMIT_PAUSE_MS,
   };
 };

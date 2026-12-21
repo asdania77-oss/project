@@ -12,6 +12,8 @@
 //!   {"cmd":"set_source_visible","name":"musik-wuwu","visible":false}
 //!   {"cmd":"set_volume","channel":"speaker","volume":0.35}   channel: speaker|mic|app|<name>
 //!   {"cmd":"set_title","title":"Ngobrol bareng sisi"}
+//!   {"cmd":"boost_status"}                       Boost Card resmi: kartu + boosted users
+//!   {"cmd":"open_boost_cards"}                   buka modal Boost Card
 //! (Guest request commands were removed on host order 2026-12-22; all
 //! chat/events push straight to the bundled sisi server 127.0.0.1:8767.)
 
@@ -250,6 +252,20 @@ impl StudioLiteApp {
                 self.profile.room_title = title.clone();
                 self.save_profile();
                 Ok(json!({"room_title": title, "note": "applies to next live; TikTok may not allow changing title mid-live"}))
+            }
+            "boost_status" => Ok(json!({
+                "boost_cards": self.boost_cards.iter().map(|c| json!({
+                    "id": c.id, "name": c.name, "status": c.status,
+                    "expire_time": c.expire_time,
+                    "effective_duration_sec": c.effective_duration_sec,
+                    "card_source": c.card_source,
+                })).collect::<Vec<_>>(),
+                "boosted_users": self.boosted_users,
+                "fetched": self.boost_cards_fetched_session,
+            })),
+            "open_boost_cards" => {
+                self.open_boost_cards();
+                Ok(json!({"opened": true, "boost_cards": self.boost_cards.len()}))
             }
             other => Err(format!("unknown cmd: {other}")),
         }
