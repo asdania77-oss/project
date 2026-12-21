@@ -82,6 +82,7 @@ $RequiredPayloadFiles = @(
     "scripts\extract_mediasdk_proto.js",
     "docs\SISI-SERVER.md",
     "docs\TIKTOK-SDK.md",
+    "docs\PENGAMAN-KONTEN.md",
     "sdk\sdk-manifest.json",
     "assets\tiktok-rust-lite-logo.png",
     "assets\tiktok-rust-lite.ico",
@@ -142,6 +143,9 @@ Add-PayloadFile (Join-Path $ProjectRoot "docs\SISI-SERVER.md") "docs/SISI-SERVER
 # install time and Authenticode-verified, never redistributed).
 Add-PayloadFile (Join-Path $ProjectRoot "docs\TIKTOK-SDK.md") "docs/TIKTOK-SDK.md"
 Add-PayloadFile (Join-Path $ProjectRoot "sdk\sdk-manifest.json") "sdk/sdk-manifest.json"
+# Content safeguard guide ships with the installer (reproduced-content
+# prevention: static/loop warnings, honest interaction overlay, checklist).
+Add-PayloadFile (Join-Path $ProjectRoot "docs\PENGAMAN-KONTEN.md") "docs/PENGAMAN-KONTEN.md"
 
 $NodeMods = Join-Path $ProjectRoot "bridge\app\node_modules"
 if (Test-Path $NodeMods) {
@@ -172,6 +176,7 @@ foreach ($need in @(
     "scripts/extract_mediasdk_proto.js",
     "docs/SISI-SERVER.md",
     "docs/TIKTOK-SDK.md",
+    "docs/PENGAMAN-KONTEN.md",
     "sdk/sdk-manifest.json"
 )) {
     if ($PackedRels -notcontains $need) {

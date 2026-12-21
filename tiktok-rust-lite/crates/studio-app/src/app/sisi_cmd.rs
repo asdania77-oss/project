@@ -143,6 +143,12 @@ impl StudioLiteApp {
                     "outbound_min_spacing_ms": super::safeguard::OUTBOUND_MIN_SPACING_MS,
                     "gift_thanks_cooldown_secs": super::safeguard::GIFT_THANKS_COOLDOWN_SECS,
                 },
+                "content_guard": {
+                    "frame_status": self.content_guard.status().label(),
+                    "static_warn_secs": self.content_guard_warn_secs,
+                    "static_critical_secs": self.content_guard_critical_secs,
+                    "last_restriction": self.host_notices.last_restriction().map(|r| r.summary()),
+                },
                 "audio_channels": self.profile.audio_channels.iter().map(|c| json!({
                     "name": c.name, "kind": c.kind.bridge_key(),
                     "volume": c.volume, "muted": c.muted,

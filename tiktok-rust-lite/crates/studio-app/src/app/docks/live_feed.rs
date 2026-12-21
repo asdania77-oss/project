@@ -1175,9 +1175,164 @@ impl StudioLiteApp {
         // even if no new gift arrives.
         self.sync_gift_overlays(false);
     }
-    /// Sisi server + anti-suspend safeguard status. Guest request
-    /// feature was removed on host order (2026-12-22): every incoming
-    /// chat/event now pushes straight to the bundled local server
+    /// Content safeguard tick (1 Hz): static/loop frame detection plus
+    /// the honest interaction overlay. Warnings go to the panel, an
+    /// in-app banner, and the sisi server so the host reacts at once.
+    pub(in crate::app) fn tick_content_guard(&mut self) {
+        if self.last_content_guard_tick.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.last_content_guard_tick = Instant::now();
+        if let Some((hash, at)) = content_guard::latest_frame_hash()
+            && at.elapsed() < Duration::from_secs(3)
+            && let Some(warning) = self.content_guard.observe(
+                hash,
+                Instant::now(),
+                self.content_guard_warn_secs,
+                self.content_guard_critical_secs,
+            )
+        {
+            let label = warning.label();
+            self.error_banner = Some(format!(
+                "Pengaman konten: scene {label}. Bergerak, respons komen, atau ganti scene — \
+                 live yang statis/loop rawan kena suspend reproduced content."
+            ));
+            crate::sisi_server::publish_event(json!({
+                "kind": "content_guard",
+                "status": label,
+                "is_live": self.is_live,
+                "text": "Scene statis/loop terdeteksi; host perlu bergerak/respons komen/ganti scene.",
+            }));
+        }
+        self.sync_interaction_overlay();
+    }
+
+    fn latest_interaction(&self) -> Option<(String, String)> {
+        self.live_feed
+            .items
+            .iter()
+            .rev()
+            .find(|item| matches!(item.kind, LiveFeedKind::Chat | LiveFeedKind::Gift))
+            .map(|item| {
+                let what = if item.kind == LiveFeedKind::Gift {
+                    format!("kirim {} x{}", item.gift_name, item.count.max(1))
+                } else {
+                    item.text.clone()
+                };
+                (item.username.clone(), what)
+            })
+    }
+
+    fn interaction_overlay_text_now(&self) -> String {
+        let elapsed = if self.is_live {
+            self.live_started_at.map(|at| at.elapsed().as_secs())
+        } else {
+            None
+        };
+        let latest = self.latest_interaction();
+        content_guard::interaction_overlay_text(
+            elapsed,
+            latest.as_ref().map(|(who, what)| (who.as_str(), what.as_str())),
+        )
+    }
+
+    /// Keep the genuine interaction overlay current. Text changes only
+    /// when real data changes (new comment/gift, elapsed minute).
+    fn sync_interaction_overlay(&mut self) {
+        let desired = self.interaction_overlay_text_now();
+        let mut changed_ids: Vec<String> = Vec::new();
+        for scene in &mut self.profile.scenes {
+            for layer in &mut scene.layers {
+                if layer.kind == LayerKind::Text
+                    && layer.name == content_guard::INTERACTION_OVERLAY_NAME
+                    && layer.text_content != desired
+                {
+                    layer.text_content = desired.clone();
+                    changed_ids.push(layer.id.clone());
+                }
+            }
+        }
+        if changed_ids.is_empty() {
+            return;
+        }
+        for id in &changed_ids {
+            self.render_generated_asset(id, true);
+        }
+        self.mark_scene_dirty();
+    }
+
+    fn add_interaction_overlay_source(&mut self) {
+        if self
+            .active_scene()
+            .layers
+            .iter()
+            .any(|l| l.kind == LayerKind::Text && l.name == content_guard::INTERACTION_OVERLAY_NAME)
+        {
+            self.sync_interaction_overlay();
+            return;
+        }
+        let y = (self.profile.height as f32 - 110.0).max(40.0);
+        let layer = ObsLayer {
+            id: next_unique_id("layer"),
+            name: content_guard::INTERACTION_OVERLAY_NAME.to_string(),
+            kind: LayerKind::Text,
+            text_content: self.interaction_overlay_text_now(),
+            x: 40.0,
+            y,
+            width: 640.0,
+            height: 64.0,
+            source_width: 640.0,
+            source_height: 64.0,
+            ratio_locked: true,
+            text_bold: true,
+            text_bg_color: [0, 0, 0, 160],
+            show_cursor: false,
+            force_winrt: false,
+            ..ObsLayer::default()
+        };
+        let id = layer.id.clone();
+        self.push_new_layer(layer);
+        self.render_generated_asset(&id, true);
+        self.mark_scene_dirty();
+    }
+
+    fn content_checklist_inputs(&self) -> content_guard::ChecklistInputs {
+        let idx = self.program_scene_idx_safe();
+        let layers: &[ObsLayer] = self
+            .profile
+            .scenes
+            .get(idx)
+            .map(|scene| scene.layers.as_slice())
+            .unwrap_or(&[]);
+        let status = self.content_guard.status();
+        content_guard::ChecklistInputs {
+            frame_moving: status == content_guard::GuardStatus::Moving,
+            frame_known: status != content_guard::GuardStatus::Unknown,
+            mic_active: self.profile.audio_channels.iter().any(|ch| {
+                ch.kind == AudioChannelKind::Mic && !ch.muted && ch.volume > 0.01
+            }),
+            visible_media_loop: layers
+                .iter()
+                .any(|l| l.visible && l.kind == LayerKind::Media && l.media_loop),
+            visible_avatar_or_camera: layers.iter().any(|l| {
+                l.visible && matches!(l.kind, LayerKind::Camera | LayerKind::Browser)
+            }),
+            gift_goal_target_coins: self
+                .profile
+                .live_feed_settings
+                .gift_goal_target_coins
+                .max(0) as u64,
+            interaction_overlay_present: layers.iter().any(|l| {
+                l.visible
+                    && l.kind == LayerKind::Text
+                    && l.name == content_guard::INTERACTION_OVERLAY_NAME
+            }),
+        }
+    }
+
+    /// Sisi server + anti-suspend + content safeguard panel. Guest
+    /// request was removed on host order (2026-12-22): every incoming
+    /// chat/event pushes straight to the bundled local server
     /// (127.0.0.1:8767) for sisi/Muse to read instantly, no delay.
     fn ui_sisi_server_panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
@@ -1201,6 +1356,81 @@ impl StudioLiteApp {
                          keluar dijaga manusiawi (cap per menit, cooldown terima \
                          kasih gift, backoff + jeda saat server membatasi) supaya \
                          akun/gift tidak cepat kena suspend.",
+                    )
+                    .color(TEXT_MUTED)
+                    .size(9.5),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Pengaman Konten (reproduced content)")
+                        .color(TEXT_PRIMARY)
+                        .strong()
+                        .size(11.5),
+                );
+                let status = self.content_guard.status();
+                ui.label(
+                    RichText::new(format!("Gerakan scene: {}", status.label()))
+                        .color(if status.is_warning() {
+                            Color32::from_rgb(255, 170, 60)
+                        } else {
+                            TEXT_SECONDARY
+                        })
+                        .size(10.0),
+                );
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Peringatan statis (detik)").color(TEXT_MUTED).size(9.5));
+                    ui.add(
+                        egui::DragValue::new(&mut self.content_guard_warn_secs)
+                            .range(10..=300)
+                            .speed(1.0),
+                    );
+                    ui.label(RichText::new("kritis").color(TEXT_MUTED).size(9.5));
+                    ui.add(
+                        egui::DragValue::new(&mut self.content_guard_critical_secs)
+                            .range(20..=600)
+                            .speed(1.0),
+                    );
+                });
+                for item in content_guard::evaluate_checklist(self.content_checklist_inputs()) {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} {}",
+                            if item.ok { "✓" } else { "⚠" },
+                            item.text
+                        ))
+                        .color(if item.ok {
+                            TEXT_SECONDARY
+                        } else {
+                            Color32::from_rgb(255, 170, 60)
+                        })
+                        .size(9.5),
+                    );
+                }
+                if ui
+                    .small_button(RichText::new("Tambah overlay interaksi asli").size(10.0))
+                    .on_hover_text(
+                        "Text source berisi durasi live + komen/gift terbaru sungguhan, \
+                         bukan animasi pura-pura",
+                    )
+                    .clicked()
+                {
+                    self.add_interaction_overlay_source();
+                }
+                if let Some(record) = self.host_notices.last_restriction() {
+                    ui.label(
+                        RichText::new(record.summary())
+                            .color(Color32::from_rgb(255, 120, 120))
+                            .size(9.5),
+                    );
+                }
+                ui.label(
+                    RichText::new(
+                        "Suspend reproduced content terjadi bila live terlihat seperti \
+                         rekaman/salinan: scene statis, video loop, avatar monoton, \
+                         tanpa interaksi. Bergerak natural, respons komen real-time, \
+                         dan jangan tinggalkan scene loop. Pengaman ini hanya \
+                         memperingatkan — keputusan suspend tetap di TikTok, tidak \
+                         ada jaminan bebas suspend. Detail: docs/PENGAMAN-KONTEN.md",
                     )
                     .color(TEXT_MUTED)
                     .size(9.5),

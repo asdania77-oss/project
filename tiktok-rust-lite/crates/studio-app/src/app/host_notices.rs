@@ -66,6 +66,37 @@ fn detect_violation_notice(data: &Value, id: &str, title: &str, body: &str) -> b
     false
 }
 
+/// One recorded TikTok restriction/suspension notice, kept after the
+/// dialog is dismissed so the content-guard panel can show what happened,
+/// for how long, and what to do next.
+#[derive(Clone)]
+pub(super) struct RestrictionRecord {
+    pub(super) title: String,
+    pub(super) minutes: Option<u64>,
+    pub(super) reproduced_content: bool,
+    pub(super) received_at: Instant,
+}
+
+impl RestrictionRecord {
+    pub(super) fn summary(&self) -> String {
+        let duration = match self.minutes {
+            Some(m) if m >= 60 && m % 60 == 0 => format!("{} jam", m / 60),
+            Some(m) => format!("{m} menit"),
+            None => "durasi tidak disebut".to_string(),
+        };
+        let ago = self.received_at.elapsed().as_secs() / 60;
+        let cause = if self.reproduced_content {
+            "penyebab: reproduced content (terlihat rekaman/salinan)"
+        } else {
+            "lihat detail notice TikTok"
+        };
+        format!(
+            "Restriction terakhir ({ago} mnt lalu): {} — {duration}, {cause}.              Jangan ulangi pola yang sama; bila keliru, appeal lewat tombol Appeal              dengan konteks yang jujur.",
+            self.title
+        )
+    }
+}
+
 #[derive(Default)]
 pub(super) struct HostNotices {
     // A final ControlMessage may arrive in the same frame as LiveDropped.
@@ -74,6 +105,7 @@ pub(super) struct HostNotices {
     toast: Option<(String, Instant)>,
     pending_appeal: Option<(String, String)>,
     troubleshooting_open: bool,
+    last_restriction: Option<RestrictionRecord>,
 }
 
 impl HostNotices {
@@ -111,6 +143,26 @@ impl HostNotices {
         );
         if !title.is_empty() || !body.is_empty() {
             let is_violation = detect_violation_notice(data, id, title, body);
+            if is_violation {
+                let record = RestrictionRecord {
+                    title: if title.is_empty() {
+                        "TikTok LIVE restriction".into()
+                    } else {
+                        title.into()
+                    },
+                    minutes: content_guard::parse_restriction_minutes(body),
+                    reproduced_content: content_guard::is_reproduced_content_notice(title, body),
+                    received_at: Instant::now(),
+                };
+                crate::sisi_server::publish_event(json!({
+                    "kind": "restriction",
+                    "title": record.title,
+                    "minutes": record.minutes,
+                    "reproduced_content": record.reproduced_content,
+                    "text": body,
+                }));
+                self.last_restriction = Some(record);
+            }
             self.dialogs.push_back(Notice {
                 id: id.into(),
                 title: title.into(),
@@ -122,6 +174,10 @@ impl HostNotices {
         if !toast.is_empty() {
             self.toast = Some((toast.into(), Instant::now()));
         }
+    }
+
+    pub(super) fn last_restriction(&self) -> Option<&RestrictionRecord> {
+        self.last_restriction.as_ref()
     }
 
     pub(super) fn take_appeal_request(&mut self) -> Option<(String, String)> {
@@ -223,6 +279,8 @@ impl HostNotices {
         }
 
         let regulated_goods = is_regulated_goods_notice(&notice);
+        let reproduced =
+            content_guard::is_reproduced_content_notice(&notice.title, &notice.body);
         let mut help_open = true;
         let mut close_help = false;
         let mut open_appeal = false;
@@ -245,6 +303,15 @@ impl HostNotices {
                             );
                             ui.label(
                                 "Before going LIVE again, review products, services, demonstrations, titles, overlays, links, and visible props. Stop presenting content that violates TikTok's current LIVE rules.",
+                            );
+                        } else if reproduced {
+                            ui.label(
+                                RichText::new("TikTok cited reproduced / pre-recorded content.")
+                                    .strong()
+                                    .color(TEXT_PRIMARY),
+                            );
+                            ui.label(
+                                "The LIVE looked like a recording or copied content. Before                                  going LIVE again: keep the host/avatar visibly moving with                                  varied natural idle motion, respond to comments in real                                  time, remove looping pre-recorded media from the scene, and                                  watch the Pengaman Konten panel for static/loop warnings.",
                             );
                         } else {
                             ui.label(
