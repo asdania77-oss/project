@@ -1,0 +1,117 @@
+name: Build TikTok Rust Lite
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "tiktok-rust-lite/**"
+      - ".github/workflows/build-tiktok-rust.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: tiktok-rust-lite
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract source archive and commit extracted files
+        shell: pwsh
+        working-directory: .
+        run: |
+          Expand-Archive -Path tiktok-rust-lite-source.zip -DestinationPath . -Force
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tiktok-rust-lite
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "Extract TikTok Rust Lite source from archive"
+            git push
+          }
+          exit 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.88 --profile minimal
+          rustup default 1.88
+          rustc --version
+          cargo --version
+
+      - name: Generate placeholder icon and logo assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force assets | Out-Null
+          python -m pip install --quiet pillow
+          python -c "from PIL import Image; img=Image.new('RGBA',(256,256),(8,60,51,255)); img.save('assets/tiktok-rust-lite.ico',sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)]); img.save('assets/tiktok-rust-lite-logo.png')"
+
+      - name: Install bridge Node dependencies
+        shell: pwsh
+        working-directory: tiktok-rust-lite/bridge/app
+        run: |
+          npm ci --omit=dev
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build app exe
+        shell: pwsh
+        env:
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_RELEASE_LTO: "false"
+        run: |
+          $ErrorActionPreference = "Continue"
+          $PSNativeCommandUseErrorActionPreference = $false
+          pwsh -ExecutionPolicy Bypass -File .\scripts\build_setup.ps1 -SkipNpmCi > build.log 2>&1
+          $ec = $LASTEXITCODE
+          Get-Content build.log -Tail 200
+          if ($ec -ne 0) {
+            Get-Content build.log -Tail 40 | ForEach-Object {
+              $line = ($_ -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A')
+              if ($line.Trim()) { Write-Host "::error::$line" }
+            }
+          }
+          Write-Host "cargo exit code: $ec"
+          if ($ec -ne 0) { exit $ec }
+          Get-Item target\release\tiktok-rust-lite.exe | Select-Object Name, Length
+
+      - name: Verify complete package (bridge, extractor, self-check)
+        shell: pwsh
+        run: |
+          $required = @(
+            "bridge\app\bridge.js",
+            "bridge\app\runtime\preview_surface.js",
+            "bridge\app\node_modules\protobufjs\index.js",
+            "bridge\app\node_modules\long\package.json",
+            "scripts\extract_mediasdk_proto.js",
+            "target\release\tiktok-rust-lite.exe",
+            "target\release\TikTok-Rust-Lite-Setup-v1.6.11.exe"
+          )
+          foreach ($rel in $required) {
+            if (-not (Test-Path $rel)) { Write-Host "::error::Missing package file: $rel"; exit 1 }
+          }
+          Get-ChildItem bridge\app -Recurse -Filter *.js |
+            Where-Object { $_.FullName -notmatch 'node_modules' } |
+            ForEach-Object { node --check $_.FullName; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          node --check scripts\extract_mediasdk_proto.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:TTL_PROJECT_ROOT = (Get-Location).Path
+          & target\release\tiktok-rust-lite.exe --self-check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiktok-rust-lite-windows
+          path: |
+            tiktok-rust-lite/target/release/tiktok-rust-lite.exe
+            tiktok-rust-lite/target/release/TikTok-Rust-Lite-Setup-v1.6.11.exe
+          if-no-files-found: error
