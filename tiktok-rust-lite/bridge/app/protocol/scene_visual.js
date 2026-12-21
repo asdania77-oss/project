@@ -608,6 +608,31 @@ function resolveLayerWithLiveSourceSize(layer, entry = null) {
       safeLayer.width = liveW * scale;
       safeLayer.height = liveH * scale;
     }
+    // Cursor-follow zoom crops are authored by the editor in profile
+    // source units, as fractions of that size (focus mapped by ratio).
+    // When the live texture differs — display DPI scaling (logical
+    // 1536x864 profile vs physical 1920x1080 texture), a window/game
+    // resized after the profile was saved, or a profile size that still
+    // includes the window frame while the live size is client-only —
+    // overwriting sourceWidth/Height without rescaling the crop makes
+    // the zoom window the wrong size and off-center (measured: 2x zoom
+    // became 1.67x-4x, cursor up to ~400 canvas px off the box center),
+    // even though it stayed inside the box. Rescale the crop by the
+    // same ratio, like the browser path above. Ordinary layers keep
+    // their pixel crop untouched.
+    if (safeLayer.zoomFollow === true) {
+      const authoredW = Number(safeLayer.sourceWidth) || 0;
+      const authoredH = Number(safeLayer.sourceHeight) || 0;
+      if (authoredW >= 16 && authoredH >= 16 &&
+          (Math.abs(authoredW - liveW) >= 1 || Math.abs(authoredH - liveH) >= 1)) {
+        const ratioX = liveW / authoredW;
+        const ratioY = liveH / authoredH;
+        safeLayer.cropLeft = Math.max(0, Number(safeLayer.cropLeft) || 0) * ratioX;
+        safeLayer.cropRight = Math.max(0, Number(safeLayer.cropRight) || 0) * ratioX;
+        safeLayer.cropTop = Math.max(0, Number(safeLayer.cropTop) || 0) * ratioY;
+        safeLayer.cropBottom = Math.max(0, Number(safeLayer.cropBottom) || 0) * ratioY;
+      }
+    }
     safeLayer.sourceWidth = liveW;
     safeLayer.sourceHeight = liveH;
   }
@@ -698,22 +723,59 @@ function composeLayerTransformWithClientCrop(
   const clippedW = Math.max(1, rawW - totalClipL - totalClipR);
   const clippedH = Math.max(1, rawH - totalClipT - totalClipB);
 
-  const dispW = Math.max(4, Number(safeLayer.width) || canvasW);
-  const dispH = Math.max(4, Number(safeLayer.height) || canvasH);
+  // A zoom-follow layer must fill its resize box exactly, even when the
+  // box is narrower than 4px: the 4px floor below would paint up to
+  // ~3px outside the resize line. Ordinary layers keep the floor.
+  const zoomFollowLayer = safeLayer.zoomFollow === true;
+  const rawDispW = Number(safeLayer.width);
+  const rawDispH = Number(safeLayer.height);
+  const dispW = zoomFollowLayer
+    ? (Number.isFinite(rawDispW) && rawDispW > 0 ? rawDispW : canvasW)
+    : Math.max(4, rawDispW || canvasW);
+  const dispH = zoomFollowLayer
+    ? (Number.isFinite(rawDispH) && rawDispH > 0 ? rawDispH : canvasH)
+    : Math.max(4, rawDispH || canvasH);
   const scaleX = dispW / clippedW;
   const scaleY = dispH / clippedH;
   const x = Number.isFinite(Number(safeLayer.x)) ? Number(safeLayer.x) : 0;
   const y = Number.isFinite(Number(safeLayer.y)) ? Number(safeLayer.y) : 0;
+
+  // Cursor-follow zoom updates this transform many times per second with a
+  // moving crop. Expressed only as transform.clip, MediaSDK kept painting
+  // the full scaled frame: the overlay slid around following the cursor
+  // and spilled outside the fixed resize box (over the layers above it)
+  // instead of the crop window moving inside the box. prepareClip is the
+  // normalized crop MediaSDK itself applies for window client insets
+  // (ApplyGameWindowClientClip), so for zoom-follow layers express the
+  // whole crop (insets + zoom window) there and zero transform.clip to
+  // avoid double-cropping. Geometry is unchanged: translate still shifts
+  // the full frame back by the clipped amount, so the cropped window
+  // lands exactly on the layer box (x, y, width, height) and the cursor
+  // point stays at its center; only the content inside the box moves.
+  const zoomFollow = safeLayer.zoomFollow === true;
+  const prepareClip = zoomFollow
+    ? {
+        x: totalClipL / rawW,
+        y: totalClipT / rawH,
+        z: totalClipR / rawW,
+        w: totalClipB / rawH,
+      }
+    : { x: 0, y: 0, z: 0, w: 0 };
+  const transformClip = zoomFollow
+    ? { x: 0, y: 0, z: 0, w: 0 }
+    : { x: totalClipL, y: totalClipT, z: totalClipR, w: totalClipB };
 
   return {
     type: Number(visualType) || 3,
     layout: 0, // LAYOUT_NONE
     canvasSize: { x: canvasW, y: canvasH },
     size: { x: rawW, y: rawH },
-    // Explicitly zero proto3_optional prepareClip because totalClip already incorporates any
-    // MediaSDK ApplyGameWindowClientClip insets; omitting prepareClip leaves MediaSDK's own
-    // normalized top clip active and double-crops the top edge of Game/Window captures.
-    prepareClip: { x: 0, y: 0, z: 0, w: 0 },
+    // Explicitly set proto3_optional prepareClip (zero for ordinary layers,
+    // the normalized crop for zoom-follow layers) because totalClip already
+    // incorporates any MediaSDK ApplyGameWindowClientClip insets; omitting
+    // prepareClip leaves MediaSDK's own normalized top clip active and
+    // double-crops the top edge of Game/Window captures.
+    prepareClip,
     fps,
     visible: safeLayer.visible !== false,
     locked: Boolean(safeLayer.locked),
@@ -727,7 +789,7 @@ function composeLayerTransformWithClientCrop(
       // window insets / user crop push the picture right/down and it
       // spills out of the resize box looking zoomed.
       translate: { x: x - totalClipL * scaleX, y: y - totalClipT * scaleY },
-      clip: { x: totalClipL, y: totalClipT, z: totalClipR, w: totalClipB },
+      clip: transformClip,
       flipH: Boolean(safeLayer.flipH),
       flipV: Boolean(safeLayer.flipV),
       angle: Number(safeLayer.angle) || 0,

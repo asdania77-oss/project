@@ -288,8 +288,17 @@ impl StudioLiteApp {
                     .size(12.0),
                 );
                 ui.add_space(10.0);
+                // The modal window is auto-sized (fixed width, height 0), so a
+                // ScrollArea with only max_height collapses to a sliver and the
+                // card list is clipped mid-scroll. Pin an explicit height
+                // (same max/min pattern as the add-source menu), sized to the
+                // screen so the whole modal still fits.
+                let hub_scroll_h = (ctx.screen_rect().height() - 280.0).clamp(280.0, 540.0);
                 egui::ScrollArea::vertical()
-                    .max_height(540.0)
+                    .id_salt("extension_hub_scroll")
+                    .max_height(hub_scroll_h)
+                    .min_scrolled_height(hub_scroll_h)
+                    .auto_shrink([false, false])
                     .show(ui, |ui| {
                 addon_card(
                     ui,

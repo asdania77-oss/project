@@ -1405,11 +1405,21 @@ function buildVisualUniAttrForEntry(entry, layerOverride, canvasW, canvasH, fps)
 
 function formatUniAttrClipKey(uniAttr) {
   const c = (uniAttr && uniAttr.transform && uniAttr.transform.clip) || {};
+  // Zoom-follow layers express their whole crop in prepareClip and zero
+  // transform.clip, so the key must include prepareClip or an inset-only
+  // change (window moved across DPI/titlebar sizes, same raw size) would
+  // never resync and the stale crop would stay applied. Ordinary layers
+  // always send prepareClip 0, so their key is unchanged in practice.
+  const p = (uniAttr && uniAttr.prepareClip) || {};
   return [
     Math.round((Number(c.x) || 0) * 10),
     Math.round((Number(c.y) || 0) * 10),
     Math.round((Number(c.z) || 0) * 10),
     Math.round((Number(c.w) || 0) * 10),
+    Math.round((Number(p.x) || 0) * 10000),
+    Math.round((Number(p.y) || 0) * 10000),
+    Math.round((Number(p.z) || 0) * 10000),
+    Math.round((Number(p.w) || 0) * 10000),
   ].join(',');
 }
 
@@ -1578,6 +1588,22 @@ async function resyncVisualEntryForLiveSize(clientId, entry, { forceNotify = fal
     });
     recordAppliedVisualUniAttr(entry, nextUniAttr);
     if (entry.layer && nextSourceW >= 16 && nextSourceH >= 16) {
+      // Keep a zoom-follow crop in the same units as the source size it
+      // sits next to: resolveLayerWithLiveSourceSize rescales by
+      // live/authored, so overwriting the size alone would make the
+      // next resync treat the old-units crop as already-live units.
+      if (entry.layer.zoomFollow === true) {
+        const authoredW = Number(entry.layer.sourceWidth) || 0;
+        const authoredH = Number(entry.layer.sourceHeight) || 0;
+        if (authoredW >= 16 && authoredH >= 16) {
+          const ratioX = nextSourceW / authoredW;
+          const ratioY = nextSourceH / authoredH;
+          entry.layer.cropLeft = Math.max(0, Number(entry.layer.cropLeft) || 0) * ratioX;
+          entry.layer.cropRight = Math.max(0, Number(entry.layer.cropRight) || 0) * ratioX;
+          entry.layer.cropTop = Math.max(0, Number(entry.layer.cropTop) || 0) * ratioY;
+          entry.layer.cropBottom = Math.max(0, Number(entry.layer.cropBottom) || 0) * ratioY;
+        }
+      }
       entry.layer.sourceWidth = nextSourceW;
       entry.layer.sourceHeight = nextSourceH;
     }
