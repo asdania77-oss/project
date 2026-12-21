@@ -655,7 +655,13 @@ pub fn limit_capture_preview_load(
         return;
     }
 
-    let minimum_interval_ms = if under_load { 50 } else { 33 };
+    // A visible capture source makes every editor frame pay for a desktop/window
+    // blit (or PrintWindow), a CPU composite, a fingerprint and a texture upload.
+    // 20 FPS at 960px on the long edge keeps the stage responsive to edits while
+    // leaving CPU/GPU headroom for the cursor, the captured app and the encoder,
+    // whose own cadence and resolution are untouched. Under load (memory pressure
+    // or a stressed LIVE output) drop to 10 FPS / 720px instead of stuttering.
+    let minimum_interval_ms = if under_load { 100 } else { 50 };
     let interval_ms = interval_ms.max(minimum_interval_ms);
     cadence.preview_interval_ms = Some(interval_ms);
     cadence.repaint_interval_ms = Some(
@@ -665,7 +671,7 @@ pub fn limit_capture_preview_load(
     );
     cadence.max_preview_dim = cadence
         .max_preview_dim
-        .min(if under_load { 960 } else { 1280 });
+        .min(if under_load { 720 } else { 960 });
     cadence.fast_preview_scale = true;
 }
 
@@ -1903,14 +1909,14 @@ mod tests {
         };
         let mut cadence = compute_runtime_cadence(input);
         limit_capture_preview_load(&mut cadence, true, false);
-        assert_eq!(cadence.preview_interval_ms, Some(33));
-        assert_eq!(cadence.max_preview_dim, 1280);
+        assert_eq!(cadence.preview_interval_ms, Some(50));
+        assert_eq!(cadence.max_preview_dim, 960);
         assert!(cadence.fast_preview_scale);
 
         let mut cadence = compute_runtime_cadence(input);
         limit_capture_preview_load(&mut cadence, true, true);
-        assert_eq!(cadence.preview_interval_ms, Some(50));
-        assert_eq!(cadence.max_preview_dim, 960);
+        assert_eq!(cadence.preview_interval_ms, Some(100));
+        assert_eq!(cadence.max_preview_dim, 720);
 
         let mut cadence = compute_runtime_cadence(input);
         limit_capture_preview_load(&mut cadence, false, false);

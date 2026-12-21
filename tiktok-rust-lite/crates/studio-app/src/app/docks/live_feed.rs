@@ -923,6 +923,143 @@ impl StudioLiteApp {
         apply
     }
 
+
+    /// Guest (tamu/co-host) request queue panel. Accept/Reject only mark the
+    /// local queue: this source has no MediaSDK/bridge guest API, so nobody
+    /// is brought on air from here (see app/guest_requests.rs).
+    fn ui_guest_requests_panel(&mut self, ui: &mut egui::Ui) {
+        use crate::app::guest_requests::GuestRequestStatus;
+        let pending = self.guest_requests.pending_count();
+        let total = self.guest_requests.items.len();
+        ui.add_space(4.0);
+        egui::Frame::new()
+            .fill(BG_SURFACE)
+            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let arrow = if self.guest_requests.panel_open { "▾" } else { "▸" };
+                    if ui
+                        .button(
+                            RichText::new(format!("{arrow} Guest Requests (Tamu)"))
+                                .color(TEXT_PRIMARY)
+                                .strong()
+                                .size(11.5),
+                        )
+                        .clicked()
+                    {
+                        self.guest_requests.panel_open = !self.guest_requests.panel_open;
+                    }
+                    if pending > 0 {
+                        ui.label(
+                            RichText::new(format!("{pending} pending"))
+                                .color(Color32::from_rgb(251, 191, 36))
+                                .size(10.5),
+                        );
+                    }
+                    if total > pending {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui
+                                .small_button(RichText::new("Clear finished").size(10.0))
+                                .clicked()
+                            {
+                                self.guest_requests.clear_finished();
+                            }
+                        });
+                    }
+                });
+                if !self.guest_requests.panel_open {
+                    return;
+                }
+                ui.label(
+                    RichText::new(
+                        "Viewers ask in chat (\"request tamu\", \"minta naik\", \"co-host\"). \
+                         Accept/Reject only mark this queue — this build has no MediaSDK \
+                         guest/co-host API in its source, so a guest cannot be brought \
+                         on air from here yet.",
+                    )
+                    .color(TEXT_MUTED)
+                    .size(9.5),
+                );
+                if total == 0 {
+                    ui.label(
+                        RichText::new("No guest requests yet.")
+                            .color(TEXT_SECONDARY)
+                            .size(10.5),
+                    );
+                    return;
+                }
+                let snapshot: Vec<_> = self.guest_requests.items.iter().cloned().collect();
+                egui::ScrollArea::vertical()
+                    .id_salt("guest_requests_scroll")
+                    .max_height(170.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for req in &snapshot {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 5.0;
+                                let who = if req.display_id.is_empty() {
+                                    req.username.clone()
+                                } else {
+                                    format!("{} (@{})", req.username, req.display_id)
+                                };
+                                ui.label(
+                                    RichText::new(who)
+                                        .color(TEXT_PRIMARY)
+                                        .strong()
+                                        .size(11.0),
+                                );
+                                let status_color = match req.status {
+                                    GuestRequestStatus::Pending => {
+                                        Color32::from_rgb(251, 191, 36)
+                                    }
+                                    GuestRequestStatus::AcceptedLocal => STATE_EMERALD,
+                                    GuestRequestStatus::Rejected => {
+                                        Color32::from_rgb(248, 113, 113)
+                                    }
+                                };
+                                ui.label(
+                                    RichText::new(req.status.label())
+                                        .color(status_color)
+                                        .size(9.5),
+                                );
+                            });
+                            ui.label(
+                                RichText::new(format!("{} · {}", req.text, req.source.label()))
+                                    .color(TEXT_SECONDARY)
+                                    .size(10.0),
+                            );
+                            if req.status == GuestRequestStatus::Pending {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    if ui
+                                        .button(RichText::new("Accept").size(10.5))
+                                        .on_hover_text(
+                                            "Mark accepted locally (does not bring the guest on air)",
+                                        )
+                                        .clicked()
+                                    {
+                                        self.guest_requests
+                                            .set_status(req.id, GuestRequestStatus::AcceptedLocal);
+                                    }
+                                    if ui
+                                        .button(RichText::new("Reject").size(10.5))
+                                        .on_hover_text("Mark rejected locally")
+                                        .clicked()
+                                    {
+                                        self.guest_requests
+                                            .set_status(req.id, GuestRequestStatus::Rejected);
+                                    }
+                                });
+                            }
+                            ui.add_space(4.0);
+                        }
+                    });
+            });
+    }
+
     pub(in crate::app) fn ui_live_feed_dock(&mut self, ctx: &egui::Context) {
         if !self.profile.show_live_feed || !self.live_feed_popped_out {
             return;
@@ -1313,6 +1450,8 @@ impl StudioLiteApp {
                         });
                     });
             }
+
+            self.ui_guest_requests_panel(ui);
 
             ui.add_space(6.0);
 

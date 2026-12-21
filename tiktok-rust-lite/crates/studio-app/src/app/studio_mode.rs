@@ -1658,6 +1658,7 @@ impl StudioLiteApp {
                     self.health_drop_delta = 0;
                     self.avatar_failed.clear();
                     self.live_feed.reset_for_new_room();
+                    self.guest_requests.reset();
                     self.host_notices.begin_room(&room_id);
                     self.reset_wishes();
                     self.start_live_im_feed(room_id);
@@ -2125,6 +2126,7 @@ impl StudioLiteApp {
                         }
                     }
                     self.receive_wishes(&data);
+                    self.guest_requests.ingest_im_events(&data, &self.uid);
                     // Visual & audio alerts only fire when at least one visible Alert Box source
                     // exists in the active scene with that event kind enabled.
                     let mut allow_follow = false;

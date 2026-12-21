@@ -477,7 +477,17 @@ impl StudioLiteApp {
 
         let is_dragging = self.active_drag.is_some();
         if let Some(preview_ms) = cadence.preview_interval_ms {
-            let interval = Duration::from_millis(if is_dragging { 16 } else { preview_ms });
+            // Dragging used to force a 16ms preview clock, doubling capture +
+            // composite + upload work exactly while the user is moving a source,
+            // which made the cursor stutter. The selection box itself is drawn
+            // from egui input repaints, so the preview content only needs the
+            // normal cadence (never faster than ~30 FPS, never slower than the
+            // cadence already chosen for Eco / capture load).
+            let interval = Duration::from_millis(if is_dragging {
+                preview_ms.max(33)
+            } else {
+                preview_ms
+            });
             // Compatibility Preview caps the editor preview at 8 FPS.
             let interval = if self.profile.compatibility_preview {
                 interval.max(Duration::from_millis(125))

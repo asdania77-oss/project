@@ -1430,6 +1430,17 @@ function hostNotice(method, msg, outerId, rawPayloadBuf = null) {
   return event;
 }
 
+
+// Guest/co-host (link-mic) requests: this source has NO MediaSDK/bridge guest
+// API and the embedded Webcast IM proto above has no LinkMic/Guest message
+// type, so such an event cannot be decoded or accepted here. If TikTok ever
+// pushes one, surface it (method name only, payload undecoded) instead of
+// silently dropping it, so the host at least sees that a request arrived.
+const GUEST_REQUEST_METHOD_RE = /link_?mic|multi_?guest|co_?host|guest/i;
+function isGuestRequestMethod(method) {
+  return GUEST_REQUEST_METHOD_RE.test(String(method || ''));
+}
+
 function createWebcastImCodec() {
   const root = protobuf.Root.fromJSON(WEBCAST_IM_PROTO_JSON);
   const PushFrame = root.lookupType('webcast.im.PushFrame');
@@ -1727,6 +1738,19 @@ function createWebcastImCodec() {
               timestampMs: safeNonNegInt(o.common && (o.common.create_time || o.common.createTime)) || Date.now(),
             });
           }
+        } else if (isGuestRequestMethod(method)) {
+          // Unknown guest/link-mic IM event: no proto schema in this source,
+          // so forward the method name undecoded (see helper comment above).
+          events.push({
+            kind: 'guestRequest',
+            msgId: outerMsgId,
+            method,
+            userId: '',
+            username: 'Viewer',
+            displayId: '',
+            text: `Guest request event (${method})`,
+            timestampMs: Date.now(),
+          });
         }
       } catch {
         // Skip malformed individual sub-message without breaking the rest of the frame
@@ -1873,6 +1897,7 @@ module.exports = {
   detectHostNoticeViolation,
   hostNotice,
   createWebcastImCodec,
+  isGuestRequestMethod,
   collectOrderedImageUrls,
   selectPreferredImageUrl,
   detectAvatarImageMime,

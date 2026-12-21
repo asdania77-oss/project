@@ -4,7 +4,7 @@ Use **Help > LIVE Diagnostics** to inspect capture, encoder and outgoing video s
 
 Include the editor, bridge, MediaSDK and browser processes when reporting memory. In development builds, open **Help > Open Log Folder** to find memory samples. Older builds wrote them to `.userdata/memory.log`. Summed working sets can count shared pages multiple times. Private bytes measure committed memory and can include pages outside physical RAM.
 
-While LIVE, recording, and offline, the local Preview and Program canvases refresh at up to 30 FPS and 1280 pixels on the long edge by default. This lowers repeated preview/compositing work while leaving the encoder's configured frame rate and output resolution unchanged. Low Power Preview and memory pressure lower the preview budget further.
+While LIVE, recording, and offline, the local Preview and Program canvases refresh at up to 30 FPS and 1280 pixels on the long edge by default. When a Display/Window/Game/Camera capture source is visible, the editor preview budget drops to 20 FPS and 960 pixels on the long edge (10 FPS / 720 pixels under memory pressure or a stressed LIVE output), because every editor frame then pays for a capture blit or PrintWindow plus compositing and upload. This lowers repeated preview/compositing work while leaving the encoder's configured frame rate and output resolution unchanged. Low Power Preview and memory pressure lower the preview budget further.
 
 **Smooth preview & 2-hour LIVE endurance tests on Windows, 16 December 2026**
 

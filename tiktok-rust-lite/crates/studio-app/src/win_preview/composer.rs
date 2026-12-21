@@ -233,6 +233,7 @@ impl GifAnimation {
 struct OriginalInfo {
     id: u64,
     signature: Option<FileSignature>,
+    signature_checked_at: Instant,
     native_size: (u32, u32),
     bounds: Option<Option<CachedAlphaBounds>>,
     animation: Option<GifAnimation>,
@@ -378,6 +379,8 @@ pub struct PreviewImageCache {
     #[cfg(target_os = "windows")]
     gdi_window_used: Option<Instant>,
     #[cfg(target_os = "windows")]
+    window_capture_cache: win32_gdi::WindowCaptureCache,
+    #[cfg(target_os = "windows")]
     displays: Option<(Instant, Vec<win32_gdi::DesktopDisplay>)>,
 }
 
@@ -471,6 +474,7 @@ impl PreviewImageCache {
             if self.gdi_window_used.is_some_and(|used| !recent(used)) {
                 self.gdi_window_full.release();
                 self.gdi_window_used = None;
+                self.window_capture_cache = win32_gdi::WindowCaptureCache::default();
             }
         }
     }
@@ -488,6 +492,7 @@ impl PreviewImageCache {
             self.gdi_window_full.release();
             self.gdi_primary_used = None;
             self.gdi_window_used = None;
+            self.window_capture_cache = win32_gdi::WindowCaptureCache::default();
         }
     }
 
@@ -523,6 +528,7 @@ impl PreviewImageCache {
                 info: OriginalInfo {
                     id: self.access_order,
                     signature,
+                    signature_checked_at: Instant::now(),
                     native_size,
                     bounds: None,
                     animation,
@@ -538,6 +544,20 @@ impl PreviewImageCache {
     fn ensure_original_loaded(&mut self, path: &str) -> Option<()> {
         if path.is_empty() {
             return None;
+        }
+        // This runs once per image/browser layer per preview frame. A stat
+        // syscall per layer per frame is wasted work: file-backed frames
+        // (browser/alert/text PNGs) only need change detection a few times a
+        // second, so reuse the cached signature check for 100ms. A replaced
+        // or deleted file is still picked up on the next check.
+        if let Some(entry) = self.originals.get_mut(path)
+            && (entry.info.signature.is_none()
+                || entry.info.signature_checked_at.elapsed() < Duration::from_millis(100))
+        {
+            self.access_order += 1;
+            entry.order = self.access_order;
+            entry.last_used = Instant::now();
+            return Some(());
         }
         let signature = match std::fs::metadata(path) {
             Ok(meta) => Some((meta.modified().ok(), meta.len())),
@@ -555,6 +575,7 @@ impl PreviewImageCache {
         if let Some(entry) = self.originals.get_mut(path)
             && (signature.is_none() || entry.info.signature == signature)
         {
+            entry.info.signature_checked_at = Instant::now();
             self.access_order += 1;
             entry.order = self.access_order;
             entry.last_used = Instant::now();
@@ -1020,6 +1041,8 @@ fn blend_layer<const GDI_BGRA: bool>(
     if y_start >= y_end || x_start >= x_end {
         return;
     }
+    // Decide once per layer, not once per pixel, whether any filter applies.
+    let has_filters = b.filters.iter().any(preview_filter);
 
     for sy in y_start..y_end {
         let cy = (b.dst_y + sy as i32) as usize;
@@ -1036,9 +1059,11 @@ fn blend_layer<const GDI_BGRA: bool>(
             } else {
                 [src[0], src[1], src[2], src[3]]
             };
-            for filter in b.filters {
-                if preview_filter(filter) {
-                    apply_preview_filter(&mut pixel, filter, sx, sy, b.src_w, b.src_h);
+            if has_filters {
+                for filter in b.filters {
+                    if preview_filter(filter) {
+                        apply_preview_filter(&mut pixel, filter, sx, sy, b.src_w, b.src_h);
+                    }
                 }
             }
             let [r, g, blue, a] = pixel;
@@ -1050,8 +1075,25 @@ fn blend_layer<const GDI_BGRA: bool>(
                 *dst = Color32::from_rgb(r, g, blue);
             } else {
                 let af = a as u32;
-                let mix = |fg: u8, bg: u8| ((fg as u32 * af + bg as u32 * (255 - af)) / 255) as u8;
+                // Exact division by 255 for t <= 255*255 without a divide
+                // instruction per channel per pixel.
+                let mix = |fg: u8, bg: u8| {
+                    let t = fg as u32 * af + bg as u32 * (255 - af);
+                    ((t + (t >> 8) + 1) >> 8) as u8
+                };
                 *dst = Color32::from_rgb(mix(r, dst.r()), mix(g, dst.g()), mix(blue, dst.b()));
+            }
+        }
+    }
+}
+
+#[test]
+fn blend_mix_div255_matches_plain_division_for_every_alpha() {
+    for af in 1..255u32 {
+        for fg in [0u8, 1, 63, 127, 200, 254, 255] {
+            for bg in [0u8, 1, 63, 127, 200, 254, 255] {
+                let t = fg as u32 * af + bg as u32 * (255 - af);
+                assert_eq!((t + (t >> 8) + 1) >> 8, t / 255);
             }
         }
     }
@@ -1277,6 +1319,7 @@ pub fn compose_local_obs_preview(
                     let ok = win32_gdi::capture_hwnd_into(
                         &mut image_cache.gdi_window_full,
                         &mut image_cache.gdi_primary,
+                        &mut image_cache.window_capture_cache,
                         hwnd,
                         (dst_w as u32, dst_h as u32),
                         (layer.source_width, layer.source_height),

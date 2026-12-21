@@ -722,16 +722,30 @@ fn scale_bgra<'a>(
         }
     } else {
         pixels.resize(w * h, Color32::BLACK);
-        let dx = (width << 16) / w;
-        let x_weights: Vec<(usize, usize, u32)> = (0..w)
-            .map(|x| {
-                let sx = (x * dx + dx / 2 - 32768) >> 8;
-                let i = sx >> 8;
-                let j = (i + 1).min(width - 1);
-                let fx = (sx & 255) as u32;
-                (i, j, fx)
-            })
-            .collect();
+        // The horizontal weights only depend on (source width, target width),
+        // which are stable across frames. Cache them per thread instead of
+        // allocating a fresh Vec on every readback.
+        thread_local! {
+            static X_WEIGHTS: std::cell::RefCell<Option<((usize, usize), Vec<(usize, usize, u32)>)>> =
+                const { std::cell::RefCell::new(None) };
+        }
+        // Take the table out for the scale and put it back afterwards, so a
+        // steady preview size reuses the same allocation every frame.
+        let x_weights = X_WEIGHTS.with_borrow_mut(|slot| match slot.take() {
+            Some((key, weights)) if key == (width, w) => weights,
+            _ => {
+                let dx = (width << 16) / w;
+                (0..w)
+                    .map(|x| {
+                        let sx = (x * dx + dx / 2 - 32768) >> 8;
+                        let i = sx >> 8;
+                        let j = (i + 1).min(width - 1);
+                        let fx = (sx & 255) as u32;
+                        (i, j, fx)
+                    })
+                    .collect()
+            }
+        });
         for y in 0..h {
             let sy = (2 * y + 1) * height * 128 / h - 128;
             let top = row(sy >> 8);
@@ -753,6 +767,7 @@ fn scale_bgra<'a>(
                 *dst = Color32::from_rgb(channel(2), channel(1), channel(0));
             }
         }
+        X_WEIGHTS.with_borrow_mut(|slot| *slot = Some(((width, w), x_weights)));
     }
     ColorImage {
         size: [w, h],

@@ -475,6 +475,7 @@ pub fn focus_existing_window_titled(title: &str) -> bool {
 
 #[cfg(target_os = "windows")]
 pub(super) mod win32_gdi {
+    use super::{Duration, Instant};
     use std::ffi::c_void;
     use std::ptr;
 
@@ -1775,6 +1776,108 @@ pub(super) mod win32_gdi {
         bits: *mut u8,
         width: u32,
         height: u32,
+        /// Identifies the scaled window frame currently held in `bits`
+        /// (0 = unknown/other content). Lets a throttled PrintWindow reuse
+        /// the previous scaled frame instead of re-rendering the target app.
+        /// Cleared whenever the DIB is released/resized or overwritten.
+        content_tag: u64,
+    }
+
+    /// Per-window capture state kept across preview frames.
+    ///
+    /// When the studio window overlaps the captured window (the normal case
+    /// on a single monitor), the desktop blit cannot be used and every frame
+    /// used to pay for a full-resolution `PrintWindow(PW_RENDERFULLCONTENT)`
+    /// plus a Z-order occlusion walk. PrintWindow forces the target app to
+    /// repaint synchronously, so at preview rate it stutters both apps.
+    /// Occlusion is therefore cached for 250ms and PrintWindow is throttled
+    /// to 10 FPS, reusing the last scaled frame in between.
+    #[derive(Default)]
+    pub struct WindowCaptureCache {
+        entries: Vec<WindowCaptureEntry>,
+    }
+
+    struct WindowCaptureEntry {
+        hwnd: u64,
+        occlusion: Option<(Instant, bool)>,
+        last_print_at: Option<Instant>,
+    }
+
+    impl WindowCaptureCache {
+        fn entry_mut(&mut self, hwnd: u64) -> &mut WindowCaptureEntry {
+            if let Some(pos) = self.entries.iter().position(|e| e.hwnd == hwnd) {
+                return &mut self.entries[pos];
+            }
+            if self.entries.len() >= 8 {
+                let oldest = self
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, e)| e.occlusion.map(|(at, _)| at))
+                    .map(|(i, _)| i)
+                    .unwrap_or(0);
+                self.entries.remove(oldest);
+            }
+            self.entries.push(WindowCaptureEntry {
+                hwnd,
+                occlusion: None,
+                last_print_at: None,
+            });
+            self.entries.last_mut().expect("entry just pushed")
+        }
+    }
+
+    fn window_frame_tag(hwnd: u64, dst: (u32, u32), crop_rect: (i32, i32, i32, i32)) -> u64 {
+        let mut tag = hwnd ^ 0x9e37_79b9_7f4a_7c15;
+        for value in [
+            u64::from(dst.0),
+            u64::from(dst.1),
+            crop_rect.0 as i64 as u64,
+            crop_rect.1 as i64 as u64,
+            crop_rect.2 as i64 as u64,
+            crop_rect.3 as i64 as u64,
+        ] {
+            tag = (tag ^ value).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            tag ^= tag >> 27;
+        }
+        // 0 is reserved for "no reusable frame".
+        tag | 1
+    }
+
+    fn has_non_black_pixel(bgra: &[u8]) -> bool {
+        let (chunks, rest) = bgra.as_chunks::<8>();
+        chunks
+            .iter()
+            .any(|chunk| u64::from_le_bytes(*chunk) & 0x00ff_ffff_00ff_ffff != 0)
+            || rest
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|px| px[0] | px[1] | px[2] != 0)
+    }
+
+    #[test]
+    fn non_black_scan_ignores_alpha_and_covers_the_tail() {
+        assert!(!has_non_black_pixel(&[]));
+        assert!(!has_non_black_pixel(&[0, 0, 0, 255, 0, 0, 0, 0]));
+        assert!(has_non_black_pixel(&[0, 0, 0, 255, 1, 0, 0, 0]));
+        // Content only in the sub-8-byte tail.
+        let tail: Vec<u8> = [0; 8].into_iter().chain([0, 0, 7, 0]).collect();
+        assert!(has_non_black_pixel(&tail));
+        assert_ne!(window_frame_tag(42, (960, 540), (0, 0, 1920, 1080)), 0);
+        assert_ne!(
+            window_frame_tag(42, (960, 540), (0, 0, 1920, 1080)),
+            window_frame_tag(43, (960, 540), (0, 0, 1920, 1080))
+        );
+        assert_ne!(
+            window_frame_tag(42, (960, 540), (0, 0, 1920, 1080)),
+            window_frame_tag(42, (960, 540), (10, 0, 1900, 1080))
+        );
+        let mut cache = WindowCaptureCache::default();
+        for hwnd in 0..16u64 {
+            cache.entry_mut(hwnd).occlusion = Some((Instant::now(), true));
+        }
+        assert!(cache.entries.len() <= 8);
     }
 
     // SAFETY: GdiScratchDib is only accessed while holding PreviewImageCache's Mutex, and Win32 GDI
@@ -1790,6 +1893,7 @@ pub(super) mod win32_gdi {
                 bits: ptr::null_mut(),
                 width: 0,
                 height: 0,
+                content_tag: 0,
             }
         }
     }
@@ -1819,6 +1923,7 @@ pub(super) mod win32_gdi {
             self.bits = ptr::null_mut();
             self.width = 0;
             self.height = 0;
+            self.content_tag = 0;
         }
 
         fn ensure(
@@ -2084,6 +2189,9 @@ pub(super) mod win32_gdi {
             else {
                 return false;
             };
+            // This scratch is shared with window capture; a desktop frame
+            // overwrites any reusable scaled window frame it held.
+            scratch.content_tag = 0;
 
             let ok = blt_exact_or_scaled(
                 (mem_dc, dst_w as i32, dst_h as i32),
@@ -2098,12 +2206,7 @@ pub(super) mod win32_gdi {
                 }
                 GdiFlush();
                 let bgra = std::slice::from_raw_parts(bits_ptr, byte_len);
-                if bgra
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .any(|px| px[0] | px[1] | px[2] != 0)
-                {
+                if has_non_black_pixel(bgra) {
                     on_bgra(bgra);
                     captured = true;
                 }
@@ -2203,6 +2306,7 @@ pub(super) mod win32_gdi {
     pub fn capture_hwnd_into<F>(
         full_scratch: &mut GdiScratchDib,
         scaled_scratch: &mut GdiScratchDib,
+        window_cache: &mut WindowCaptureCache,
         hwnd_val: u64,
         dst_size: (u32, u32),
         layer_src: (f32, f32),
@@ -2258,6 +2362,8 @@ pub(super) mod win32_gdi {
             // PrintWindow black screens or 2 FPS MediaSDK GPU-to-disk snapshot fallbacks.
             let mut origin = WinPoint { x: 0, y: 0 };
             let positioned = ClientToScreen(hwnd, &mut origin) != 0;
+            let now = Instant::now();
+            let frame_tag = window_frame_tag(hwnd_val, dst_size, (cx, cy, cw, ch));
             if positioned {
                 let screen_client_rect = WinRect {
                     left: origin.x,
@@ -2265,10 +2371,29 @@ pub(super) mod win32_gdi {
                     right: origin.x + raw_w,
                     bottom: origin.y + raw_h,
                 };
-                if is_hwnd_unoccluded_on_desktop(hwnd, &screen_client_rect)
+                // The Z-order walk touches up to 128 windows with several
+                // Win32/DWM calls each. Occlusion only changes when windows
+                // move, so a 250ms-old answer is fine for a preview: a stale
+                // "occluded" just takes the PrintWindow path briefly, and a
+                // stale "unoccluded" self-corrects on the next check.
+                let entry = window_cache.entry_mut(hwnd_val);
+                let unoccluded = match entry.occlusion {
+                    Some((checked_at, value))
+                        if now.duration_since(checked_at) < Duration::from_millis(250) =>
+                    {
+                        value
+                    }
+                    _ => {
+                        let value = is_hwnd_unoccluded_on_desktop(hwnd, &screen_client_rect);
+                        entry.occlusion = Some((now, value));
+                        value
+                    }
+                };
+                if unoccluded
                     && let Some((scaled_dc, dst_bits, dst_len)) =
                         scaled_scratch.ensure(screen_dc.0, dst_w, dst_h)
                 {
+                    scaled_scratch.content_tag = 0;
                     let (eff_x, eff_y) = (origin.x, origin.y);
                     let sb_ok = blt_exact_or_scaled(
                         (scaled_dc, dst_w as i32, dst_h as i32),
@@ -2287,16 +2412,34 @@ pub(super) mod win32_gdi {
                         }
                         GdiFlush();
                         let bgra = std::slice::from_raw_parts(dst_bits, dst_len);
-                        if bgra
-                            .as_chunks::<4>()
-                            .0
-                            .iter()
-                            .any(|px| px[0] | px[1] | px[2] != 0)
-                        {
+                        if has_non_black_pixel(bgra) {
+                            scaled_scratch.content_tag = frame_tag;
                             on_bgra(bgra);
                             return true;
                         }
                     }
+                }
+            }
+
+            // Occluded window: PrintWindow renders the target app at full
+            // resolution on demand, which is the most expensive step in the
+            // whole preview. Throttle it to 10 FPS and reuse the last scaled
+            // frame in between (the tag proves the shared scratch still holds
+            // this window at this size/crop; any overwrite clears it). If no
+            // reusable frame exists we fall through and print immediately, so
+            // the layer never goes missing. The reused frame can show a
+            // software cursor up to 100ms old; the system cursor is unaffected.
+            let print_due = window_cache
+                .entry_mut(hwnd_val)
+                .last_print_at
+                .is_none_or(|at| now.duration_since(at) >= Duration::from_millis(100));
+            if !print_due && scaled_scratch.content_tag == frame_tag {
+                if let Some((_, dst_bits, dst_len)) =
+                    scaled_scratch.ensure(screen_dc.0, dst_w, dst_h)
+                {
+                    let bgra = std::slice::from_raw_parts(dst_bits, dst_len);
+                    on_bgra(bgra);
+                    return true;
                 }
             }
 
@@ -2313,6 +2456,7 @@ pub(super) mod win32_gdi {
             };
 
             let pw_ok = PrintWindow(hwnd, full_dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT);
+            window_cache.entry_mut(hwnd_val).last_print_at = Some(Instant::now());
             GdiFlush();
             let full_bgra_check = std::slice::from_raw_parts(full_bits, full_byte_len);
             // Validate before painting the software cursor: drawing a bright cursor onto an
@@ -2358,6 +2502,7 @@ pub(super) mod win32_gdi {
                 } else if let Some((scaled_dc, dst_bits, dst_len)) =
                     scaled_scratch.ensure(screen_dc.0, dst_w, dst_h)
                 {
+                    scaled_scratch.content_tag = 0;
                     let sb_ok = blt_exact_or_scaled(
                         (scaled_dc, dst_w as i32, dst_h as i32),
                         full_dc,
@@ -2367,6 +2512,7 @@ pub(super) mod win32_gdi {
                     if sb_ok != 0 {
                         GdiFlush();
                         let bgra = std::slice::from_raw_parts(dst_bits, dst_len);
+                        scaled_scratch.content_tag = frame_tag;
                         on_bgra(bgra);
                         captured = true;
                     }

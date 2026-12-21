@@ -95,6 +95,7 @@ mod memory_guard;
 mod menu;
 use menu::menu_command;
 mod downloads;
+mod guest_requests;
 use downloads::ExtensionHub;
 mod settings;
 mod sisi_cmd;

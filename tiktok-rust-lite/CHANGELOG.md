@@ -2,6 +2,12 @@
 
 All notable changes to **TikTok Rust Lite** are documented in this file.
 
+## Unreleased
+
+### Guest requests (tamu / co-host)
+
+- Live Feed now has a **Guest Requests (Tamu)** panel: viewers who ask in chat ("request tamu", "minta naik", "co-host", ...) are queued with Pending/Accepted/Rejected status, and unknown guest/link-mic IM events are surfaced instead of dropped. Accept/Reject only mark the local queue — this public source has no MediaSDK/bridge guest API (Multi-Guest is only in the closed beta installer), so a guest cannot be brought on air from here yet.
+
 ## [1.6.11] - 2026-12-20
 
 ### Live Chat

@@ -170,11 +170,19 @@ impl SnapshotWorker {
     }
 
     fn request(&mut self, client: &Arc<BridgeClient>, target: SnapshotTarget, output_active: bool) {
-        // Only the JPEG fallback incurs an SDK snapshot plus disk I/O.
-        if output_active
-            && self
-                .last_request
-                .is_some_and(|last| last.elapsed() < Duration::from_millis(125))
+        // Only the JPEG fallback incurs an SDK snapshot plus disk I/O and a JPEG
+        // decode. Throttle it in every mode, not just while LIVE: offline, a
+        // capture layer that GDI cannot read (black PrintWindow) otherwise turns
+        // into a back-to-back snapshot/decode loop at whatever rate the bridge
+        // answers, competing with the cursor and the captured app.
+        let min_interval = if output_active {
+            Duration::from_millis(125)
+        } else {
+            Duration::from_millis(250)
+        };
+        if self
+            .last_request
+            .is_some_and(|last| last.elapsed() < min_interval)
         {
             return;
         }
