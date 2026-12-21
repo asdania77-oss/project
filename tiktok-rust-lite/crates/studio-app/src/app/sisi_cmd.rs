@@ -12,6 +12,8 @@
 //!   {"cmd":"set_source_visible","name":"musik-wuwu","visible":false}
 //!   {"cmd":"set_volume","channel":"speaker","volume":0.35}   channel: speaker|mic|app|<name>
 //!   {"cmd":"set_title","title":"Ngobrol bareng sisi"}
+//!   {"cmd":"accept_all_guests"}                 accept every pending guest request now
+//!   {"cmd":"set_guest_auto_accept","enabled":true}  guest auto-accept on/off (default on)
 
 use super::*;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -38,9 +40,10 @@ fn append_result(line: &Value) {
 
 impl StudioLiteApp {
     /// Poll commands.jsonl for new lines and execute them. Called every
-    /// frame from update(); internally throttled to ~4x per second.
+    /// frame from update(); internally throttled to ~20x per second so a
+    /// sisi command (e.g. accept_all_guests) lands with no visible delay.
     pub(super) fn poll_sisi_commands(&mut self) {
-        if self.sisi_cmd_last_poll.elapsed() < Duration::from_millis(250) {
+        if self.sisi_cmd_last_poll.elapsed() < Duration::from_millis(50) {
             return;
         }
         self.sisi_cmd_last_poll = Instant::now();
@@ -122,6 +125,9 @@ impl StudioLiteApp {
                 "active_scene_idx": self.profile.active_scene_idx,
                 "scenes": self.profile.scenes.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
                 "room_title": self.profile.room_title,
+                "guest_auto_accept": self.guest_requests.auto_accept,
+                "guest_pending": self.guest_requests.pending_count(),
+                "guest_total": self.guest_requests.items.len(),
                 "audio_channels": self.profile.audio_channels.iter().map(|c| json!({
                     "name": c.name, "kind": c.kind.bridge_key(),
                     "volume": c.volume, "muted": c.muted,
@@ -231,6 +237,42 @@ impl StudioLiteApp {
                 self.profile.room_title = title.clone();
                 self.save_profile();
                 Ok(json!({"room_title": title, "note": "applies to next live; TikTok may not allow changing title mid-live"}))
+            }
+            "accept_all_guests" => {
+                let accepted = self.guest_requests.accept_all_pending();
+                for guest in self.guest_requests.take_auto_accepted() {
+                    crate::obs_model::wuwu_emit_guest_accepted(
+                        &guest.user_id,
+                        &guest.username,
+                        &guest.display_id,
+                        &guest.text,
+                    );
+                }
+                Ok(json!({
+                    "accepted": accepted,
+                    "guest_pending": self.guest_requests.pending_count(),
+                    "note": "accepted in-app; no MediaSDK guest API in this source to bring guests on air",
+                }))
+            }
+            "set_guest_auto_accept" => {
+                let enabled = cmd
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .ok_or("set_guest_auto_accept needs enabled: true/false")?;
+                let accepted = self.guest_requests.set_auto_accept(enabled);
+                for guest in self.guest_requests.take_auto_accepted() {
+                    crate::obs_model::wuwu_emit_guest_accepted(
+                        &guest.user_id,
+                        &guest.username,
+                        &guest.display_id,
+                        &guest.text,
+                    );
+                }
+                Ok(json!({
+                    "guest_auto_accept": self.guest_requests.auto_accept,
+                    "accepted": accepted,
+                    "guest_pending": self.guest_requests.pending_count(),
+                }))
             }
             other => Err(format!("unknown cmd: {other}")),
         }

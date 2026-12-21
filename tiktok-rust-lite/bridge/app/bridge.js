@@ -3689,6 +3689,11 @@ app.whenReady().then(async () => {
     secret: pipeSecret,
     handshakeTimeoutMs: 5000,
     onBothReady: (authedResSocket) => {
+      // Live events are small and latency-critical: no Nagle delay on
+      // the pipe socket that carries im.events to the app.
+      if (authedResSocket && typeof authedResSocket.setNoDelay === 'function') {
+        authedResSocket.setNoDelay(true);
+      }
       state.resSocket = authedResSocket;
       debugBridgeStartup('pipes-connected');
       let pkgVersion = '';

@@ -19,10 +19,14 @@
 //! 2. Surfaces unknown IM events whose method name looks guest-related
 //!    (forwarded by the bridge as kind="guestRequest", payload undecoded)
 //!    so a future native event is at least visible instead of dropped.
-//! 3. Lets the host mark each request Accepted/Rejected *locally*.
-//!    Accepting here does NOT bring the guest on air — that needs a real
-//!    MediaSDK/bridge guest API that this source does not have yet. The UI
-//!    says so next to the buttons.
+//! 3. Auto-accepts every request the moment it arrives (host order
+//!    2026-12-22: all guest requests, no exceptions, no accept/reject
+//!    prompt). `auto_accept` defaults ON; the panel toggle can turn it
+//!    off, and turning it back on accepts everything pending at once.
+//!    Accepting here still does NOT bring the guest on air — that needs a
+//!    real MediaSDK/bridge guest API that this source does not have yet.
+//!    Each auto-accept is also emitted to WuwuHost events.jsonl as
+//!    kind="guestAccepted" so sisi can greet the guest immediately.
 
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -103,16 +107,66 @@ pub(in crate::app) struct GuestRequest {
     pub status: GuestRequestStatus,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(in crate::app) struct GuestRequestQueue {
     pub items: VecDeque<GuestRequest>,
     pub panel_open: bool,
+    /// Auto-accept every guest request on arrival. Defaults ON (host
+    /// order: all of them, no exceptions, no accept/reject prompt).
+    pub auto_accept: bool,
+    /// Requests auto-accepted since the last drain; the app emits these
+    /// to WuwuHost so sisi greets each guest right away.
+    auto_accepted: Vec<GuestRequest>,
     next_id: u64,
+}
+
+impl Default for GuestRequestQueue {
+    fn default() -> Self {
+        Self {
+            items: VecDeque::new(),
+            panel_open: false,
+            auto_accept: true,
+            auto_accepted: Vec::new(),
+            next_id: 0,
+        }
+    }
 }
 
 impl GuestRequestQueue {
     pub(in crate::app) fn reset(&mut self) {
         self.items.clear();
+        self.auto_accepted.clear();
+        // auto_accept is a host preference: keep it across rooms/logins.
+    }
+
+    /// Turn auto-accept on/off. Turning it on accepts everything pending
+    /// immediately. Returns how many requests were accepted by the switch.
+    pub(in crate::app) fn set_auto_accept(&mut self, on: bool) -> usize {
+        self.auto_accept = on;
+        if on {
+            self.accept_all_pending()
+        } else {
+            0
+        }
+    }
+
+    /// Accept every pending request right now, no exceptions.
+    pub(in crate::app) fn accept_all_pending(&mut self) -> usize {
+        let mut accepted = 0;
+        for req in &mut self.items {
+            if req.status == GuestRequestStatus::Pending {
+                req.status = GuestRequestStatus::AcceptedLocal;
+                self.auto_accepted.push(req.clone());
+                accepted += 1;
+            }
+        }
+        accepted
+    }
+
+    /// Drain requests auto-accepted since the last call (for WuwuHost
+    /// guestAccepted events). Each viewer is reported once per request.
+    pub(in crate::app) fn take_auto_accepted(&mut self) -> Vec<GuestRequest> {
+        std::mem::take(&mut self.auto_accepted)
     }
 
     pub(in crate::app) fn pending_count(&self) -> usize {
@@ -123,18 +177,29 @@ impl GuestRequestQueue {
     }
 
     fn push(&mut self, mut req: GuestRequest) {
-        // One pending entry per viewer: a repeat ask refreshes the text
-        // instead of flooding the queue.
+        // One entry per viewer: a repeat ask refreshes the text instead
+        // of flooding the queue.
         if !req.user_id.is_empty() {
-            if let Some(existing) = self.items.iter_mut().find(|r| {
-                r.user_id == req.user_id && r.status == GuestRequestStatus::Pending
-            }) {
+            if let Some(existing) = self
+                .items
+                .iter_mut()
+                .find(|r| r.user_id == req.user_id)
+            {
                 existing.text = req.text;
                 existing.username = req.username;
                 existing.display_id = req.display_id;
                 existing.source = req.source;
+                if self.auto_accept && existing.status != GuestRequestStatus::AcceptedLocal {
+                    existing.status = GuestRequestStatus::AcceptedLocal;
+                    let accepted = existing.clone();
+                    self.auto_accepted.push(accepted);
+                }
                 return;
             }
+        }
+        if self.auto_accept {
+            // Auto-accept on arrival: never sits Pending, never prompts.
+            req.status = GuestRequestStatus::AcceptedLocal;
         }
         self.next_id = self.next_id.wrapping_add(1);
         req.id = self.next_id;
@@ -147,7 +212,15 @@ impl GuestRequestQueue {
                 .unwrap_or(0);
             self.items.remove(pos);
         }
+        let accepted = if self.auto_accept {
+            Some(req.clone())
+        } else {
+            None
+        };
         self.items.push_back(req);
+        if let Some(accepted) = accepted {
+            self.auto_accepted.push(accepted);
+        }
         self.panel_open = true;
     }
 
@@ -244,6 +317,7 @@ mod tests {
     #[test]
     fn queues_chat_and_im_guest_requests_and_dedupes_pending() {
         let mut q = GuestRequestQueue::default();
+        q.set_auto_accept(false);
         let data = json!({"events": [
             {"kind": "chat", "userId": "11", "username": "Raka", "displayId": "raka", "text": "request tamu bang"},
             {"kind": "chat", "userId": "12", "username": "Sari", "text": "halo"},
@@ -264,6 +338,44 @@ mod tests {
         assert_eq!(q.pending_count(), 1);
         q.clear_finished();
         assert_eq!(q.items.len(), 1);
+    }
+
+    #[test]
+    #[test]
+    fn auto_accepts_everything_by_default_without_pending() {
+        let mut q = GuestRequestQueue::default();
+        assert!(q.auto_accept);
+        let data = json!({"events": [
+            {"kind": "chat", "userId": "11", "username": "Raka", "displayId": "raka", "text": "request tamu bang"},
+            {"kind": "guestRequest", "method": "WebcastLinkMicMessage", "msgId": "9", "text": ""},
+            {"kind": "chat", "userId": "12", "username": "Sari", "text": "minta naik kak"}
+        ]});
+        assert_eq!(q.ingest_im_events(&data, "host1"), 3);
+        assert_eq!(q.pending_count(), 0);
+        assert!(
+            q.items
+                .iter()
+                .all(|r| r.status == GuestRequestStatus::AcceptedLocal)
+        );
+        // Each auto-accepted guest is reported once for the WuwuHost event.
+        assert_eq!(q.take_auto_accepted().len(), 3);
+        assert!(q.take_auto_accepted().is_empty());
+        // A repeat ask from an accepted viewer does not re-notify.
+        let again = json!({"events": [
+            {"kind": "chat", "userId": "11", "username": "Raka", "text": "minta naik lagi"}
+        ]});
+        q.ingest_im_events(&again, "host1");
+        assert_eq!(q.items.len(), 3);
+        assert!(q.take_auto_accepted().is_empty());
+        // Turning auto-accept back on accepts anything pending at once.
+        q.set_auto_accept(false);
+        let late = json!({"events": [
+            {"kind": "chat", "userId": "13", "username": "Bima", "text": "co-host dong"}
+        ]});
+        q.ingest_im_events(&late, "host1");
+        assert_eq!(q.pending_count(), 1);
+        assert_eq!(q.set_auto_accept(true), 1);
+        assert_eq!(q.pending_count(), 0);
     }
 
     #[test]

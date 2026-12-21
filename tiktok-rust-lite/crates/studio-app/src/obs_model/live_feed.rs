@@ -556,9 +556,68 @@ pub struct LiveFeedState {
 }
 
 /// WuwuHost companion hook: appends each new live event as one JSON line to
-/// %USERPROFILE%\Downloads\WuwuHost\events.jsonl so the separate WuwuHost companion
-/// app can greet viewers, read comments and thank gifts out loud.
+/// %USERPROFILE%\Downloads\WuwuHost\events.jsonl so sisi can greet viewers,
+/// read comments and thank gifts out loud with no delay, and pushes the
+/// same line instantly as a UDP datagram to 127.0.0.1:8766 so a listening
+/// companion never has to poll the file. The file handle is opened once
+/// and kept; every line is written + flushed in the same call that
+/// ingests the event (no buffering, no batching, no timer).
 /// Fails silently: any I/O problem is ignored and never affects streaming.
+fn wuwu_host_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("USERPROFILE").map(|home| {
+        std::path::PathBuf::from(home)
+            .join("Downloads")
+            .join("WuwuHost")
+    })
+}
+
+fn wuwu_emit_line(line: &str) {
+    use std::io::Write as _;
+    use std::sync::{Mutex, OnceLock};
+    // Persistent append handle: opening the file (and create_dir_all) per
+    // event added avoidable latency to every comment.
+    static EVENTS_FILE: OnceLock<Mutex<Option<std::fs::File>>> = OnceLock::new();
+    let cell = EVENTS_FILE.get_or_init(|| Mutex::new(None));
+    if let Ok(mut slot) = cell.lock() {
+        if slot.is_none() {
+            if let Some(dir) = wuwu_host_dir() {
+                let _ = std::fs::create_dir_all(&dir);
+                *slot = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(dir.join("events.jsonl"))
+                    .ok();
+            }
+        }
+        if let Some(file) = slot.as_mut() {
+            if writeln!(file, "{line}").and_then(|()| file.flush()).is_err() {
+                // Drop the handle so the next event reopens (e.g. the
+                // folder was moved/deleted mid-live).
+                *slot = None;
+            }
+        }
+    }
+    // Real-time push for sisi: one UDP datagram per event to localhost.
+    // Fire-and-forget; nobody listening is fine, events.jsonl remains the
+    // durable record a reader can catch up from.
+    static PUSH_SOCKET: OnceLock<Option<std::net::UdpSocket>> = OnceLock::new();
+    let socket = PUSH_SOCKET.get_or_init(|| {
+        let sock = std::net::UdpSocket::bind("127.0.0.1:0").ok()?;
+        sock.set_nonblocking(true).ok()?;
+        Some(sock)
+    });
+    if let Some(sock) = socket {
+        let _ = sock.send_to(line.as_bytes(), "127.0.0.1:8766");
+    }
+}
+
+fn wuwu_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 fn wuwu_emit_event(item: &LiveFeedItem) {
     let kind = match item.kind {
         LiveFeedKind::Chat => "chat",
@@ -570,19 +629,10 @@ fn wuwu_emit_event(item: &LiveFeedItem) {
         LiveFeedKind::Subscribe => "subscribe",
         LiveFeedKind::HostChat | LiveFeedKind::System => return,
     };
-    let Some(base) = std::env::var_os("USERPROFILE") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(base).join("Downloads").join("WuwuHost");
-    if std::fs::create_dir_all(&dir).is_err() {
-        return;
-    }
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let ts_ms = wuwu_now_ms();
     let line = json!({
-        "ts": ts,
+        "ts": ts_ms / 1000,
+        "ts_ms": ts_ms,
         "kind": kind,
         "id": item.id,
         "user_id": item.user_id,
@@ -594,32 +644,43 @@ fn wuwu_emit_event(item: &LiveFeedItem) {
         "diamonds": item.diamonds,
     })
     .to_string();
-    use std::io::Write as _;
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("events.jsonl"))
-    {
-        let _ = writeln!(f, "{line}");
-    }
+    wuwu_emit_line(&line);
+}
+
+/// Guest auto-accepted event for sisi (kind="guestAccepted"), emitted the
+/// moment a guest request is auto-accepted so sisi greets them instantly.
+pub fn wuwu_emit_guest_accepted(user_id: &str, name: &str, display_id: &str, text: &str) {
+    let ts_ms = wuwu_now_ms();
+    let line = json!({
+        "ts": ts_ms / 1000,
+        "ts_ms": ts_ms,
+        "kind": "guestAccepted",
+        "id": "",
+        "user_id": user_id,
+        "name": name,
+        "display_id": display_id,
+        "text": text,
+        "gift_name": "",
+        "count": 1,
+        "diamonds": 0,
+    })
+    .to_string();
+    wuwu_emit_line(&line);
 }
 
 /// WuwuHost bridge status: latest live counters for the Muse agent.
 /// Fails silently like the event hook.
 fn wuwu_write_status(state: &LiveFeedState) {
-    let Some(base) = std::env::var_os("USERPROFILE") else {
+    let Some(dir) = wuwu_host_dir() else {
         return;
     };
-    let dir = std::path::PathBuf::from(base).join("Downloads").join("WuwuHost");
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let ts_ms = wuwu_now_ms();
     let body = json!({
-        "ts": ts,
+        "ts": ts_ms / 1000,
+        "ts_ms": ts_ms,
         "connected": state.connected,
         "transport": state.transport,
         "viewer_count": state.viewer_count,
@@ -1196,6 +1257,34 @@ impl LiveFeedState {
                         fan_tier: String::new(),
                     });
                     added += 1;
+                }
+                "guestRequest" => {
+                    // Native guest/link-mic event: forward to sisi at once
+                    // (events.jsonl + UDP push) even though it is not a
+                    // visible feed item; the guest queue auto-accepts it
+                    // in the same ingest pass.
+                    let method = ev["method"].as_str().unwrap_or("unknown");
+                    let ts_ms = wuwu_now_ms();
+                    wuwu_emit_line(
+                        &json!({
+                            "ts": ts_ms / 1000,
+                            "ts_ms": ts_ms,
+                            "kind": "guestRequest",
+                            "id": msg_id,
+                            "user_id": user_id,
+                            "name": username,
+                            "display_id": display_id,
+                            "text": if text.is_empty() {
+                                format!("Guest request event ({method})")
+                            } else {
+                                text
+                            },
+                            "gift_name": "",
+                            "count": 1,
+                            "diamonds": 0,
+                        })
+                        .to_string(),
+                    );
                 }
                 _ => {}
             }

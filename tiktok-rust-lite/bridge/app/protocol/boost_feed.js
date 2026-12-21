@@ -357,7 +357,12 @@ function buildCreateRoomFormParams(options = {}) {
   form.set('open_commercial_content_toggle', 'false');
   form.set('commercial_content_promote_myself', 'false');
   form.set('commercial_content_promote_third_party', 'false');
-  form.set('rtc_net_enabled', 'false');
+  // Multi-guest (tamu/co-host) aktif bawaan: penonton hanya melihat
+  // tombol minta gabung bila room dibuat dengan RTC aktif. Host order
+  // 2026-12-22: guest request auto-accept semua, jadi room harus
+  // membuka slot tamu sejak live mulai. Callers may pass
+  // rtcNetEnabled:false as a fallback if the server rejects it.
+  form.set('rtc_net_enabled', opts.rtcNetEnabled === false ? 'false' : 'true');
   form.set('visible_scope_type', '0');
 
   return {

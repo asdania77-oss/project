@@ -963,6 +963,8 @@ pub struct StudioLiteApp {
     pub(in crate::app) last_preview_tick: Instant,
     pub(in crate::app) last_stage_phys_size: Option<(u32, u32)>,
     pub(in crate::app) editor_sampling: Option<(u32, u64)>,
+    /// Bridge pid whose live-event wake callback is registered.
+    pub(in crate::app) bridge_wake_pid: u32,
     pub(in crate::app) sampling_seq: u64,
     pub(in crate::app) preview_buffers_trimmed: bool,
     pub(in crate::app) preview_paused_by_eco: bool,
@@ -1383,6 +1385,7 @@ impl StudioLiteApp {
             last_preview_tick: Instant::now(),
             last_stage_phys_size: None,
             editor_sampling: None,
+            bridge_wake_pid: 0,
             sampling_seq: 0,
             preview_buffers_trimmed: false,
             preview_paused_by_eco: false,

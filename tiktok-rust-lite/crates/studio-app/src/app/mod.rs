@@ -181,6 +181,18 @@ impl eframe::App for StudioLiteApp {
             }
         }
 
+        // Live comments must reach sisi instantly: wake this UI the moment
+        // the bridge reader thread receives an im.events payload, instead
+        // of waiting for the next repaint tick.
+        if let Some(client) = &self.bridge
+            && self.bridge_wake_pid != client.child_pid()
+        {
+            self.bridge_wake_pid = client.child_pid();
+            let wake_ctx = ctx.clone();
+            client.set_event_wake(std::sync::Arc::new(move || {
+                wake_ctx.request_repaint();
+            }));
+        }
         self.drain_worker_messages(ctx);
         if self.busy_label.as_deref() == Some("Reconnecting streaming engine...")
             && (self.bridge.is_some() || self.error_banner.is_some())

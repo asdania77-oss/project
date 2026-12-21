@@ -640,12 +640,18 @@ pub struct BridgeSpawnConfig {
 
 type PendingMap = HashMap<u64, mpsc::SyncSender<Result<Value, String>>>;
 
+/// Wake callback fired the instant a live-feed event lands, so the UI
+/// thread drains and forwards comments immediately instead of waiting
+/// for its next repaint tick (which can be up to 1s while minimized).
+pub type EventWake = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 pub struct BridgeClient {
     child: Mutex<Child>,
     child_pid: u32,
     req_writer: Mutex<File>,
     pending: Arc<Mutex<PendingMap>>,
     events: Arc<Mutex<Vec<(String, Value)>>>,
+    event_wake: Arc<Mutex<Option<EventWake>>>,
     ready_version: Arc<Mutex<Option<String>>>,
     connected: Arc<AtomicBool>,
     next_id: AtomicU64,
@@ -1088,11 +1094,13 @@ impl BridgeClient {
 
         let pending: Arc<Mutex<PendingMap>> = Arc::new(Mutex::new(HashMap::new()));
         let events: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+        let event_wake: Arc<Mutex<Option<EventWake>>> = Arc::new(Mutex::new(None));
         let ready_version: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let connected = Arc::new(AtomicBool::new(true));
 
         let pending_reader = Arc::clone(&pending);
         let events_reader = Arc::clone(&events);
+        let event_wake_reader = Arc::clone(&event_wake);
         let ready_version_reader = Arc::clone(&ready_version);
         let connected_reader = Arc::clone(&connected);
 
@@ -1122,11 +1130,22 @@ impl BridgeClient {
                     {
                         *rv = Some(ver.to_string());
                     }
+                    let is_live_event =
+                        evt_name == "im.events" || evt_name == "im.hostNotice";
                     if let Ok(mut evs) = events_reader.lock() {
-                        if evs.len() >= 128 {
+                        if evs.len() >= 512 {
                             evs.remove(0);
                         }
                         evs.push((evt_name.to_string(), data));
+                    }
+                    if is_live_event {
+                        // Wake the UI now: comments must reach sisi with
+                        // no repaint-tick delay.
+                        if let Ok(wake) = event_wake_reader.lock()
+                            && let Some(wake) = wake.as_ref()
+                        {
+                            wake();
+                        }
                     }
                     continue;
                 }
@@ -1165,6 +1184,7 @@ impl BridgeClient {
             req_writer: Mutex::new(req_file),
             pending,
             events,
+            event_wake,
             ready_version,
             connected,
             next_id: AtomicU64::new(1),
@@ -1225,6 +1245,14 @@ impl BridgeClient {
                 self.connected.store(false, Ordering::SeqCst);
                 Err(format!("Bridge exited while executing {method}"))
             }
+        }
+    }
+
+    /// Register a callback fired immediately when a live-feed event
+    /// (im.events / im.hostNotice) arrives from the bridge.
+    pub fn set_event_wake(&self, wake: EventWake) {
+        if let Ok(mut slot) = self.event_wake.lock() {
+            *slot = Some(wake);
         }
     }
 

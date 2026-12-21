@@ -2173,6 +2173,16 @@ impl StudioLiteApp {
                     }
                     self.receive_wishes(&data);
                     self.guest_requests.ingest_im_events(&data, &self.uid);
+                    // Guest auto-accept (default ON, no exceptions): tell
+                    // sisi instantly so she greets each guest right away.
+                    for guest in self.guest_requests.take_auto_accepted() {
+                        crate::obs_model::wuwu_emit_guest_accepted(
+                            &guest.user_id,
+                            &guest.username,
+                            &guest.display_id,
+                            &guest.text,
+                        );
+                    }
                     // Gift Goal + Top 3: same gift events, combo deltas only.
                     let gift_added = self.gift_goal.ingest_im_events(
                         &data,

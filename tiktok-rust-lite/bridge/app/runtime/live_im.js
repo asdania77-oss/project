@@ -67,6 +67,9 @@ function connectImWebSocket(wsUrl, extraHeaders, handlers) {
   const sock = isSecure
     ? tls.connect({ host, port, servername: host })
     : net.connect({ host, port });
+  // Comments are tiny, latency-critical frames: disable Nagle so a chat
+  // message is never held back waiting to coalesce with the next packet.
+  if (typeof sock.setNoDelay === 'function') sock.setNoDelay(true);
   sock.setTimeout(35000);
 
   function finishClose(err) {
@@ -408,7 +411,7 @@ const liveIm = {
         this.closeWsOnly();
         this.fetchRule = 1;
         sendEvent('im.status', { roomId: this.roomId, state: 'connected', transport: 'poll' });
-        this.schedulePoll(gen, 500, '0');
+        this.schedulePoll(gen, 250, '0');
       }, 30000);
       if (this.watchdogTimer.unref) this.watchdogTimer.unref();
     };
@@ -445,7 +448,7 @@ const liveIm = {
             if (frame.payloadType === 'close') {
               this.closeWsOnly();
               this.fetchRule = 1;
-              this.schedulePoll(gen, 1000, '0');
+              this.schedulePoll(gen, 250, '0');
               return;
             }
             if (frame.response) {
@@ -470,7 +473,7 @@ const liveIm = {
           this.closeWsOnly();
           this.fetchRule = 1;
           sendEvent('im.status', { roomId: this.roomId, state: 'connected', transport: 'poll' });
-          this.schedulePoll(gen, 1500, '-1');
+          this.schedulePoll(gen, 250, '-1');
         },
       }
     );
@@ -481,7 +484,7 @@ const liveIm = {
     if (this.pollTimer) clearTimeout(this.pollTimer);
     this.pollTimer = setTimeout(() => {
       this.pollOnce(gen, lastRtt);
-    }, Math.max(250, delayMs));
+    }, Math.max(100, delayMs));
     if (this.pollTimer.unref) this.pollTimer.unref();
   },
 
@@ -531,12 +534,18 @@ const liveIm = {
               debugBridgeCatch('liveIm.tryUpgradeWebSocket', err)
             );
           }
-          const nextDelay = Math.max(1000, Number(resp.fetchInterval) || 1000);
+          // Poll fallback only (WS push is primary): never wait longer
+          // than 500ms between fetches, whatever interval the server
+          // suggests, so a comment cannot sit unseen for seconds.
+          const nextDelay = Math.min(
+            500,
+            Math.max(250, Number(resp.fetchInterval) || 250)
+          );
           this.schedulePoll(gen, nextDelay, String(Date.now() - t0));
           return;
         }
       }
-      this.schedulePoll(gen, 5000, '-1');
+      this.schedulePoll(gen, 1000, '-1');
     } catch (err) {
       if (!this.active || gen !== this.gen) return;
       sendEvent('im.status', {
@@ -545,7 +554,7 @@ const liveIm = {
         transport: 'poll',
         error: String(err && err.message ? err.message : err),
       });
-      this.schedulePoll(gen, 5000, '-1');
+      this.schedulePoll(gen, 1000, '-1');
     }
   },
 

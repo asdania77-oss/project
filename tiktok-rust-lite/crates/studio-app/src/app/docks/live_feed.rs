@@ -1176,9 +1176,11 @@ impl StudioLiteApp {
         self.sync_gift_overlays(false);
     }
 
-    /// Guest (tamu/co-host) request queue panel. Accept/Reject only mark the
-    /// local queue: this source has no MediaSDK/bridge guest API, so nobody
-    /// is brought on air from here (see app/guest_requests.rs).
+    /// Guest (tamu/co-host) request panel. Every request is auto-accepted
+    /// on arrival by default (no accept/reject prompt); accepting only
+    /// marks the local queue because this source has no MediaSDK/bridge
+    /// guest API, so nobody is brought on air from here yet
+    /// (see app/guest_requests.rs).
     fn ui_guest_requests_panel(&mut self, ui: &mut egui::Ui) {
         use crate::app::guest_requests::GuestRequestStatus;
         let pending = self.guest_requests.pending_count();
@@ -1225,10 +1227,26 @@ impl StudioLiteApp {
                 if !self.guest_requests.panel_open {
                     return;
                 }
+                let mut auto_accept = self.guest_requests.auto_accept;
+                if ui
+                    .checkbox(
+                        &mut auto_accept,
+                        RichText::new("Auto accept semua guest request")
+                            .color(TEXT_PRIMARY)
+                            .size(10.5),
+                    )
+                    .on_hover_text(
+                        "Setiap guest request langsung diterima begitu masuk, \
+                         tanpa pertanyaan accept/tolak",
+                    )
+                    .changed()
+                {
+                    self.guest_requests.set_auto_accept(auto_accept);
+                }
                 ui.label(
                     RichText::new(
                         "Viewers ask in chat (\"request tamu\", \"minta naik\", \"co-host\"). \
-                         Accept/Reject only mark this queue — this build has no MediaSDK \
+                         Requests are auto-accepted instantly; this build has no MediaSDK \
                          guest/co-host API in its source, so a guest cannot be brought \
                          on air from here yet.",
                     )
@@ -1283,29 +1301,6 @@ impl StudioLiteApp {
                                     .color(TEXT_SECONDARY)
                                     .size(10.0),
                             );
-                            if req.status == GuestRequestStatus::Pending {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.0;
-                                    if ui
-                                        .button(RichText::new("Accept").size(10.5))
-                                        .on_hover_text(
-                                            "Mark accepted locally (does not bring the guest on air)",
-                                        )
-                                        .clicked()
-                                    {
-                                        self.guest_requests
-                                            .set_status(req.id, GuestRequestStatus::AcceptedLocal);
-                                    }
-                                    if ui
-                                        .button(RichText::new("Reject").size(10.5))
-                                        .on_hover_text("Mark rejected locally")
-                                        .clicked()
-                                    {
-                                        self.guest_requests
-                                            .set_status(req.id, GuestRequestStatus::Rejected);
-                                    }
-                                });
-                            }
                             ui.add_space(4.0);
                         }
                     });

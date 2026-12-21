@@ -264,6 +264,30 @@ function createStreamRpcHandlers(ctx) {
         lastResp = resp;
         if (resp && typeof resp.status_code === 'number') {
           state.webcastBaseUrl = host;
+          if (resp.status_code !== 0 && resp.status_code !== 10011) {
+            // Multi-guest RTC is on by default; if this account/region
+            // rejects room creation with it, retry once without RTC so
+            // going live never breaks because of the guest slot.
+            try {
+              const noRtcAttempt = boostFeed.buildCreateRoomFormParams({
+                params,
+                createInfo,
+                hashtagCatalog,
+                liveInfo,
+                isRetry: Boolean(lastFailed10011Attempt),
+                previousAttempt: lastFailed10011Attempt,
+                rtcNetEnabled: false,
+              });
+              const noRtcResp = await ttFetchJson(`${host}/webcast/room/create/`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+                body: noRtcAttempt.body,
+              });
+              if (noRtcResp && noRtcResp.status_code === 0) {
+                return noRtcResp;
+              }
+            } catch (err) { ctx.debugBridgeCatch?.('stream.createRoomNoRtcFallback', err); }
+          }
           if (resp.status_code === 10011) {
             lastFailed10011Attempt = hostFirstAttempt;
             const [hashtagResp, liveInfoResp] = await Promise.all([
