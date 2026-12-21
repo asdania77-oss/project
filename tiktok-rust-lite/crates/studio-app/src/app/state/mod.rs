@@ -1139,7 +1139,6 @@ pub struct StudioLiteApp {
 
     // Live Feed (Comments, Follows, Gifts, Shares, Likes, Joins, Subscribes)
     pub(in crate::app) live_feed: LiveFeedState,
-    pub(in crate::app) guest_requests: guest_requests::GuestRequestQueue,
     pub(in crate::app) gift_goal: gift_goal::GiftGoalState,
     pub(in crate::app) host_notices: host_notices::HostNotices,
     pub(in crate::app) live_feed_settings_open: bool,
@@ -1551,7 +1550,6 @@ impl StudioLiteApp {
             health_prev_drops: None,
             health_drop_delta: 0,
             live_feed: initial_live_feed,
-            guest_requests: guest_requests::GuestRequestQueue::default(),
             gift_goal: gift_goal::GiftGoalState::default(),
             host_notices: host_notices::HostNotices::default(),
             live_feed_settings_open: auto_open_live_feed_gear,

@@ -357,12 +357,10 @@ function buildCreateRoomFormParams(options = {}) {
   form.set('open_commercial_content_toggle', 'false');
   form.set('commercial_content_promote_myself', 'false');
   form.set('commercial_content_promote_third_party', 'false');
-  // Multi-guest (tamu/co-host) aktif bawaan: penonton hanya melihat
-  // tombol minta gabung bila room dibuat dengan RTC aktif. Host order
-  // 2026-12-22: guest request auto-accept semua, jadi room harus
-  // membuka slot tamu sejak live mulai. Callers may pass
-  // rtcNetEnabled:false as a fallback if the server rejects it.
-  form.set('rtc_net_enabled', opts.rtcNetEnabled === false ? 'false' : 'true');
+  // Guest request feature removed (host order 2026-12-22): room is
+  // created without a guest/RTC slot; all chat/events push straight to
+  // the bundled local sisi server instead.
+  form.set('rtc_net_enabled', 'false');
   form.set('visible_scope_type', '0');
 
   return {
@@ -1436,16 +1434,6 @@ function hostNotice(method, msg, outerId, rawPayloadBuf = null) {
 }
 
 
-// Guest/co-host (link-mic) requests: this source has NO MediaSDK/bridge guest
-// API and the embedded Webcast IM proto above has no LinkMic/Guest message
-// type, so such an event cannot be decoded or accepted here. If TikTok ever
-// pushes one, surface it (method name only, payload undecoded) instead of
-// silently dropping it, so the host at least sees that a request arrived.
-const GUEST_REQUEST_METHOD_RE = /link_?mic|multi_?guest|co_?host|guest/i;
-function isGuestRequestMethod(method) {
-  return GUEST_REQUEST_METHOD_RE.test(String(method || ''));
-}
-
 function createWebcastImCodec() {
   const root = protobuf.Root.fromJSON(WEBCAST_IM_PROTO_JSON);
   const PushFrame = root.lookupType('webcast.im.PushFrame');
@@ -1743,20 +1731,9 @@ function createWebcastImCodec() {
               timestampMs: safeNonNegInt(o.common && (o.common.create_time || o.common.createTime)) || Date.now(),
             });
           }
-        } else if (isGuestRequestMethod(method)) {
-          // Unknown guest/link-mic IM event: no proto schema in this source,
-          // so forward the method name undecoded (see helper comment above).
-          events.push({
-            kind: 'guestRequest',
-            msgId: outerMsgId,
-            method,
-            userId: '',
-            username: 'Viewer',
-            displayId: '',
-            text: `Guest request event (${method})`,
-            timestampMs: Date.now(),
-          });
         }
+        // Guest/link-mic events are ignored: guest request feature was
+        // removed (host order 2026-12-22).
       } catch {
         // Skip malformed individual sub-message without breaking the rest of the frame
       }
@@ -1902,7 +1879,6 @@ module.exports = {
   detectHostNoticeViolation,
   hostNotice,
   createWebcastImCodec,
-  isGuestRequestMethod,
   collectOrderedImageUrls,
   selectPreferredImageUrl,
   detectAvatarImageMime,

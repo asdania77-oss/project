@@ -1670,7 +1670,6 @@ impl StudioLiteApp {
                     self.health_drop_delta = 0;
                     self.avatar_failed.clear();
                     self.live_feed.reset_for_new_room();
-                    self.guest_requests.reset();
                     self.gift_goal.reset_session();
                     self.host_notices.begin_room(&room_id);
                     self.reset_wishes();
@@ -2172,17 +2171,9 @@ impl StudioLiteApp {
                         }
                     }
                     self.receive_wishes(&data);
-                    self.guest_requests.ingest_im_events(&data, &self.uid);
-                    // Guest auto-accept (default ON, no exceptions): tell
-                    // sisi instantly so she greets each guest right away.
-                    for guest in self.guest_requests.take_auto_accepted() {
-                        crate::obs_model::wuwu_emit_guest_accepted(
-                            &guest.user_id,
-                            &guest.username,
-                            &guest.display_id,
-                            &guest.text,
-                        );
-                    }
+                    // Guest request feature removed (host order
+                    // 2026-12-22): all chat/events already pushed to
+                    // the bundled sisi server inside ingest_im_events.
                     // Gift Goal + Top 3: same gift events, combo deltas only.
                     let gift_added = self.gift_goal.ingest_im_events(
                         &data,

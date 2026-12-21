@@ -609,6 +609,12 @@ fn wuwu_emit_line(line: &str) {
     if let Some(sock) = socket {
         let _ = sock.send_to(line.as_bytes(), "127.0.0.1:8766");
     }
+    // Bundled sisi server (127.0.0.1:8767 SSE): same event, pushed to a
+    // connected sisi in this same call — no polling, no delay, and the
+    // server replays recent events on reconnect so none are missed.
+    if let Ok(event) = serde_json::from_str::<Value>(line) {
+        crate::sisi_server::publish_event(event);
+    }
 }
 
 fn wuwu_now_ms() -> u64 {
@@ -619,6 +625,26 @@ fn wuwu_now_ms() -> u64 {
 }
 
 fn wuwu_emit_event(item: &LiveFeedItem) {
+    // Anti-suspend safeguard: thank each sender once per gift per 3s.
+    // A combo streak re-emitting must not make sisi spam thanks; the
+    // gift still shows in the Live Feed, only the thanks event paces.
+    if item.kind == LiveFeedKind::Gift {
+        use std::sync::{Mutex, OnceLock};
+        static LAST_GIFT_THANKS: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+        let cell = LAST_GIFT_THANKS.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(mut map) = cell.lock() {
+            let key = format!("{}:{}", item.user_id, item.gift_name);
+            let now = Instant::now();
+            map.retain(|_, at| now.saturating_duration_since(*at) < Duration::from_secs(60));
+            if let Some(at) = map.get(&key)
+                && now.saturating_duration_since(*at) < Duration::from_secs(3)
+                && !item.repeat_end
+            {
+                return;
+            }
+            map.insert(key, now);
+        }
+    }
     let kind = match item.kind {
         LiveFeedKind::Chat => "chat",
         LiveFeedKind::Join => "join",
@@ -647,27 +673,6 @@ fn wuwu_emit_event(item: &LiveFeedItem) {
     wuwu_emit_line(&line);
 }
 
-/// Guest auto-accepted event for sisi (kind="guestAccepted"), emitted the
-/// moment a guest request is auto-accepted so sisi greets them instantly.
-pub fn wuwu_emit_guest_accepted(user_id: &str, name: &str, display_id: &str, text: &str) {
-    let ts_ms = wuwu_now_ms();
-    let line = json!({
-        "ts": ts_ms / 1000,
-        "ts_ms": ts_ms,
-        "kind": "guestAccepted",
-        "id": "",
-        "user_id": user_id,
-        "name": name,
-        "display_id": display_id,
-        "text": text,
-        "gift_name": "",
-        "count": 1,
-        "diamonds": 0,
-    })
-    .to_string();
-    wuwu_emit_line(&line);
-}
-
 /// WuwuHost bridge status: latest live counters for the Muse agent.
 /// Fails silently like the event hook.
 fn wuwu_write_status(state: &LiveFeedState) {
@@ -690,7 +695,10 @@ fn wuwu_write_status(state: &LiveFeedState) {
         "share_count": state.share_count,
     })
     .to_string();
-    let _ = std::fs::write(dir.join("live-status.json"), body);
+    let _ = std::fs::write(dir.join("live-status.json"), &body);
+    if let Ok(status) = serde_json::from_str::<Value>(&body) {
+        crate::sisi_server::publish_status(status);
+    }
 }
 
 impl LiveFeedState {
@@ -1259,32 +1267,10 @@ impl LiveFeedState {
                     added += 1;
                 }
                 "guestRequest" => {
-                    // Native guest/link-mic event: forward to sisi at once
-                    // (events.jsonl + UDP push) even though it is not a
-                    // visible feed item; the guest queue auto-accepts it
-                    // in the same ingest pass.
-                    let method = ev["method"].as_str().unwrap_or("unknown");
-                    let ts_ms = wuwu_now_ms();
-                    wuwu_emit_line(
-                        &json!({
-                            "ts": ts_ms / 1000,
-                            "ts_ms": ts_ms,
-                            "kind": "guestRequest",
-                            "id": msg_id,
-                            "user_id": user_id,
-                            "name": username,
-                            "display_id": display_id,
-                            "text": if text.is_empty() {
-                                format!("Guest request event ({method})")
-                            } else {
-                                text
-                            },
-                            "gift_name": "",
-                            "count": 1,
-                            "diamonds": 0,
-                        })
-                        .to_string(),
-                    );
+                    // Guest request feature removed (host order
+                    // 2026-12-22): native linkmic/guest events are
+                    // ignored here — all chat/events push straight to
+                    // the bundled sisi server for sisi to read.
                 }
                 _ => {}
             }

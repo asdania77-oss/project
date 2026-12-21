@@ -4,6 +4,7 @@ mod app;
 mod obs_icons;
 mod obs_model;
 mod obs_widgets;
+mod sisi_server;
 mod source_render;
 mod win_preview;
 
@@ -44,6 +45,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     studio_core::diagnostic_log::init(&project_root);
+    // Sisi live-event server: bundled in this exe (so the installer setup
+    // ships it automatically), auto-starts with the app on 127.0.0.1:8767
+    // and pushes chat/events to sisi instantly. See docs/SISI-SERVER.md.
+    sisi_server::start();
     let auto_open_modal = if auto_shot.is_some() {
         std::env::var("TTL_AUTO_OPEN_MODAL")
             .ok()

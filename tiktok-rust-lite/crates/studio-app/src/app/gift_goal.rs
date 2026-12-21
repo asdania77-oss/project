@@ -12,7 +12,7 @@
 //! The goal target and collected total live in
 //! `profile.live_feed_settings` (persisted); this state only holds the
 //! session-scoped bits: active streaks, per-viewer totals (reset per
-//! room/account, like the guest queue) and overlay sync throttling.
+//! room/account) and overlay sync throttling.
 
 use serde_json::Value;
 use std::collections::HashMap;

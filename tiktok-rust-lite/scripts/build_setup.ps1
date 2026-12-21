@@ -80,6 +80,7 @@ $RequiredPayloadFiles = @(
     "bridge\app\node_modules\long\package.json",
     "bridge\app\package.json",
     "scripts\extract_mediasdk_proto.js",
+    "docs\SISI-SERVER.md",
     "assets\tiktok-rust-lite-logo.png",
     "assets\tiktok-rust-lite.ico",
     "NOTICE",
@@ -130,6 +131,9 @@ foreach ($sub in @("rpc", "protocol", "runtime")) {
     }
 }
 Add-PayloadFile (Join-Path $ProjectRoot "scripts\extract_mediasdk_proto.js") "scripts/extract_mediasdk_proto.js"
+# Sisi live-event server is compiled into tiktok-rust-lite.exe itself and
+# auto-starts with the app; its docs ship in the same installer package.
+Add-PayloadFile (Join-Path $ProjectRoot "docs\SISI-SERVER.md") "docs/SISI-SERVER.md"
 
 $NodeMods = Join-Path $ProjectRoot "bridge\app\node_modules"
 if (Test-Path $NodeMods) {
@@ -157,7 +161,8 @@ foreach ($need in @(
     "bridge/app/node_modules/protobufjs/index.js",
     "bridge/app/node_modules/protobufjs/package.json",
     "bridge/app/node_modules/long/package.json",
-    "scripts/extract_mediasdk_proto.js"
+    "scripts/extract_mediasdk_proto.js",
+    "docs/SISI-SERVER.md"
 )) {
     if ($PackedRels -notcontains $need) {
         throw "Installer payload is incomplete: $need was not packed"

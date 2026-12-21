@@ -19,6 +19,18 @@ module.exports = function createLiveImRuntime(ctx) {
     ttFetchBinary,
   } = ctx;
 
+// Anti-suspend safeguard: exponential backoff with jitter for every
+// reconnect/retry, and a long pause when TikTok answers 403/429 instead
+// of retrying blindly. Inbound WS push stays instant; only outbound
+// request rhythm is paced so the account never looks like a spam bot.
+function safeguardBackoffMs(attempt, baseMs, capMs) {
+  const grown = Math.min(capMs, baseMs * Math.pow(2, Math.min(attempt, 10)));
+  return Math.round(grown + Math.random() * grown * 0.25);
+}
+const SAFEGUARD_POLL_MIN_MS = 1000; // poll fallback cap: <=60 req/min
+const SAFEGUARD_POLL_MAX_MS = 5000;
+const SAFEGUARD_RATE_LIMIT_PAUSE_MS = 120000;
+
 function buildWsClientFrame(opcode, payloadBuf) {
   const data = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(payloadBuf || '');
   const len = data.length;
@@ -261,6 +273,8 @@ const liveIm = {
   watchdogTimer: null,
   seenIds: new Set(),
   seenOrder: [],
+  failCount: 0,
+  wsFailCount: 0,
 
   ensureCodec() {
     if (!this.codec) {
@@ -426,6 +440,8 @@ const liveIm = {
             return;
           }
           this.wsConnected = true;
+          this.wsFailCount = 0;
+          this.failCount = 0;
           this.fetchRule = 1;
           if (this.pollTimer) {
             clearTimeout(this.pollTimer);
@@ -473,7 +489,10 @@ const liveIm = {
           this.closeWsOnly();
           this.fetchRule = 1;
           sendEvent('im.status', { roomId: this.roomId, state: 'connected', transport: 'poll' });
-          this.schedulePoll(gen, 250, '-1');
+          // Safeguard: repeated WS drops back off (1s,2s,4s... cap 30s
+          // + jitter) instead of hammering reconnects.
+          this.wsFailCount = (this.wsFailCount || 0) + 1;
+          this.schedulePoll(gen, safeguardBackoffMs(this.wsFailCount - 1, 1000, 30000), '-1');
         },
       }
     );
@@ -534,27 +553,48 @@ const liveIm = {
               debugBridgeCatch('liveIm.tryUpgradeWebSocket', err)
             );
           }
-          // Poll fallback only (WS push is primary): never wait longer
-          // than 500ms between fetches, whatever interval the server
-          // suggests, so a comment cannot sit unseen for seconds.
+          this.failCount = 0;
+          // Poll fallback only (WS push is primary and instant).
+          // Anti-suspend safeguard: respect the server-suggested
+          // interval, bounded to 1s..5s (<=60 requests/minute), so
+          // fallback polling never looks like request spam.
           const nextDelay = Math.min(
-            500,
-            Math.max(250, Number(resp.fetchInterval) || 250)
+            SAFEGUARD_POLL_MAX_MS,
+            Math.max(SAFEGUARD_POLL_MIN_MS, Number(resp.fetchInterval) || SAFEGUARD_POLL_MIN_MS)
           );
           this.schedulePoll(gen, nextDelay, String(Date.now() - t0));
           return;
         }
       }
-      this.schedulePoll(gen, 1000, '-1');
+      // Safeguard: 403/429 means TikTok is rate-limiting/forbidding us —
+      // pause long (exponential, cap 15min) instead of retrying blindly,
+      // which is exactly what gets accounts/gifts suspended faster.
+      this.failCount = (this.failCount || 0) + 1;
+      if (status === 403 || status === 429) {
+        sendEvent('im.status', {
+          roomId: this.roomId,
+          state: 'reconnecting',
+          transport: 'poll',
+          error: `safeguard: server ${status}, pausing outbound requests`,
+        });
+        this.schedulePoll(
+          gen,
+          safeguardBackoffMs(this.failCount - 1, SAFEGUARD_RATE_LIMIT_PAUSE_MS, 900000),
+          '-1'
+        );
+      } else {
+        this.schedulePoll(gen, safeguardBackoffMs(this.failCount - 1, 1000, 30000), '-1');
+      }
     } catch (err) {
       if (!this.active || gen !== this.gen) return;
+      this.failCount = (this.failCount || 0) + 1;
       sendEvent('im.status', {
         roomId: this.roomId,
         state: 'reconnecting',
         transport: 'poll',
         error: String(err && err.message ? err.message : err),
       });
-      this.schedulePoll(gen, 1000, '-1');
+      this.schedulePoll(gen, safeguardBackoffMs(this.failCount - 1, 1000, 30000), '-1');
     }
   },
 
@@ -583,5 +623,8 @@ const liveIm = {
     buildWsClientFrame,
     connectImWebSocket,
     liveIm,
+    safeguardBackoffMs,
+    SAFEGUARD_POLL_MIN_MS,
+    SAFEGUARD_RATE_LIMIT_PAUSE_MS,
   };
 };

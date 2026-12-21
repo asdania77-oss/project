@@ -265,9 +265,8 @@ function createStreamRpcHandlers(ctx) {
         if (resp && typeof resp.status_code === 'number') {
           state.webcastBaseUrl = host;
           if (resp.status_code !== 0 && resp.status_code !== 10011) {
-            // Multi-guest RTC is on by default; if this account/region
-            // rejects room creation with it, retry once without RTC so
-            // going live never breaks because of the guest slot.
+            // Room creation rejected: retry once (guest feature removed,
+            // room has no guest/RTC slot).
             try {
               const noRtcAttempt = boostFeed.buildCreateRoomFormParams({
                 params,

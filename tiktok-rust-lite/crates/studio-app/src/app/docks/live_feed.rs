@@ -1175,16 +1175,11 @@ impl StudioLiteApp {
         // even if no new gift arrives.
         self.sync_gift_overlays(false);
     }
-
-    /// Guest (tamu/co-host) request panel. Every request is auto-accepted
-    /// on arrival by default (no accept/reject prompt); accepting only
-    /// marks the local queue because this source has no MediaSDK/bridge
-    /// guest API, so nobody is brought on air from here yet
-    /// (see app/guest_requests.rs).
-    fn ui_guest_requests_panel(&mut self, ui: &mut egui::Ui) {
-        use crate::app::guest_requests::GuestRequestStatus;
-        let pending = self.guest_requests.pending_count();
-        let total = self.guest_requests.items.len();
+    /// Sisi server + anti-suspend safeguard status. Guest request
+    /// feature was removed on host order (2026-12-22): every incoming
+    /// chat/event now pushes straight to the bundled local server
+    /// (127.0.0.1:8767) for sisi/Muse to read instantly, no delay.
+    fn ui_sisi_server_panel(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         egui::Frame::new()
             .fill(BG_SURFACE)
@@ -1192,118 +1187,24 @@ impl StudioLiteApp {
             .corner_radius(CornerRadius::same(6))
             .inner_margin(Margin::symmetric(8, 6))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let arrow = if self.guest_requests.panel_open { "▾" } else { "▸" };
-                    if ui
-                        .button(
-                            RichText::new(format!("{arrow} Guest Requests (Tamu)"))
-                                .color(TEXT_PRIMARY)
-                                .strong()
-                                .size(11.5),
-                        )
-                        .clicked()
-                    {
-                        self.guest_requests.panel_open = !self.guest_requests.panel_open;
-                    }
-                    if pending > 0 {
-                        ui.label(
-                            RichText::new(format!("{pending} pending"))
-                                .color(Color32::from_rgb(251, 191, 36))
-                                .size(10.5),
-                        );
-                    }
-                    if total > pending {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui
-                                .small_button(RichText::new("Clear finished").size(10.0))
-                                .clicked()
-                            {
-                                self.guest_requests.clear_finished();
-                            }
-                        });
-                    }
-                });
-                if !self.guest_requests.panel_open {
-                    return;
-                }
-                let mut auto_accept = self.guest_requests.auto_accept;
-                if ui
-                    .checkbox(
-                        &mut auto_accept,
-                        RichText::new("Auto accept semua guest request")
-                            .color(TEXT_PRIMARY)
-                            .size(10.5),
-                    )
-                    .on_hover_text(
-                        "Setiap guest request langsung diterima begitu masuk, \
-                         tanpa pertanyaan accept/tolak",
-                    )
-                    .changed()
-                {
-                    self.guest_requests.set_auto_accept(auto_accept);
-                }
+                ui.label(
+                    RichText::new("Server Sisi + Pengaman Anti-Suspend")
+                        .color(TEXT_PRIMARY)
+                        .strong()
+                        .size(11.5),
+                );
                 ui.label(
                     RichText::new(
-                        "Viewers ask in chat (\"request tamu\", \"minta naik\", \"co-host\"). \
-                         Requests are auto-accepted instantly; this build has no MediaSDK \
-                         guest/co-host API in its source, so a guest cannot be brought \
-                         on air from here yet.",
+                        "Semua chat/event masuk langsung ter-push ke server lokal \
+                         sepaket installer di 127.0.0.1:8767 untuk dibaca sisi/Muse \
+                         seketika, tanpa delay tanpa jeda. Pengaman aktif: ritme aksi \
+                         keluar dijaga manusiawi (cap per menit, cooldown terima \
+                         kasih gift, backoff + jeda saat server membatasi) supaya \
+                         akun/gift tidak cepat kena suspend.",
                     )
                     .color(TEXT_MUTED)
                     .size(9.5),
                 );
-                if total == 0 {
-                    ui.label(
-                        RichText::new("No guest requests yet.")
-                            .color(TEXT_SECONDARY)
-                            .size(10.5),
-                    );
-                    return;
-                }
-                let snapshot: Vec<_> = self.guest_requests.items.iter().cloned().collect();
-                egui::ScrollArea::vertical()
-                    .id_salt("guest_requests_scroll")
-                    .max_height(170.0)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        for req in &snapshot {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 5.0;
-                                let who = if req.display_id.is_empty() {
-                                    req.username.clone()
-                                } else {
-                                    format!("{} (@{})", req.username, req.display_id)
-                                };
-                                ui.label(
-                                    RichText::new(who)
-                                        .color(TEXT_PRIMARY)
-                                        .strong()
-                                        .size(11.0),
-                                );
-                                let status_color = match req.status {
-                                    GuestRequestStatus::Pending => {
-                                        Color32::from_rgb(251, 191, 36)
-                                    }
-                                    GuestRequestStatus::AcceptedLocal => STATE_EMERALD,
-                                    GuestRequestStatus::Rejected => {
-                                        Color32::from_rgb(248, 113, 113)
-                                    }
-                                };
-                                ui.label(
-                                    RichText::new(req.status.label())
-                                        .color(status_color)
-                                        .size(9.5),
-                                );
-                            });
-                            ui.label(
-                                RichText::new(format!("{} · {}", req.text, req.source.label()))
-                                    .color(TEXT_SECONDARY)
-                                    .size(10.0),
-                            );
-                            ui.add_space(4.0);
-                        }
-                    });
             });
     }
 
@@ -1699,7 +1600,7 @@ impl StudioLiteApp {
             }
 
             self.ui_gift_goal_panel(ui);
-            self.ui_guest_requests_panel(ui);
+            self.ui_sisi_server_panel(ui);
 
             ui.add_space(6.0);
 
