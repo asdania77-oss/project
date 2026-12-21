@@ -1,0 +1,1768 @@
+'use strict';
+
+const {
+  clampFinite,
+  isSelfStudioWindow,
+  normalizeExeBasename,
+  normalizeHwndKey,
+  parsePositivePid,
+} = require('./stream_audio.js');
+
+const DESKTOP_WGC_EXE_SET = new Set([
+  'scrcpy.exe',
+  'scrcpy',
+  'msedgewebview2.exe',
+  'msedge.exe',
+  'chrome.exe',
+  'firefox.exe',
+  'brave.exe',
+  'opera.exe',
+  'vivaldi.exe',
+  'arc.exe',
+  'iexplore.exe',
+  'antigravity.exe',
+  'code.exe',
+  'code - insiders.exe',
+  'cursor.exe',
+  'windsurf.exe',
+  'zed.exe',
+  'devenv.exe',
+  'electron.exe',
+  'discord.exe',
+  'discordptb.exe',
+  'discordcanary.exe',
+  'slack.exe',
+  'teams.exe',
+  'ms-teams.exe',
+  'whatsapp.exe',
+  'telegram.exe',
+  'zoom.exe',
+  'skype.exe',
+  'spotify.exe',
+  'obs64.exe',
+  'obs32.exe',
+  'tiktok live studio.exe',
+  'tiktok-rust-lite.exe',
+  'tiktok-studio-lite.exe',
+  'applicationframehost.exe',
+  'explorer.exe',
+  'notepad.exe',
+  'windowsterminal.exe',
+  'powershell.exe',
+  'pwsh.exe',
+  'cmd.exe',
+  'taskmgr.exe',
+  'systemsettings.exe',
+]);
+
+const DESKTOP_WGC_CLASS_SET = new Set([
+  'Chrome_WidgetWin_0',
+  'Chrome_WidgetWin_1',
+  'Chrome_RenderWidgetHostHWND',
+  'CabinetWClass',
+  'CASCADIA_HOSTING_WINDOW_CLASS',
+  'MozillaWindowClass',
+]);
+
+// UWP window classes: only force WGC when hosted by ApplicationFrameHost.exe (or desktop shell/unknown exe),
+// NOT when executeName identifies a real UWP game such as Minecraft.Windows.exe (game_visual_source.dll
+// explicitly unwraps ApplicationFrameWindow to hook UWP DX11/DX12 swapchains, with 3s fallback to WGC).
+const UWP_HOST_CLASS_SET = new Set(['ApplicationFrameWindow', 'Windows.UI.Core.CoreWindow']);
+
+// Riot Vanguard kernel anti-cheat blocks third-party DXGI hook DLL injection (game_detour.dat)
+// and displays a system tray warning notification; route directly to zero-injection WGC.
+const ANTICHEAT_WGC_EXE_SET = new Set([
+  'valorant-win64-shipping.exe',
+  'valorant.exe',
+  'league of legends.exe',
+]);
+
+function shouldCaptureGameViaWindowWgc(layer) {
+  if (!layer || typeof layer !== 'object') return false;
+  if (Boolean(layer.forbidGameInject)) return true;
+
+  const payload = layer.payload && typeof layer.payload === 'object' ? layer.payload : {};
+  const exeBase = normalizeExeBasename(layer.executeName || payload.executeName);
+  if (exeBase && (DESKTOP_WGC_EXE_SET.has(exeBase) || ANTICHEAT_WGC_EXE_SET.has(exeBase))) {
+    return true;
+  }
+
+  const cls = String(layer.className || payload.className || '').trim();
+  if (cls && (DESKTOP_WGC_CLASS_SET.has(cls) || /^Chrome_WidgetWin_\d+$/i.test(cls))) {
+    return true;
+  }
+
+  if (cls && UWP_HOST_CLASS_SET.has(cls) && (!exeBase || exeBase === 'applicationframehost.exe')) {
+    return true;
+  }
+
+  return false;
+}
+
+// Provenance: MediaSDK_Server.exe 1.41.2 0x140253e50 / 0x140253f70 (SourceMgr::ApplyGameWindowClientClip)
+// Computes pixel insets from DWMWA_EXTENDED_FRAME_BOUNDS (or GetWindowRect) to the client area.
+function computeWindowClientCrop(frameRect, clientScreenRect, isRtl = false) {
+  const invalid = {
+    valid: false,
+    frameWidth: 0,
+    frameHeight: 0,
+    clientWidth: 0,
+    clientHeight: 0,
+    insetLeft: 0,
+    insetTop: 0,
+    insetRight: 0,
+    insetBottom: 0,
+  };
+  if (!frameRect || !clientScreenRect) return invalid;
+
+  const fL = Number(frameRect.left);
+  const fT = Number(frameRect.top);
+  const fR = Number(frameRect.right);
+  const fB = Number(frameRect.bottom);
+  const cL = Number(clientScreenRect.left);
+  const cT = Number(clientScreenRect.top);
+  const cR = Number(clientScreenRect.right);
+  const cB = Number(clientScreenRect.bottom);
+  if (![fL, fT, fR, fB, cL, cT, cR, cB].every(Number.isFinite)) {
+    return invalid;
+  }
+
+  const frameWidth = Math.round(fR - fL);
+  const frameHeight = Math.round(fB - fT);
+  if (frameWidth <= 0 || frameHeight <= 0) return invalid;
+
+  const rawLeft = Math.max(0, Math.round(cL - fL));
+  const rawTop = Math.max(0, Math.round(cT - fT));
+  const rawRight = Math.max(0, Math.round(fR - cR));
+  const rawBottom = Math.max(0, Math.round(fB - cB));
+
+  const insetLeft = isRtl ? rawRight : rawLeft;
+  const insetRight = isRtl ? rawLeft : rawRight;
+  const insetTop = rawTop;
+  const insetBottom = rawBottom;
+
+  if (insetLeft + insetRight >= frameWidth || insetTop + insetBottom >= frameHeight) {
+    return invalid;
+  }
+
+  return {
+    valid: true,
+    frameWidth,
+    frameHeight,
+    clientWidth: frameWidth - insetLeft - insetRight,
+    clientHeight: frameHeight - insetTop - insetBottom,
+    insetLeft,
+    insetTop,
+    insetRight,
+    insetBottom,
+  };
+}
+
+function selectWindowClientCropForCapturedSize(dwmCrop, winCrop, capturedW = 0, capturedH = 0) {
+  const validDwm = dwmCrop && dwmCrop.valid ? dwmCrop : null;
+  const validWin = winCrop && winCrop.valid ? winCrop : null;
+  const base = validDwm || validWin;
+  if (!base) return null;
+
+  const capW = Math.round(Number(capturedW) || 0);
+  const capH = Math.round(Number(capturedH) || 0);
+  if (capW <= 0 || capH <= 0) {
+    return base;
+  }
+
+  // If the capture backend already delivered a client-only texture (no titlebar/borders),
+  // avoid double-cropping real content.
+  const hasVisibleFrame =
+    base.insetLeft > 4 || base.insetTop > 4 || base.insetRight > 4 || base.insetBottom > 4;
+  if (
+    hasVisibleFrame &&
+    Math.abs(capW - base.clientWidth) <= 2 &&
+    Math.abs(capH - base.clientHeight) <= 2
+  ) {
+    return {
+      valid: true,
+      frameWidth: capW,
+      frameHeight: capH,
+      clientWidth: capW,
+      clientHeight: capH,
+      insetLeft: 0,
+      insetTop: 0,
+      insetRight: 0,
+      insetBottom: 0,
+    };
+  }
+
+  if (validDwm && validWin) {
+    const dwmDist = Math.abs(validDwm.frameWidth - capW) + Math.abs(validDwm.frameHeight - capH);
+    const winDist = Math.abs(validWin.frameWidth - capW) + Math.abs(validWin.frameHeight - capH);
+    return winDist < dwmDist ? validWin : validDwm;
+  }
+  return base;
+}
+
+function normalizeClientCropFromVisualAttr(visualUniAttr, fallbackSize = null) {
+  const invalid = {
+    valid: false,
+    frameWidth: 0,
+    frameHeight: 0,
+    clientWidth: 0,
+    clientHeight: 0,
+    insetLeft: 0,
+    insetTop: 0,
+    insetRight: 0,
+    insetBottom: 0,
+  };
+  const attr = visualUniAttr && typeof visualUniAttr === 'object' ? visualUniAttr : null;
+  const sizeObj =
+    (attr && attr.size && Number(attr.size.x) > 0 && Number(attr.size.y) > 0 && attr.size) ||
+    (attr &&
+      attr.transform &&
+      attr.transform.size &&
+      Number(attr.transform.size.x) > 0 &&
+      Number(attr.transform.size.y) > 0 &&
+      attr.transform.size) ||
+    fallbackSize;
+  const frameWidth = Math.round(Number(sizeObj && sizeObj.x) || 0);
+  const frameHeight = Math.round(Number(sizeObj && sizeObj.y) || 0);
+  if (frameWidth <= 0 || frameHeight <= 0) return invalid;
+
+  const prep = (attr && attr.prepareClip) || {};
+  const clip = (attr && attr.transform && attr.transform.clip) || {};
+
+  const insetLeft = Math.max(
+    0,
+    Math.round((Number(prep.x) || 0) * frameWidth + (Number(clip.x) || 0))
+  );
+  const insetTop = Math.max(
+    0,
+    Math.round((Number(prep.y) || 0) * frameHeight + (Number(clip.y) || 0))
+  );
+  const insetRight = Math.max(
+    0,
+    Math.round((Number(prep.z) || 0) * frameWidth + (Number(clip.z) || 0))
+  );
+  const insetBottom = Math.max(
+    0,
+    Math.round((Number(prep.w) || 0) * frameHeight + (Number(clip.w) || 0))
+  );
+
+  if (insetLeft + insetRight >= frameWidth || insetTop + insetBottom >= frameHeight) {
+    return invalid;
+  }
+
+  return {
+    valid: true,
+    frameWidth,
+    frameHeight,
+    clientWidth: frameWidth - insetLeft - insetRight,
+    clientHeight: frameHeight - insetTop - insetBottom,
+    insetLeft,
+    insetTop,
+    insetRight,
+    insetBottom,
+  };
+}
+
+// Provenance: MediaSDK_Server.exe 1.41.2 VISUAL_CAPTURE_TYPE enum (mediasdk_proto.json)
+const WINDOW_CAPTURE_TYPES = new Set([2, 3]); // CAPTURE_TYPE_WGC, CAPTURE_TYPE_BITBLT
+const GAME_INJECT_CAPTURE_TYPES = new Set([4, 5]); // CAPTURE_TYPE_GAME_INJECT_TEXTURE, CAPTURE_TYPE_GAME_INJECT_MEMORY
+
+function isValidDimensionPair(sizeObj) {
+  return Boolean(
+    sizeObj &&
+      Number.isFinite(Number(sizeObj.x)) &&
+      Number.isFinite(Number(sizeObj.y)) &&
+      Number(sizeObj.x) >= 16 &&
+      Number(sizeObj.y) >= 16
+  );
+}
+
+function buildClientCropFrameKey(hwnd, capturedSize, windowSize) {
+  const hwndStr = String(hwnd || '');
+  const capW = isValidDimensionPair(capturedSize) ? Math.round(Number(capturedSize.x)) : 0;
+  const capH = isValidDimensionPair(capturedSize) ? Math.round(Number(capturedSize.y)) : 0;
+  const winW = isValidDimensionPair(windowSize) ? Math.round(Number(windowSize.x)) : 0;
+  const winH = isValidDimensionPair(windowSize) ? Math.round(Number(windowSize.y)) : 0;
+  return `${hwndStr}:${capW}x${capH}:${winW}x${winH}`;
+}
+
+// Resolves clean raw window client insets and source dimensions without ever feeding our own
+// post-SetVisualUniAttr composed transform.clip (insets + user Fill/custom crop) back into clientCrop.
+function resolveVisualClientCropState({
+  backend = '',
+  customUniAttrApplied = false,
+  isVisualReady = false,
+  visualAttr = null,
+  eventReadySize = null,
+  eventTransformSize = null,
+  windowSize = null,
+  previousClientCrop = null,
+  previousFrameKey = '',
+  hwnd = '',
+  win32Crop = null,
+  win32Queried = false,
+  captureType = null,
+  fallbackSourceWidth = 0,
+  fallbackSourceHeight = 0,
+} = {}) {
+  const isClientWindowBackend = backend === 'ls_game_client_wgc' || backend === 'ls_window';
+  const isGameHook = backend === 'ls_game';
+  if (!isClientWindowBackend && !isGameHook) {
+    return {
+      clientCrop: previousClientCrop || null,
+      frameKey: previousFrameKey || '',
+      sourceWidth: Math.round(Number(fallbackSourceWidth) || 0),
+      sourceHeight: Math.round(Number(fallbackSourceHeight) || 0),
+      needsWin32Query: false,
+      capturedWidth: 0,
+      capturedHeight: 0,
+    };
+  }
+
+  // GetVisualUniAttr and OnVisualTransformChangedEvent echo our own SetVisualUniAttr size before
+  // any real frame arrives, so only trust them once the visual is actually ready.
+  // Once ready, prefer the live GetVisualUniAttr / OnVisualTransformChangedEvent dimensions over
+  // the initial OnVisualReadyEvent size so dynamic game/window resizes (e.g. 854x480 -> 1920x1009)
+  // immediately supersede stale startup dimensions.
+  const realCapturedSize =
+    (isVisualReady && visualAttr && isValidDimensionPair(visualAttr.size) && visualAttr.size) ||
+    (isVisualReady && isValidDimensionPair(eventTransformSize) && eventTransformSize) ||
+    (isValidDimensionPair(eventReadySize) && eventReadySize) ||
+    null;
+
+  const capW = realCapturedSize ? Math.round(Number(realCapturedSize.x)) : 0;
+  const capH = realCapturedSize ? Math.round(Number(realCapturedSize.y)) : 0;
+  const frameKey = buildClientCropFrameKey(hwnd, realCapturedSize, windowSize);
+  const validPrevCrop = previousClientCrop && previousClientCrop.valid ? previousClientCrop : null;
+  const validWin32Crop = win32Crop && win32Crop.valid ? win32Crop : null;
+
+  // Once SetVisualUniAttr has been applied, visualAttr.transform.clip holds OUR composed clip
+  // (window insets + user Fill/custom crop) and must never be re-parsed as raw window insets.
+  let attrCrop = null;
+  let attrHasInsets = false;
+  if (!customUniAttrApplied) {
+    const fallbackSize = realCapturedSize || windowSize || null;
+    const parsed = normalizeClientCropFromVisualAttr(visualAttr, fallbackSize);
+    if (parsed.valid) {
+      attrCrop = parsed;
+      attrHasInsets =
+        parsed.insetLeft > 0 ||
+        parsed.insetTop > 0 ||
+        parsed.insetRight > 0 ||
+        parsed.insetBottom > 0;
+    }
+  }
+
+  const capTypeNum =
+    captureType === null || captureType === undefined ? null : Number(captureType);
+  const gameHookFellBackToWindow = isGameHook && WINDOW_CAPTURE_TYPES.has(capTypeNum);
+  const gameHookConfirmedInject = isGameHook && GAME_INJECT_CAPTURE_TYPES.has(capTypeNum);
+
+  if (isClientWindowBackend || gameHookFellBackToWindow) {
+    let chosenCrop = null;
+    // The WGC wrapper may report title-bar insets even for a client-only
+    // texture (scrcpy/D3D11). Verify the first frame against Win32 before
+    // caching those insets. Keep the SDK clip if the query is unavailable.
+    if (attrHasInsets && backend !== 'ls_game_client_wgc') {
+      chosenCrop = attrCrop;
+    } else if (validWin32Crop) {
+      chosenCrop = validWin32Crop;
+    } else if (validPrevCrop && previousFrameKey && previousFrameKey === frameKey) {
+      chosenCrop = validPrevCrop;
+    } else if (hwnd && !win32Queried) {
+      return {
+        clientCrop: validPrevCrop,
+        frameKey,
+        sourceWidth: validPrevCrop
+          ? validPrevCrop.clientWidth
+          : Math.round(Number(fallbackSourceWidth) || 0),
+        sourceHeight: validPrevCrop
+          ? validPrevCrop.clientHeight
+          : Math.round(Number(fallbackSourceHeight) || 0),
+        needsWin32Query: true,
+        capturedWidth: capW,
+        capturedHeight: capH,
+      };
+    } else if (attrHasInsets) {
+      chosenCrop = attrCrop;
+    } else if (validPrevCrop) {
+      chosenCrop = validPrevCrop;
+    } else if (!customUniAttrApplied && attrCrop) {
+      chosenCrop = attrCrop;
+    }
+
+    if (chosenCrop && chosenCrop.valid) {
+      return {
+        clientCrop: chosenCrop,
+        frameKey,
+        sourceWidth: chosenCrop.clientWidth,
+        sourceHeight: chosenCrop.clientHeight,
+        needsWin32Query: false,
+        capturedWidth: capW,
+        capturedHeight: capH,
+      };
+    }
+
+    const fallbackW =
+      capW ||
+      (isValidDimensionPair(windowSize) ? Math.round(Number(windowSize.x)) : 0) ||
+      Math.round(Number(fallbackSourceWidth) || 0);
+    const fallbackH =
+      capH ||
+      (isValidDimensionPair(windowSize) ? Math.round(Number(windowSize.y)) : 0) ||
+      Math.round(Number(fallbackSourceHeight) || 0);
+    return {
+      clientCrop: null,
+      frameKey,
+      sourceWidth: fallbackW,
+      sourceHeight: fallbackH,
+      needsWin32Query: false,
+      capturedWidth: capW,
+      capturedHeight: capH,
+    };
+  }
+
+  // ls_game hook path
+  if (!customUniAttrApplied && attrHasInsets && !gameHookConfirmedInject) {
+    return {
+      clientCrop: attrCrop,
+      frameKey,
+      sourceWidth: attrCrop.clientWidth,
+      sourceHeight: attrCrop.clientHeight,
+      needsWin32Query: false,
+      capturedWidth: capW,
+      capturedHeight: capH,
+    };
+  }
+
+  if (validPrevCrop && !gameHookConfirmedInject) {
+    if (previousFrameKey && previousFrameKey === frameKey) {
+      return {
+        clientCrop: validPrevCrop,
+        frameKey,
+        sourceWidth: validPrevCrop.clientWidth,
+        sourceHeight: validPrevCrop.clientHeight,
+        needsWin32Query: false,
+        capturedWidth: capW,
+        capturedHeight: capH,
+      };
+    }
+    if (validWin32Crop) {
+      return {
+        clientCrop: validWin32Crop,
+        frameKey,
+        sourceWidth: validWin32Crop.clientWidth,
+        sourceHeight: validWin32Crop.clientHeight,
+        needsWin32Query: false,
+        capturedWidth: capW,
+        capturedHeight: capH,
+      };
+    }
+    if (hwnd && !win32Queried) {
+      return {
+        clientCrop: validPrevCrop,
+        frameKey,
+        sourceWidth: validPrevCrop.clientWidth,
+        sourceHeight: validPrevCrop.clientHeight,
+        needsWin32Query: true,
+        capturedWidth: capW,
+        capturedHeight: capH,
+      };
+    }
+    return {
+      clientCrop: validPrevCrop,
+      frameKey,
+      sourceWidth: validPrevCrop.clientWidth,
+      sourceHeight: validPrevCrop.clientHeight,
+      needsWin32Query: false,
+      capturedWidth: capW,
+      capturedHeight: capH,
+    };
+  }
+
+  // Hooked swapchain backbuffer is already client-area only (never treat our Fill/user crop as insets)
+  const hookW =
+    capW ||
+    (isValidDimensionPair(windowSize) ? Math.round(Number(windowSize.x)) : 0) ||
+    Math.round(Number(fallbackSourceWidth) || 0);
+  const hookH =
+    capH ||
+    (isValidDimensionPair(windowSize) ? Math.round(Number(windowSize.y)) : 0) ||
+    Math.round(Number(fallbackSourceHeight) || 0);
+  return {
+    clientCrop: null,
+    frameKey,
+    sourceWidth: hookW,
+    sourceHeight: hookH,
+    needsWin32Query: false,
+    capturedWidth: capW,
+    capturedHeight: capH,
+  };
+}
+
+function isScrcpyVideo(exe, cls) {
+  return (exe === 'scrcpy.exe' || exe === 'scrcpy') && (!cls || /^SDL/i.test(cls));
+}
+
+// Provenance: MediaSDK_Server.exe 1.41.2 SourceMgr::CreateGameSource (forbidGameInject=true) +
+// SourceMgr::ApplyGameWindowClientClip. Passing forbidGameInject=true creates a WGC window source
+// (implVersion=2) wrapped as a game source so MediaSDK_Server natively clips window borders/titlebar.
+function buildClientAreaWindowCreateParams(rawWindowParam, options = {}) {
+  const sanitized = sanitizeWindowParam(rawWindowParam);
+  // Older profiles can request BitBlt, which cannot read an SDL swap chain.
+  const forceWinrt = options.forceWinrt !== false ||
+    isScrcpyVideo(normalizeExeBasename(sanitized.executeName), sanitized.className);
+  sanitized.showCursor = options.showCursor !== false;
+  sanitized.compatiable = !forceWinrt;
+  const fps = Math.max(1, Number(options.fps) || 60);
+
+  return {
+    forceWinrt,
+    windowParam: sanitized,
+    gameClientWindowParam: {
+      gameParam: sanitized,
+      limitFps: fps,
+      implVersion: 2,
+      enableCpu: false,
+      enableLimit: true,
+      errorReportTime: 5,
+      forbidGameInject: true,
+    },
+    windowFallbackParam: {
+      windowParam: sanitized,
+      forceWinrt,
+      implVersion: forceWinrt ? 2 : 1,
+    },
+  };
+}
+
+function resolveMonitorParamForLayer(payload, monitors) {
+  const did = String(payload?.did || '').trim().toLowerCase();
+  const selected = did
+    ? monitors.find(m => String(m?.did || '').trim().toLowerCase() === did)
+    : monitors.find(m => m && payload?.index != null && Number(m.index) === Number(payload.index));
+  if (!selected) throw new Error('Selected display unavailable. Refresh devices and select the display again.');
+  return selected;
+}
+
+function resolveLayerWithLiveSourceSize(layer, entry = null) {
+  const safeLayer = layer && typeof layer === 'object' ? { ...layer } : {};
+  if (!entry || typeof entry !== 'object') {
+    return safeLayer;
+  }
+  const backend = String(entry.backend || '');
+  // Display-scaled native Browser Sources deliver a smaller SharedMemory texture while keeping
+  // logical sourceWidth/sourceHeight intact for the editor UI; map the capture texture to layer.width/height.
+  if (backend === 'ls_browser' && String(entry.kind || '').toLowerCase() === 'browser') {
+    const capW = Number(entry.captureWidth) || 0;
+    const capH = Number(entry.captureHeight) || 0;
+    const hasCrop =
+      (Number(safeLayer.cropLeft) || 0) > 0 ||
+      (Number(safeLayer.cropTop) || 0) > 0 ||
+      (Number(safeLayer.cropRight) || 0) > 0 ||
+      (Number(safeLayer.cropBottom) || 0) > 0;
+    if (!hasCrop && Number.isFinite(capW) && capW >= 16 && Number.isFinite(capH) && capH >= 16) {
+      safeLayer.sourceWidth = capW;
+      safeLayer.sourceHeight = capH;
+    }
+    return safeLayer;
+  }
+  const isLiveCaptureBackend =
+    backend === 'ls_game' ||
+    backend === 'ls_game_client_wgc' ||
+    backend === 'ls_window' ||
+    backend === 'ls_monitor' ||
+    backend === 'ls_bytelink' ||
+    backend === 'ls_fav' ||
+    backend === 'ls_camera' ||
+    String(entry.kind || '').toLowerCase() === 'camera';
+  if (!isLiveCaptureBackend) {
+    return safeLayer;
+  }
+  const liveW = Number(entry.sourceWidth) || 0;
+  const liveH = Number(entry.sourceHeight) || 0;
+  if (Number.isFinite(liveW) && liveW >= 16 && Number.isFinite(liveH) && liveH >= 16) {
+    // New media layers initially have a canvas-sized box and no file metadata.
+    // Mirror the editor's first fit, without changing a user's PiP, crop or lock.
+    if (backend === 'ls_fav' && !safeLayer.locked && !safeLayer.ratioLocked &&
+        (liveW !== safeLayer.sourceWidth || liveH !== safeLayer.sourceHeight) &&
+        !safeLayer.x && !safeLayer.y && !safeLayer.cropLeft && !safeLayer.cropTop &&
+        !safeLayer.cropRight && !safeLayer.cropBottom &&
+        safeLayer.width === safeLayer.sourceWidth && safeLayer.height === safeLayer.sourceHeight) {
+      const scale = Math.min(safeLayer.width / liveW, safeLayer.height / liveH);
+      safeLayer.x = (safeLayer.width - liveW * scale) / 2;
+      safeLayer.y = (safeLayer.height - liveH * scale) / 2;
+      safeLayer.width = liveW * scale;
+      safeLayer.height = liveH * scale;
+    }
+    safeLayer.sourceWidth = liveW;
+    safeLayer.sourceHeight = liveH;
+  }
+  return safeLayer;
+}
+
+function shouldResyncDynamicVisual({
+  liveWidth = 0,
+  liveHeight = 0,
+  appliedRawWidth = 0,
+  appliedRawHeight = 0,
+  captureType = null,
+  appliedCaptureType = null,
+} = {}) {
+  const capChanged =
+    captureType !== null &&
+    captureType !== undefined &&
+    Number.isFinite(Number(captureType)) &&
+    (appliedCaptureType === null ||
+      appliedCaptureType === undefined ||
+      Number(captureType) !== Number(appliedCaptureType));
+  if (capChanged) {
+    return true;
+  }
+  const lw = Number(liveWidth) || 0;
+  const lh = Number(liveHeight) || 0;
+  if (!Number.isFinite(lw) || !Number.isFinite(lh) || lw < 16 || lh < 16) {
+    return false;
+  }
+  const aw = Number(appliedRawWidth) || 0;
+  const ah = Number(appliedRawHeight) || 0;
+  if (!Number.isFinite(aw) || !Number.isFinite(ah) || aw < 16 || ah < 16) {
+    return true;
+  }
+  return Math.abs(lw - aw) >= 2 || Math.abs(lh - ah) >= 2;
+}
+
+function composeLayerTransformWithClientCrop(
+  layer,
+  canvasW,
+  canvasH,
+  fps,
+  visualType,
+  clientCrop = null
+) {
+  const safeLayer = layer && typeof layer === 'object' ? layer : {};
+  const hasClientCrop = Boolean(
+    clientCrop &&
+      clientCrop.valid &&
+      Number(clientCrop.frameWidth) > 0 &&
+      Number(clientCrop.frameHeight) > 0 &&
+      Number(clientCrop.clientWidth) > 0 &&
+      Number(clientCrop.clientHeight) > 0
+  );
+
+  const rawW = hasClientCrop
+    ? Number(clientCrop.frameWidth)
+    : Math.max(1, Number(safeLayer.sourceWidth) || canvasW);
+  const rawH = hasClientCrop
+    ? Number(clientCrop.frameHeight)
+    : Math.max(1, Number(safeLayer.sourceHeight) || canvasH);
+
+  const insetL = hasClientCrop ? Math.max(0, Number(clientCrop.insetLeft) || 0) : 0;
+  const insetT = hasClientCrop ? Math.max(0, Number(clientCrop.insetTop) || 0) : 0;
+  const insetR = hasClientCrop ? Math.max(0, Number(clientCrop.insetRight) || 0) : 0;
+  const insetB = hasClientCrop ? Math.max(0, Number(clientCrop.insetBottom) || 0) : 0;
+
+  const clientW = Math.max(1, rawW - insetL - insetR);
+  const clientH = Math.max(1, rawH - insetT - insetB);
+
+  const userCropL = Math.max(0, Number(safeLayer.cropLeft) || 0);
+  const userCropT = Math.max(0, Number(safeLayer.cropTop) || 0);
+  const userCropR = Math.max(0, Number(safeLayer.cropRight) || 0);
+  const userCropB = Math.max(0, Number(safeLayer.cropBottom) || 0);
+
+  const maxUserH = Math.max(0, clientW - 1);
+  const maxUserV = Math.max(0, clientH - 1);
+  const clampedL = Math.min(userCropL, maxUserH);
+  const clampedR = Math.min(userCropR, Math.max(0, maxUserH - clampedL));
+  const clampedT = Math.min(userCropT, maxUserV);
+  const clampedB = Math.min(userCropB, Math.max(0, maxUserV - clampedT));
+
+  const totalClipL = insetL + clampedL;
+  const totalClipT = insetT + clampedT;
+  const totalClipR = insetR + clampedR;
+  const totalClipB = insetB + clampedB;
+
+  const clippedW = Math.max(1, rawW - totalClipL - totalClipR);
+  const clippedH = Math.max(1, rawH - totalClipT - totalClipB);
+
+  const dispW = Math.max(4, Number(safeLayer.width) || canvasW);
+  const dispH = Math.max(4, Number(safeLayer.height) || canvasH);
+  const scaleX = dispW / clippedW;
+  const scaleY = dispH / clippedH;
+  const x = Number.isFinite(Number(safeLayer.x)) ? Number(safeLayer.x) : 0;
+  const y = Number.isFinite(Number(safeLayer.y)) ? Number(safeLayer.y) : 0;
+
+  return {
+    type: Number(visualType) || 3,
+    layout: 0, // LAYOUT_NONE
+    canvasSize: { x: canvasW, y: canvasH },
+    size: { x: rawW, y: rawH },
+    // Explicitly zero proto3_optional prepareClip because totalClip already incorporates any
+    // MediaSDK ApplyGameWindowClientClip insets; omitting prepareClip leaves MediaSDK's own
+    // normalized top clip active and double-crops the top edge of Game/Window captures.
+    prepareClip: { x: 0, y: 0, z: 0, w: 0 },
+    fps,
+    visible: safeLayer.visible !== false,
+    locked: Boolean(safeLayer.locked),
+    unlimitedMove: true,
+    transform: {
+      size: { x: rawW, y: rawH },
+      scale: { x: scaleX, y: scaleY },
+      // Translate is the origin of the full (unclipped) frame: shift it
+      // back by the clipped amount so the visible content starts exactly
+      // at the layer box (x, y) and fills width/height. Without this,
+      // window insets / user crop push the picture right/down and it
+      // spills out of the resize box looking zoomed.
+      translate: { x: x - totalClipL * scaleX, y: y - totalClipT * scaleY },
+      clip: { x: totalClipL, y: totalClipT, z: totalClipR, w: totalClipB },
+      flipH: Boolean(safeLayer.flipH),
+      flipV: Boolean(safeLayer.flipV),
+      angle: Number(safeLayer.angle) || 0,
+    },
+  };
+}
+
+function windowPid(w) {
+  return parsePositivePid(w.pid) || parsePositivePid(w.processId);
+}
+
+function windowExe(w) {
+  return String(w.executeName || w.exeName || w.exePath || w.exe || '').trim().replace(/^"|"$/g, '');
+}
+
+function windowTitle(w) {
+  return String(w.titleName || w.windowTitle || w.title || '');
+}
+
+function sanitizeWindowParam(rawParam) {
+  const src = rawParam && typeof rawParam === 'object' ? rawParam : {};
+  const hwndStr = normalizeHwndKey(src.hwnd);
+  const pid = windowPid(src);
+  const out = {
+    hwnd: hwndStr ? hwndStr : 0,
+    pid: pid ? String(pid) : 0,
+    className: String(src.className || ''),
+    executeName: windowExe(src),
+    titleName: windowTitle(src),
+    iconBase64: '',
+    windowSize: {
+      x: Math.max(0, Number(src.windowSize && src.windowSize.x) || 0),
+      y: Math.max(0, Number(src.windowSize && src.windowSize.y) || 0),
+    },
+  };
+  if (typeof src.compatiable === 'boolean') out.compatiable = src.compatiable;
+  if (typeof src.showCursor === 'boolean') out.showCursor = src.showCursor;
+  if (typeof src.minimized === 'boolean') out.minimized = src.minimized;
+  return out;
+}
+
+// Compare the picker label and the raw Win32 caption without rewriting the live SDK payload.
+function windowTitleKey(title) {
+  return title.trim().toLowerCase().replace(/^\[[^\]]+\.exe\]\s*:?\s*/, '')
+    .replace(/^\(\d+\)\s+/, '').replace(/\s+/g, ' ');
+}
+
+function gameExeKey(exe) {
+  // Unreal's packaged process and the short SDK/OBS name can differ by this suffix.
+  return exe.replace(/\.exe$/, '').replace(/-win(?:32|64)-shipping$/, '');
+}
+
+const JAVA_EXE = /^javaw?(?:\.exe)?$/;
+const MINECRAFT_TITLE = /^minecraft\b(?!\s+(?:launcher|server)\b)/;
+const JAVA_GAME_CLASS = /^(?:glfw\d+|sdl_app|lwjgl)$/;
+const UWP_CLASS = /^(?:applicationframewindow|windows\.ui\.core\.corewindow)$/;
+const AUXILIARY_TITLE = /\b(?:launcher|crash reporter)\b/;
+
+function resolveLiveWindowParam(savedPayload, enumeratedWindows) {
+  const base = sanitizeWindowParam(savedPayload);
+  const savedHwnd = normalizeHwndKey(base.hwnd);
+  const savedPid = Number(base.pid);
+  const savedExe = normalizeExeBasename(base.executeName);
+  const savedKey = gameExeKey(savedExe);
+  const savedTitle = windowTitleKey(base.titleName);
+  const savedClass = base.className.trim().toLowerCase();
+  const savedJava = JAVA_EXE.test(savedExe);
+  const mirror = isScrcpyVideo(savedExe, savedClass);
+  const minecraft = MINECRAFT_TITLE.test(savedTitle) &&
+    (savedJava || (!savedExe && JAVA_GAME_CLASS.test(savedClass)));
+  let winner = null;
+  let best = 0;
+  let ambiguous = false;
+  for (const w of enumeratedWindows || []) {
+    const hwnd = normalizeHwndKey(w?.hwnd);
+    if (!hwnd || isSelfStudioWindow(w)) continue;
+    const pid = windowPid(w);
+    const exe = normalizeExeBasename(windowExe(w));
+    const title = windowTitleKey(windowTitle(w));
+    const cls = String(w.className || '').trim().toLowerCase();
+    const sameClass = savedClass && savedClass === cls;
+    const sameTitle = savedTitle && savedTitle === title;
+    const samePid = savedPid && savedPid === pid;
+    const exact = hwnd === savedHwnd && (!savedPid || samePid);
+    const sameOwner = exact && samePid;
+    const uwp = UWP_CLASS.test(savedClass) && UWP_CLASS.test(cls);
+
+    if (savedTitle && title && AUXILIARY_TITLE.test(savedTitle) !== AUXILIARY_TITLE.test(title)) continue;
+    if (mirror) {
+      // scrcpy has a separate process per device. Never follow the executable
+      // alone to a different phone or a console with a matching caption.
+      if (!isScrcpyVideo(exe, cls) || !(sameOwner || sameTitle)) continue;
+    } else if (minecraft) {
+      // A JVM alone is not identity. Without process metadata, require both
+      // Minecraft captions and game window classes, including SDL -> GLFW changes.
+      if (exe && !JAVA_EXE.test(exe)) continue;
+      if (!(sameOwner && sameClass)) {
+        if (!MINECRAFT_TITLE.test(title)) continue;
+        if ((!savedExe || !exe) && !(JAVA_GAME_CLASS.test(savedClass) && JAVA_GAME_CLASS.test(cls))) continue;
+      }
+    } else if (!savedExe || !exe) {
+      if (!sameOwner && !(sameTitle && (sameClass || uwp))) continue;
+    } else if (savedJava || JAVA_EXE.test(exe)) {
+      if (!savedJava || !JAVA_EXE.test(exe) || !(sameTitle || sameOwner)) continue;
+    } else if (savedExe === 'applicationframehost.exe' || exe === 'applicationframehost.exe') {
+      // The SDK can name the UWP app where Win32 names its shared frame host.
+      if (savedExe !== exe && !uwp) continue;
+      if (!sameTitle && !(sameOwner && savedExe === exe)) continue;
+    } else if (savedExe !== exe) {
+      if (!savedKey || savedKey !== gameExeKey(exe) || !(sameTitle || sameClass || sameOwner)) continue;
+    } else if (DESKTOP_WGC_EXE_SET.has(exe) && !sameOwner && !sameTitle) {
+      // A different document or application can use the same browser/desktop host.
+      continue;
+    }
+
+    // A recycled handle with a different owner gives no preference. Among
+    // reopened instances, prefer the saved caption and class over a recycled PID.
+    const score = (sameOwner ? 32 : 0) + (sameTitle ? 16 : 0) + (sameClass ? 8 : 0) +
+      (samePid ? 4 : 0) + (exact ? 2 : 0) + 1;
+    if (score > best) {
+      winner = w;
+      best = score;
+      ambiguous = false;
+    } else if (score === best) {
+      if (normalizeHwndKey(winner.hwnd) !== hwnd) ambiguous = true;
+      else if (!windowPid(winner) && pid) winner = w;
+    }
+  }
+  if (!winner || ambiguous) return { windowParam: base, matchedLive: false, reResolved: false };
+
+  // Resolve aliases on the live row itself. Spreading the saved payload first
+  // lets a stale pid/executeName/titleName hide processId/exeName/windowTitle.
+  const resolved = sanitizeWindowParam(winner);
+  if (base.showCursor !== undefined) resolved.showCursor = base.showCursor;
+  if (base.compatiable !== undefined) resolved.compatiable = base.compatiable;
+  return {
+    windowParam: resolved,
+    matchedLive: true,
+    reResolved: resolved.hwnd !== savedHwnd || Boolean(savedPid && resolved.pid && Number(resolved.pid) !== savedPid),
+  };
+}
+
+function analyzeBitmapPixels(bgraBuffer, width, height) {
+  const w = Math.floor(Number(width) || 0);
+  const h = Math.floor(Number(height) || 0);
+  const totalPixels = w * h;
+  if (
+    w <= 0 ||
+    h <= 0 ||
+    !bgraBuffer ||
+    !(Buffer.isBuffer(bgraBuffer) || bgraBuffer instanceof Uint8Array) ||
+    bgraBuffer.length < totalPixels * 4
+  ) {
+    return {
+      ok: false,
+      width: Math.max(0, w),
+      height: Math.max(0, h),
+      nonBlackRatio: 0,
+      meanLuma: 0,
+    };
+  }
+
+  let nonBlackCount = 0;
+  let lumaSum = 0;
+  const byteLen = totalPixels * 4;
+
+  for (let i = 0; i < byteLen; i += 4) {
+    const b = bgraBuffer[i];
+    const g = bgraBuffer[i + 1];
+    const r = bgraBuffer[i + 2];
+    const a = bgraBuffer[i + 3];
+    if (a === 0) continue;
+
+    const alphaScale = a === 255 ? 1 : a / 255;
+    const luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) * alphaScale;
+    lumaSum += luma;
+    if (luma > 6.0 || r > 12 || g > 12 || b > 12) {
+      nonBlackCount += 1;
+    }
+  }
+
+  const nonBlackRatio = Number((nonBlackCount / totalPixels).toFixed(6));
+  const meanLuma = Number((lumaSum / totalPixels).toFixed(3));
+  const ok = Boolean(w >= 640 && nonBlackRatio > 0.05 && meanLuma > 3.0);
+
+  return {
+    ok,
+    width: w,
+    height: h,
+    nonBlackRatio,
+    meanLuma,
+  };
+}
+
+// Verified against TikTok LIVE Studio 1.41.2 (mediasdk_proto.json & 31530.7cbf40ea.js module 872069)
+const VISUAL_FILTER_TYPE = Object.freeze({
+  VISUAL_FILTER_NONE: 0,
+  VISUAL_FILTER_CORNER: 1,
+  VISUAL_FILTER_EDGE: 2,
+  VISUAL_FILTER_OVERLAY: 3,
+  VISUAL_FILTER_COLOR_ADJUST: 4,
+  VISUAL_FILTER_CHROMA_KEY: 5,
+  VISUAL_FILTER_HINT: 6,
+  VISUAL_FILTER_COLOR_LUT: 7,
+  VISUAL_FILTER_SHARPNESS: 8,
+  VISUAL_FILTER_SCALE: 9,
+  VISUAL_FILTER_SHAPE: 10,
+  VISUAL_FILTER_SOURCE_SHAPE: 11,
+});
+
+// Background blur is not a MediaSDK visual filter; it is rendered in the
+// Chromium camera page with person segmentation (see buildCameraCaptureHtml).
+function layerBackgroundBlurAmount(layer) {
+  const filters = Array.isArray(layer?.filters) ? layer.filters : [];
+  const f = filters.find(
+    (x) => x && String(x.kind || '').toLowerCase() === 'background_blur' && x.enabled !== false
+  );
+  if (!f) return 0;
+  const amt = Number(f.blurAmount);
+  return Number.isFinite(amt) ? Math.max(0, Math.min(40, amt)) : 18;
+}
+
+function buildVisualFilterPayload(spec) {
+  if (!spec || typeof spec !== 'object') return null;
+  const kind = String(spec.kind || '').trim().toLowerCase();
+  const enable = spec.enabled !== false;
+
+  if (kind === 'chroma_key') {
+    const color = Math.round(clampFinite(spec.color ?? 0x00ff00, 0, 0xffffff, 0x00ff00));
+    return {
+      filterType: VISUAL_FILTER_TYPE.VISUAL_FILTER_CHROMA_KEY,
+      visualFilter: {
+        enable,
+        chromaKeyFilter: {
+          color,
+          similarity: clampFinite(spec.similarity, 0, 100, 35),
+          smoothness: clampFinite(spec.smoothness, 0, 100, 8),
+          spill: clampFinite(spec.spill, 0, 100, 10),
+          opacity: clampFinite(spec.opacity, 0, 100, 100),
+          gamma: clampFinite(spec.gamma, -100, 100, 0),
+          contrast: clampFinite(spec.contrast, -100, 100, 0),
+          brightness: clampFinite(spec.brightness, -100, 100, 0),
+        },
+      },
+    };
+  }
+
+  if (kind === 'color_correction') {
+    return {
+      filterType: VISUAL_FILTER_TYPE.VISUAL_FILTER_COLOR_ADJUST,
+      visualFilter: {
+        enable,
+        colorAdjustFilter: {
+          gamma: clampFinite(spec.gamma, -100, 100, 0),
+          brightness: clampFinite(spec.brightness, -100, 100, 0),
+          contrast: clampFinite(spec.contrast, -100, 100, 0),
+          saturation: clampFinite(spec.saturation, -100, 100, 0),
+          hueShift: clampFinite(spec.hueShift, -180, 180, 0),
+          opacity: clampFinite(spec.opacity, 0, 100, 100),
+          addColor: 0,
+          mulColor: 0xffffff,
+        },
+      },
+    };
+  }
+
+  if (kind === 'sharpen') {
+    return {
+      filterType: VISUAL_FILTER_TYPE.VISUAL_FILTER_SHARPNESS,
+      visualFilter: {
+        enable,
+        sharpnessFilter: {
+          sharpness: clampFinite(spec.sharpness, 0, 1, 0.08),
+        },
+      },
+    };
+  }
+
+  if (kind === 'rounded_corners') {
+    const r = clampFinite(spec.radius, 0, 500, 24);
+    return {
+      filterType: VISUAL_FILTER_TYPE.VISUAL_FILTER_CORNER,
+      visualFilter: {
+        enable,
+        cornerFilter: {
+          cornerInfo: { left: r, top: r, right: r, bottom: r },
+          fixedRadius: true,
+          referenceBorderWidth: false,
+        },
+      },
+    };
+  }
+
+  if (kind === 'border') {
+    const rgb = Math.max(0, Math.min(0xffffff, Math.round(Number(spec.color ?? 0xffffff) || 0xffffff)));
+    const r = ((rgb >> 16) & 0xff) / 255;
+    const g = ((rgb >> 8) & 0xff) / 255;
+    const b = (rgb & 0xff) / 255;
+    const a = clampFinite(spec.opacity, 0, 100, 100) / 100;
+    return {
+      filterType: VISUAL_FILTER_TYPE.VISUAL_FILTER_EDGE,
+      visualFilter: {
+        enable,
+        edgeFilter: {
+          edgeColor: { left: r, top: g, right: b, bottom: a },
+          edgeWidth: clampFinite(spec.width, 0, 64, 4),
+        },
+      },
+    };
+  }
+
+  if (kind === 'background_blur') {
+    return null; // handled by the Chromium camera segmentation path
+  }
+
+  if (kind === 'apply_lut') {
+    const filePath = String(spec.filePath || '').trim();
+    if (!filePath) return null;
+    return {
+      filterType: VISUAL_FILTER_TYPE.VISUAL_FILTER_COLOR_LUT,
+      visualFilter: {
+        enable,
+        colorLutFilter: {
+          filePath,
+          amount: clampFinite(spec.amount, 0, 1, 1),
+          passThroughAlpha: Boolean(spec.passThroughAlpha),
+        },
+      },
+    };
+  }
+
+  return null;
+}
+
+
+// Verified against ls_base.DShow in mediasdk_proto.json (1.41.2):
+// fields: 1=id, 2=name, 3=exe (optional), 4=boxId (optional), 5=deviceTransportType.
+function sanitizeCameraDevice(dev = {}) {
+  const rawId = typeof dev?.id === 'string' ? dev.id.trim() : '';
+  let rawName = typeof dev?.name === 'string' ? dev.name.trim() : '';
+  // OBS dshow_input stores video_device_id as "Device Name:\\?\usb#..." or "Device Name:@device:..."
+  if (!rawName && rawId) {
+    const obsSep = rawId.indexOf(':\\\\?\\');
+    const devSep = rawId.indexOf(':@device:');
+    const cut = obsSep > 0 ? obsSep : devSep > 0 ? devSep : -1;
+    if (cut > 0) {
+      rawName = rawId.slice(0, cut).trim();
+    }
+  }
+  const out = {
+    id: rawId,
+    name: rawName,
+  };
+  if (typeof dev?.exe === 'string' && dev.exe.trim()) {
+    out.exe = dev.exe.trim();
+  }
+  if (typeof dev?.boxId === 'string' && dev.boxId.trim()) {
+    out.boxId = dev.boxId.trim();
+  }
+  if (typeof dev?.deviceTransportType === 'string' && dev.deviceTransportType.trim()) {
+    out.deviceTransportType = dev.deviceTransportType.trim();
+  }
+  return out;
+}
+
+// Re-match a saved or OBS-imported camera payload against live ls_camera.EnumInputs devices so
+// moving a USB camera to a different port or importing a scene by camera name still opens cleanly.
+function resolveLiveCameraDevice(payload = {}, liveDevices = []) {
+  const wanted = sanitizeCameraDevice(payload);
+  const list = Array.isArray(liveDevices)
+    ? liveDevices.map(sanitizeCameraDevice).filter((d) => d.id || d.name)
+    : [];
+  if (list.length === 0) {
+    return wanted;
+  }
+  if (wanted.id) {
+    const exactId = list.find((d) => d.id === wanted.id);
+    if (exactId) return exactId;
+    const lowId = wanted.id.toLowerCase();
+    const ciId = list.find((d) => d.id.toLowerCase() === lowId);
+    if (ciId) return ciId;
+  }
+  if (wanted.name) {
+    const exactName = list.find((d) => d.name === wanted.name);
+    if (exactName) return exactName;
+    const lowName = wanted.name.toLowerCase();
+    const ciName = list.find((d) => d.name.toLowerCase() === lowName);
+    if (ciName) return ciName;
+    const partial = list.find((d) => {
+      const dn = d.name.toLowerCase();
+      return dn && (dn.includes(lowName) || lowName.includes(dn));
+    });
+    if (partial) return partial;
+  }
+  if (!wanted.id && list.length === 1) {
+    return list[0];
+  }
+  return wanted;
+}
+
+// Verified against ls_basicenum.AV_CAPTURE_PRESET in mediasdk_proto.json (1.41.2):
+// 0=Unknown, 1=3840x2160, 2=1920x1080, 3=1280x720, 4=960x540, 5=640x480, 6=352x288, 7=320x240, 8=High.
+function cameraPresetForSize(width, height) {
+  const w = Math.abs(Number(width) || 0);
+  const h = Math.abs(Number(height) || 0);
+  const longSide = Math.max(w, h);
+  const shortSide = Math.min(w, h);
+  if (longSide >= 3200 || shortSide >= 1800) return 1;
+  if (longSide >= 1600 || shortSide >= 900) return 2;
+  if (longSide >= 1100 || shortSide >= 650) return 3;
+  if (longSide >= 850 || shortSide >= 500) return 4;
+  if (longSide >= 560 || shortSide >= 420) return 5;
+  if (longSide >= 340 && shortSide >= 270) return 6;
+  if (longSide >= 240) return 7;
+  return 8;
+}
+
+// Tie-breaker bonus for standard DirectShow camera pixel formats (ls_basicenum.VIDEO_PIXEL_FORMAT):
+// 3=NV12, 6=YUY2, 13=MJPEG, 5=UYVY, 1=I420.
+function cameraPixelFormatTiePenalty(fmt) {
+  switch (Number(fmt) || 0) {
+    case 3: // NV12
+    case 6: // YUY2
+    case 13: // MJPEG
+      return 0;
+    case 5: // UYVY
+    case 1: // I420
+    case 2: // YV12
+      return 0.002;
+    default:
+      return 0.005;
+  }
+}
+
+// Verified against ls_basicenum.CREATE_SOURCE_FAILED_REASON in mediasdk_proto.json (1.41.2):
+// 0=CREATE_NOT_FAIL, 1=CREATE_INIT_FAIL, 2=CREATE_ALLOCATE_FAIL, 3=CREATE_EFFECT_NOT_SUPPORT_FAIL,
+// 4=CREATE_START_FAIL, 5=CREATE_VISUAL_NOT_FIND, 6=CREATE_MODEL_NOT_FIND, 7=CREATE_PENDING.
+function describeCameraCreateFailure(res, hadEnumeratedFormats = true) {
+  const reason = Number(res?.reason ?? 0);
+  if (reason === 5) {
+    return 'Camera not found. Reconnect the camera or reselect it in Properties.';
+  }
+  if (reason === 3) {
+    return 'Camera filter failed to initialize. Restart TikTok Rust Lite and try again.';
+  }
+  if (!hadEnumeratedFormats || reason === 4 || reason === 1) {
+    return 'Camera is busy or blocked. Close other camera apps (OBS, browser, Discord), enable Windows Camera Privacy, and try again.';
+  }
+  return 'Could not open camera. Close other camera apps and try again.';
+}
+
+// MediaSDK 1.41.2 ls_camera.CreateParam requires DShow + VideoCaptureFormat.
+// Normalizes DirectShow virtual camera quirks (AvgTimePerFrame=0 -> rate=0, swapped Min/MaxFrameInterval,
+// negative top-down RGB biHeight) and provides an AV_CAPTURE_PRESET fallback when EnumFormats is empty
+// so pins without IAMStreamConfig::GetStreamCaps can still negotiate their default media type in Create.
+function buildCameraCreateParam(layer = {}, formats = [], resolvedDevice = null) {
+  const width = Math.max(160, Math.round(Number(layer.sourceWidth) || 1280));
+  const height = Math.max(120, Math.round(Number(layer.sourceHeight) || 720));
+  const fps = Math.max(5, Math.min(120, Number(layer.cameraFps) || 30));
+  const videoDevice = resolvedDevice
+    ? sanitizeCameraDevice(resolvedDevice)
+    : sanitizeCameraDevice(layer.payload || {});
+
+  let best = null;
+  let bestCost = Infinity;
+  for (const mode of formats || []) {
+    if (!mode || typeof mode !== 'object') continue;
+    const w = Math.abs(Number(mode.size?.x) || 0);
+    const h = Math.abs(Number(mode.size?.y) || 0);
+    if (!(w > 0 && h > 0)) continue;
+
+    const rawRate = Number(mode.rate) > 0 ? Number(mode.rate) : 0;
+    const rawMin = Number(mode.minRate) > 0 ? Number(mode.minRate) : 0;
+    const rawMax = Number(mode.maxRate) > 0 ? Number(mode.maxRate) : 0;
+    const positiveRates = [rawRate, rawMin, rawMax].filter((r) => Number.isFinite(r) && r > 0);
+
+    let rate;
+    let minRate;
+    let maxRate;
+    if (positiveRates.length > 0) {
+      minRate = rawMin > 0 || rawMax > 0 ? Math.min(...positiveRates) : rawRate;
+      maxRate = Math.max(...positiveRates);
+      if (rawMax > 0 && rawMin === 0) {
+        minRate = 0;
+      }
+      rate = Math.min(maxRate, Math.max(minRate > 0 ? minRate : Math.min(fps, maxRate), fps));
+    } else {
+      // DirectShow virtual cameras / VFR output pins often omit AvgTimePerFrame (all rates = 0).
+      rate = fps;
+      minRate = 0;
+      maxRate = fps;
+    }
+
+    // A 60 fps request should favor 720p60 over 1080p30, without penalizing 59.94 heavily.
+    const cost =
+      Math.abs(w / width - 1) +
+      Math.abs(h / height - 1) +
+      2 * Math.abs((w * height) / (h * width) - 1) +
+      2 * Math.max(0, 1 - rate / fps) +
+      Math.abs(rate / fps - 1) * 0.25 +
+      cameraPixelFormatTiePenalty(mode.format);
+    if (cost < bestCost) {
+      bestCost = cost;
+      const next = {
+        ...mode,
+        size: { x: w, y: h },
+        rate,
+      };
+      if (mode.format !== undefined) {
+        next.format =
+          Number.isInteger(Number(mode.format)) && Number(mode.format) >= 0 ? Number(mode.format) : 0;
+      }
+      if (
+        mode.minRate !== undefined &&
+        mode.maxRate !== undefined &&
+        Number(mode.minRate) > Number(mode.maxRate) &&
+        Number(mode.maxRate) > 0
+      ) {
+        next.minRate = minRate;
+        next.maxRate = maxRate;
+      } else if (positiveRates.length === 0 && (mode.minRate !== undefined || mode.maxRate !== undefined)) {
+        next.minRate = 0;
+        next.maxRate = rate;
+      }
+      best = next;
+    }
+  }
+
+  if (!best) {
+    // Verified in dshow_visual_source.dll FindMatchingStreamCaps (0x1800395c6): format=0
+    // (PIXEL_FORMAT_UNKNOWN) never matches GuidToMediaSdkPixelFormat, so default to NV12 (3).
+    return {
+      videoDevice,
+      videoCapFormat: {
+        format: 3,
+        size: { x: width, y: height },
+        rate: fps,
+        minRate: 0,
+        maxRate: fps,
+      },
+      preset: cameraPresetForSize(width, height),
+      limitFps: fps,
+      enableCaptureAudio: false,
+    };
+  }
+  return {
+    videoDevice,
+    videoCapFormat: best,
+    limitFps: Math.min(fps, best.rate > 0 ? best.rate : fps),
+    enableCaptureAudio: false,
+  };
+}
+
+function shouldRestartMediaOnActive(layer) {
+  if (!layer || typeof layer !== 'object') return false;
+  const payload = layer.payload && typeof layer.payload === 'object' ? layer.payload : null;
+  return (
+    layer.mediaRestartOnActive === true ||
+    Boolean(payload && (payload.restartOnActive === true || payload.mediaRestartOnActive === true))
+  );
+}
+
+function buildFavCreateParam(layer = {}) {
+  const filePath = String(layer.mediaPath || layer.payload?.path || layer.imagePath || '').trim();
+  const loop = layer.mediaLoop !== false;
+  const hardDecode = layer.mediaHardDecode !== false;
+  const restart = shouldRestartMediaOnActive(layer);
+  const volume = clampFinite(layer.mediaVolume !== undefined ? layer.mediaVolume : 1, 0, 2, 1);
+  const mute = Boolean(layer.mediaMuted);
+  const mtRaw = Number(layer.payload?.monitorType);
+  const monitorType = Number.isInteger(mtRaw) && mtRaw >= 1 && mtRaw <= 3 ? mtRaw : 1;
+  return {
+    materialParam: {
+      path: filePath,
+      loop,
+    },
+    enableHardDecode: hardDecode,
+    restartWhenBecomeActive: restart,
+    audioTrack: 1, // AUDIO_TRACK_0
+    audioSetting: {
+      volume,
+      mute,
+      syncOffset: 0,
+      downMixMono: false,
+      balanceing: 0.5,
+      monitorType,
+    },
+  };
+}
+
+// Verified against 71972.3e6d1e71.js (STREAM_RECORD_FFMPEG = 2, START_RECORD = 1)
+
+function buildCanvasTransitionFilterPayload({ kind = 'cut', durationMs = 300, direction = 0, color = 0 } = {}) {
+  const norm = String(kind || 'cut').trim().toLowerCase();
+  const dur = Math.max(50, Math.min(5000, Math.round(Number(durationMs) || 300)));
+  const dir = [0, 1, 2, 3].includes(Number(direction)) ? Number(direction) : 0;
+  if (norm === 'cut' || norm === 'none') {
+    return null;
+  }
+  if (norm === 'fade') {
+    return {
+      filterType: 1, // CANVAS_FILTER_TRANSITION
+      canvasFilter: {
+        enable: true,
+        transitionFilter: {
+          transitionType: 4, // TRANSITION_TYPE_FADE
+          durationMs: dur,
+          fadeTransition: { function: 3 },
+        },
+      },
+    };
+  }
+  if (norm === 'slide') {
+    return {
+      filterType: 1,
+      canvasFilter: {
+        enable: true,
+        transitionFilter: {
+          transitionType: 1, // TRANSITION_TYPE_SLIDE
+          durationMs: dur,
+          slideTransition: { direction: dir, function: 3 },
+        },
+      },
+    };
+  }
+  if (norm === 'swipe') {
+    return {
+      filterType: 1,
+      canvasFilter: {
+        enable: true,
+        transitionFilter: {
+          transitionType: 2, // TRANSITION_TYPE_SWIPE
+          durationMs: dur,
+          swipeTransition: { direction: dir, swipeType: 0, function: 3 },
+        },
+      },
+    };
+  }
+  if (norm === 'fade_to_color' || norm === 'fade2color') {
+    return {
+      filterType: 1,
+      canvasFilter: {
+        enable: true,
+        transitionFilter: {
+          transitionType: 5, // TRANSITION_TYPE_FADE2COLOR
+          durationMs: dur,
+          fade2colorTransition: {
+            color: Math.max(0, Math.min(0xffffff, Math.round(Number(color) || 0))),
+            middleProgress: 0.5,
+            function: 3,
+          },
+        },
+      },
+    };
+  }
+  return null;
+}
+
+function shouldUseMediaSdkSceneTransition({
+  fromClientSceneId = '',
+  toClientSceneId = '',
+  fromLayoutMode = 0,
+  toLayoutMode = 0,
+  usingLayoutScene = false,
+  hasActiveCanvas = false,
+  transition = null,
+} = {}) {
+  if (!usingLayoutScene || !hasActiveCanvas) {
+    return false;
+  }
+  const fromId = String(fromClientSceneId || '').trim();
+  const toId = String(toClientSceneId || '').trim();
+  if (!fromId || !toId || fromId === toId) {
+    return false;
+  }
+  if (Number(fromLayoutMode) !== Number(toLayoutMode)) {
+    return false;
+  }
+  return buildCanvasTransitionFilterPayload(transition || {}) !== null;
+}
+
+function shouldPreserveOutgoingCanvas({
+  isStreaming = false,
+  activeStreamId = null,
+  isRecording = false,
+  activeRecordStreamId = null,
+  hasLiveClonable = false,
+} = {}) {
+  return Boolean(
+    isStreaming ||
+      activeStreamId ||
+      isRecording ||
+      activeRecordStreamId ||
+      hasLiveClonable
+  );
+}
+
+function orderVisualIdsTopToBottom(bottomToTopIds) {
+  if (!Array.isArray(bottomToTopIds)) return [];
+  return [...bottomToTopIds].reverse();
+}
+
+
+// 1.41.2 8504.a255e9e0.js (fo): CreateScene reserves both slots even
+// for one output. The unused slot is the string "0", not a valid canvas.
+function layoutCanvasId(scene, layoutMode) {
+  const id = scene?.canvasIds?.[layoutMode === 1 ? 1 : 0];
+  return id && id !== '0' ? id : null;
+}
+
+// Verified against ls_state.CASTMATE_EVENT_TYPE in mediasdk_proto.json (1.41.2),
+// official BytelinkVisual (50362.1e1a3cba.js module 512763), and qcast.dll (0x0059d0):
+// 0=CLOSE, 1=FIRSTFRAME, 2=CONNECTED, 3=DISCONNECTED, 4=PLUGIN, 5=PLUGOUT,
+// 6=CASTMATE_EVENT (eventCode 308 carries JSON { dev_model, os_version }),
+// 7=ONERROR, 8=ONSDKERROR.
+function parseCastMateEventPayload(event = {}) {
+  const code = Number(event?.castmateEvent);
+  const eventCode = Number(event?.eventCode ?? 0) || 0;
+  const protocol = Number(event?.protocol ?? 0);
+  if (code === 1) {
+    return { state: 'streaming', protocol, eventCode };
+  }
+  if (code === 2 || code === 4) {
+    return { state: 'connected', protocol, eventCode };
+  }
+  if (code === 0 || code === 3 || code === 5) {
+    return { state: 'waiting', protocol, eventCode };
+  }
+  if (code === 6) {
+    if (eventCode === 104) {
+      return { state: 'waiting', protocol, eventCode };
+    }
+    if (eventCode === 204) {
+      return {
+        state: 'error',
+        protocol,
+        eventCode,
+        reason: 'usb_driver',
+        message: 'Install USB driver in Extension Hub, then reconnect phone.',
+      };
+    }
+    if (eventCode === 307) {
+      return {
+        state: 'waiting_video',
+        protocol,
+        eventCode,
+        reason: 'approve_phone',
+        message: 'Approve screen cast on phone',
+      };
+    }
+    let deviceModel = '';
+    const rawMsg = typeof event?.msg === 'string' ? event.msg.trim() : '';
+    if (eventCode === 308 && rawMsg.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(rawMsg);
+        if (parsed && typeof parsed.dev_model === 'string') {
+          deviceModel = parsed.dev_model.trim().slice(0, 64);
+        }
+      } catch {
+        // Ignore malformed CastMate device metadata JSON.
+      }
+    }
+    if (deviceModel) {
+      return { state: 'connected', protocol, eventCode, deviceModel };
+    }
+    return null;
+  }
+  if (code === 7 || code === 8) {
+    // 12000001 (INIT_USB) & 12000002 (START_TWICE) are ignored in official 1.41.2 handleCastMateError.
+    if (eventCode === 12000001 || eventCode === 12000002) {
+      return null;
+    }
+    // Rapid unplug / service stop during USB handshake resets back to waiting.
+    if (eventCode === 13030051 || eventCode === 13030052) {
+      return { state: 'waiting', protocol, eventCode };
+    }
+    // qcast.dll ptl_timeout_handler (30018/30019 -> 13030018/13030019): 3s first-frame timer fired
+    // while keeping qcast_connection2 alive (iPhone screen locked/static or awaiting unlock/replug).
+    if (eventCode === 13030018 || eventCode === 13030019) {
+      return {
+        state: 'waiting_video',
+        protocol,
+        eventCode,
+        reason: 'wake_phone',
+        message: 'Unlock iPhone to start video',
+      };
+    }
+    // User declined or has not yet tapped Trust on iPhone pairing prompt.
+    if (eventCode === 13030004 || eventCode === 13030005 || eventCode === 13030053) {
+      return {
+        state: 'waiting_video',
+        protocol,
+        eventCode,
+        reason: 'trust_phone',
+        message: 'Tap Trust on iPhone',
+      };
+    }
+    // Android USB handshake awaiting phone confirmation.
+    if (eventCode === 12000022) {
+      return {
+        state: 'waiting_video',
+        protocol,
+        eventCode,
+        reason: 'approve_phone',
+        message: 'Approve screen cast on phone',
+      };
+    }
+    // Missing or inaccessible WinUSB/libusb0 driver on Windows.
+    if (eventCode === 12000013 || (eventCode >= 13030007 && eventCode <= 13030015)) {
+      return {
+        state: 'error',
+        protocol,
+        eventCode,
+        reason: 'usb_driver',
+        message: 'Install USB driver in Extension Hub, then reconnect phone.',
+      };
+    }
+    return {
+      state: 'error',
+      protocol,
+      eventCode,
+      reason: 'cast_failed',
+      message: 'Reconnect phone to retry.',
+    };
+  }
+  return null;
+}
+
+// Strip Chromium's trailing USB "(vid:pid)" suffix, e.g. "HD Pro Webcam C920 (046d:082d)" -> "HD Pro Webcam C920".
+function cleanChromiumCameraLabel(raw = '') {
+  return String(raw || '')
+    .replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, '')
+    .trim();
+}
+
+function extractCameraSlotSuffix(cleanName = '') {
+  const m = String(cleanName || '').match(/(?:#|\()\s*(\d+)\s*\)?$/);
+  return m ? Number(m[1]) : 1;
+}
+
+// Match a DirectShow camera device against Chromium navigator.mediaDevices.enumerateDevices()
+// entries so WDM/AVStream FORMAT_VideoInfo2 virtual cameras (such as Iriun Webcam, which
+// dshow_visual_source.dll VideoInputPin::CheckMediaType rejects with E_INVALIDARG) open cleanly
+// through Chromium's Windows Media Foundation / DirectShow capture pipeline.
+function matchChromiumVideoInputDevice(wantedDevice = {}, mediaDevices = []) {
+  const list = Array.isArray(mediaDevices)
+    ? mediaDevices.filter((d) => d && typeof d.deviceId === 'string' && d.deviceId.trim())
+    : [];
+  if (list.length === 0) return null;
+  const sanitized = sanitizeCameraDevice(wantedDevice);
+  const wantedRaw = sanitized.name;
+  const wantedClean = cleanChromiumCameraLabel(wantedRaw);
+  if (!wantedClean) {
+    return list.length === 1 ? list[0] : null;
+  }
+  const wantedLow = wantedClean.toLowerCase();
+  const wantedSlot = extractCameraSlotSuffix(wantedClean);
+
+  const exactRaw = list.find((d) => String(d.label || '').trim() === wantedRaw);
+  if (exactRaw) return exactRaw;
+
+  const exactClean = list.find(
+    (d) => cleanChromiumCameraLabel(d.label).toLowerCase() === wantedLow
+  );
+  if (exactClean) return exactClean;
+
+  const partial = list.find((d) => {
+    const dc = cleanChromiumCameraLabel(d.label);
+    const dl = dc.toLowerCase();
+    if (!dl) return false;
+    if (extractCameraSlotSuffix(dc) !== wantedSlot) return false;
+    return dl.includes(wantedLow) || wantedLow.includes(dl);
+  });
+  return partial || null;
+}
+
+function describeChromiumCameraError(errName = '', camName = '') {
+  const n = String(errName || '').trim();
+  const label = String(camName || '').trim() || 'Camera';
+  if (n === 'NotReadableError' || n === 'TrackStartError') {
+    return `${label} is busy in another app. Close other camera apps (OBS, browser, Discord) and try again.`;
+  }
+  if (n === 'NotAllowedError' || n === 'PermissionDeniedError' || n === 'SecurityError') {
+    return 'Camera access is blocked by Windows. Enable Windows Settings > Privacy & security > Camera, then try again.';
+  }
+  if (n === 'NotFoundError' || n === 'DevicesNotFoundError' || n === 'OverconstrainedError') {
+    return `${label} is not available. Open the camera app (e.g. Iriun / Camo) or reconnect the device, then click Refresh in Properties.`;
+  }
+  return `Could not open ${label}. Make sure the camera app is running and not locked by another program.`;
+}
+
+const CAMERA_RESIZE_PREFIX = '__TTL_CAM_RESIZE__:';
+
+function buildCameraCaptureHtml(blurAmount = 0) {
+  const blurPx = Math.max(0, Math.min(40, Number(blurAmount) || 0));
+  return [
+    '<!doctype html><html><head><meta charset="utf-8">',
+    '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000}video,canvas{width:100%;height:100%;object-fit:fill;display:block;background:#000}</style>',
+    '</head><body><video id="v" autoplay playsinline muted></video><canvas id="c" style="display:none"></canvas><script>',
+    '(() => {',
+    '  let activeStream = null;',
+    '  const video = document.getElementById("v");',
+    '  window.__ttlStopCam = () => {',
+    '    try { video.srcObject = null; if (activeStream) { activeStream.getTracks().forEach((t) => { try { t.stop(); } catch {} }); activeStream = null; } } catch {}',
+    '  };',
+    '  video.addEventListener("resize", () => {',
+    '    if (video.videoWidth >= 16 && video.videoHeight >= 16) {',
+    `      console.log(${JSON.stringify(CAMERA_RESIZE_PREFIX)} + video.videoWidth + "x" + video.videoHeight);`,
+    '    }',
+    '  });',
+    '  window.__ttlEnumerateCams = async () => {',
+    '    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];',
+    '    let list = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");',
+    '    if (list.length > 0 && list.every((d) => !d.label)) {',
+    '      for (const cand of list) {',
+    '        try {',
+    '          const probe = await navigator.mediaDevices.getUserMedia({ audio: false, video: cand.deviceId ? { deviceId: { exact: cand.deviceId } } : true });',
+    '          probe.getTracks().forEach((t) => { try { t.stop(); } catch {} });',
+    '          list = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");',
+    '          if (list.some((d) => d.label)) break;',
+    '        } catch {}',
+    '      }',
+    '    }',
+    '    return list.map((d) => ({ deviceId: d.deviceId, label: d.label || "" }));',
+    '  };',
+    '  window.__ttlStartCam = async (deviceId, reqW, reqH, reqFps) => {',
+    '    window.__ttlStopCam();',
+    '    let stream = null;',
+    '    try {',
+    '      stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { deviceId: { exact: deviceId }, width: { ideal: reqW }, height: { ideal: reqH }, frameRate: { ideal: reqFps, max: Math.max(reqFps, 60) } } });',
+    '    } catch (firstErr) {',
+    '      try {',
+    '        stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { deviceId: { exact: deviceId } } });',
+    '      } catch (secondErr) {',
+    '        const e = secondErr || firstErr || {};',
+    '        return { ok: false, name: String(e.name || "Error"), message: String(e.message || e) };',
+    '      }',
+    '    }',
+    '    activeStream = stream;',
+    '    video.srcObject = stream;',
+    '    try { await video.play(); } catch {}',
+    '    const deadline = Date.now() + 5500;',
+    '    while (Date.now() < deadline) {',
+    '      if (video.videoWidth >= 16 && video.videoHeight >= 16) return { ok: true, width: video.videoWidth, height: video.videoHeight };',
+    '      await new Promise((r) => setTimeout(r, 40));',
+    '    }',
+    '    const track = stream.getVideoTracks()[0];',
+    '    const settings = (track && typeof track.getSettings === "function" && track.getSettings()) || {};',
+    '    const sw = Number(settings.width) || 0;',
+    '    const sh = Number(settings.height) || 0;',
+    '    if (sw >= 16 && sh >= 16) return { ok: true, width: sw, height: sh };',
+    '    window.__ttlStopCam();',
+    '    return { ok: false, name: "NotReadableError", message: "Timed out waiting for first camera frame" };',
+    '  };',
+    '  // ---- Background blur: person segmentation composite ----',
+    '  // Person stays sharp; only background blurred (MediaPipe Selfie',
+    '  // Segmentation from CDN on first use). If the model cannot load',
+    '  // (offline), plain sharp camera video shows instead of whole-frame blur.',
+    '  const BLUR_PX = __BLUR_PX__;',
+    '  if (BLUR_PX > 0) {',
+    '    const canvas = document.getElementById("c");',
+    '    const ctx = canvas.getContext("2d");',
+    '    const person = document.createElement("canvas");',
+    '    const pctx = person.getContext("2d");',
+    '    let segReady = false;',
+    '    let sending = false;',
+    '    const loadScript = (src) => new Promise((resolve, reject) => {',
+    '      const s = document.createElement("script");',
+    '      s.src = src; s.onload = resolve; s.onerror = reject;',
+    '      document.head.appendChild(s);',
+    '    });',
+    '    (async () => {',
+    '      try {',
+    '        await loadScript("https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/selfie_segmentation.js");',
+    '        const seg = new SelfieSegmentation({ locateFile: (f) => "https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1/" + f });',
+    '        seg.setOptions({ modelSelection: 1 });',
+    '        seg.onResults((res) => {',
+    '          const w = canvas.width, h = canvas.height;',
+    '          if (!w || !h) return;',
+    '          ctx.save();',
+    '          ctx.filter = "blur(" + BLUR_PX + "px)";',
+    '          const m = BLUR_PX * 2;',
+    '          ctx.drawImage(res.image, -m, -m, w + m * 2, h + m * 2);',
+    '          ctx.restore();',
+    '          person.width = w; person.height = h;',
+    '          pctx.save();',
+    '          pctx.clearRect(0, 0, w, h);',
+    '          pctx.drawImage(res.segmentationMask, 0, 0, w, h);',
+    '          pctx.globalCompositeOperation = "source-in";',
+    '          pctx.drawImage(res.image, 0, 0, w, h);',
+    '          pctx.restore();',
+    '          ctx.drawImage(person, 0, 0);',
+    '          if (!segReady) { segReady = true; canvas.style.display = "block"; video.style.display = "none"; }',
+    '        });',
+    '        const pump = async () => {',
+    '          if (video.videoWidth >= 16 && !sending) {',
+    '            if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {',
+    '              canvas.width = video.videoWidth; canvas.height = video.videoHeight;',
+    '            }',
+    '            sending = true;',
+    '            try { await seg.send({ image: video }); } catch {}',
+    '            sending = false;',
+    '          }',
+    '          requestAnimationFrame(pump);',
+    '        };',
+    '        requestAnimationFrame(pump);',
+    '      } catch (e) {',
+    '        console.log("background blur unavailable: " + ((e && e.message) || e));',
+    '      }',
+    '    })();',
+    '  }',
+    '})();',
+    '</script></body></html>',
+  ].join('\n').replace('__BLUR_PX__', String(blurPx));
+}
+
+module.exports = {
+  shouldCaptureGameViaWindowWgc,
+  computeWindowClientCrop,
+  selectWindowClientCropForCapturedSize,
+  normalizeClientCropFromVisualAttr,
+  resolveVisualClientCropState,
+  buildClientAreaWindowCreateParams,
+  resolveMonitorParamForLayer,
+  resolveLayerWithLiveSourceSize,
+  shouldResyncDynamicVisual,
+  composeLayerTransformWithClientCrop,
+  resolveLiveWindowParam,
+  analyzeBitmapPixels,
+  VISUAL_FILTER_TYPE,
+  buildVisualFilterPayload,
+  sanitizeCameraDevice,
+  resolveLiveCameraDevice,
+  cameraPresetForSize,
+  describeCameraCreateFailure,
+  buildCameraCreateParam,
+  cleanChromiumCameraLabel,
+  matchChromiumVideoInputDevice,
+  describeChromiumCameraError,
+  CAMERA_RESIZE_PREFIX,
+  buildCameraCaptureHtml,
+  layerBackgroundBlurAmount,
+  shouldRestartMediaOnActive,
+  buildFavCreateParam,
+  buildCanvasTransitionFilterPayload,
+  layoutCanvasId,
+  shouldUseMediaSdkSceneTransition,
+  shouldPreserveOutgoingCanvas,
+  orderVisualIdsTopToBottom,
+  parseCastMateEventPayload,
+};

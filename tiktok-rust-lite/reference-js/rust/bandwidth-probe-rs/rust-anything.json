@@ -1,0 +1,79 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "src/bandwidth_probe.js",
+  "language": "ts",
+  "kind": "wasm",
+  "crate_name": "bandwidth-probe-rs",
+  "exports": [
+    {
+      "name": "classifyBandwidthLevel",
+      "file": "src/bandwidth_probe.js",
+      "line": 18,
+      "params": [
+        {
+          "name": "uploadBps",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "number",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "computeDualReservationFactor",
+      "file": "src/bandwidth_probe.js",
+      "line": 33,
+      "params": [
+        {
+          "name": "uploadBps",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "number",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "recommendStreamProfileJson",
+      "file": "src/bandwidth_probe.js",
+      "line": 53,
+      "params": [
+        {
+          "name": "uploadBps",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "isDualCanvas",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "isPortrait",
+          "ts_type": "boolean",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [],
+  "end_state": "scaffold"
+}

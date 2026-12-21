@@ -1,0 +1,55 @@
+TikTok Rust Lite
+Copyright (c) 2026 hayzeedsukacuking
+Original Source Repository: https://github.com/hayzeedsukacuking/tiktok-studio-lite
+
+===============================================================================
+MANDATORY ATTRIBUTION NOTICE (GPL-3.0 SECTION 7(b))
+===============================================================================
+
+This program is free software licensed under the GNU General Public License
+version 3.0 (GPL-3.0-only). Pursuant to Section 7(b) of the GNU General Public
+License v3.0, the following reasonable legal notice and author attribution
+preservation requirements apply to this repository's source code and derivative
+works thereof (in source or binary form):
+
+1. Preservation of Notices: You must retain this NOTICE file and the
+   accompanying LICENSE file intact in every copy, fork, or derivative
+   distribution, including the author attribution ("hayzeedsukacuking") and
+   repository URL:
+   https://github.com/hayzeedsukacuking/tiktok-studio-lite
+2. Appropriate Legal Notices in Derivative UIs: If a modified version or
+   derivative work displays Appropriate Legal Notices (such as an "About" or
+   "Legal" screen), it must preserve the author attribution
+   ("hayzeedsukacuking") and the repository URL above in that notice.
+3. Open Source Obligation: Distribution of unmodified or modified copies,
+   forks, or binaries is governed by Sections 4, 5, and 6 of the GNU General
+   Public License v3.0.
+
+-------------------------------------------------------------------------------
+THIRD-PARTY RUNTIME AND TRADEMARK NOTICE
+-------------------------------------------------------------------------------
+
+This repository does not include, package, or redistribute any proprietary
+executables, libraries (.dll / .node), bundles, or assets owned by TikTok or
+ByteDance Ltd. Certain modules in this repository reimplement protocols,
+constants, and runtime behaviors of TikTok LIVE Studio (target build 1.41.2)
+for interoperability with a user's local installation, as inventoried in
+docs/PROVENANCE.md. All rights to the official TikTok LIVE Studio runtime,
+protocols, and trademarks remain with their respective owners.
+
+"TikTok" and "TikTok LIVE Studio" are trademarks of their respective owners.
+This project is independent and is not affiliated with, sponsored by, or
+endorsed by TikTok or ByteDance Ltd.
+
+-------------------------------------------------------------------------------
+DISCLAIMER OF LIABILITY AND ASSUMPTION OF RISK
+-------------------------------------------------------------------------------
+
+THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND (SEE SECTIONS 15
+AND 16 OF THE GNU GENERAL PUBLIC LICENSE V3.0). THE ORIGINAL AUTHOR
+("hayzeedsukacuking") AND CONTRIBUTORS ACCEPT NO RESPONSIBILITY OR LIABILITY FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, ACCOUNT RESTRICTIONS,
+SUSPENSIONS, STREAM INTERRUPTIONS, DATA LOSS, OR OTHER OUTCOMES ARISING FROM THE
+USE OR MISUSE OF THIS PROJECT. BY DOWNLOADING, BUILDING, OR RUNNING THIS
+SOFTWARE, YOU ACKNOWLEDGE ALL ASSOCIATED RISKS AND ASSUME FULL PERSONAL
+RESPONSIBILITY FOR YOUR USE.

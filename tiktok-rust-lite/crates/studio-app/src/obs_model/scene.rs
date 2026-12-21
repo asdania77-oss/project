@@ -1,0 +1,2566 @@
+use super::*;
+use eframe::egui::{Pos2, Rect, Vec2};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+pub const DEFAULT_ZOOM_FOLLOW_SCALE: f32 = 2.0;
+pub const MIN_ZOOM_FOLLOW_SCALE: f32 = 1.0;
+pub const MAX_ZOOM_FOLLOW_SCALE: f32 = 4.0;
+
+/// Sanitizes a Browser Source layer ID for frame filenames (`browser_<safe_id>_*.png`).
+/// Must stay in lockstep with `sanitizeBrowserLayerId` in `bridge/app/protocol_core.js`
+/// (tested with identical vectors on both sides).
+pub fn sanitize_browser_layer_id(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(48)
+        .collect();
+    if cleaned.is_empty() {
+        "browser".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Computes the runtime `_latest.png` preview path for a Browser Source layer inside `userdata_dir`.
+pub fn browser_frame_latest_path(userdata_dir: &Path, layer_id: &str) -> PathBuf {
+    let safe_id = sanitize_browser_layer_id(layer_id);
+    userdata_dir
+        .join("browser_frames")
+        .join(format!("browser_{safe_id}_latest.png"))
+}
+
+/// Match the stage orientation without upscaling a 4:3 browser viewport for HD video.
+pub fn default_browser_source_dimensions(canvas_w: i32, canvas_h: i32) -> (u32, u32) {
+    match canvas_w.cmp(&canvas_h) {
+        std::cmp::Ordering::Less => (1080, 1920),
+        std::cmp::Ordering::Equal => (1080, 1080),
+        std::cmp::Ordering::Greater => (1920, 1080),
+    }
+}
+
+/// Non-transparent pixel bounding box measured from a Browser Source's `_latest.png`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BrowserContentBounds {
+    pub layer_id: String,
+    pub img_w: u32,
+    pub img_h: u32,
+    pub min_x: u32,
+    pub min_y: u32,
+    pub max_x: u32,
+    pub max_y: u32,
+}
+
+pub fn browser_auto_fit_enabled(layer: &ObsLayer) -> bool {
+    layer
+        .payload
+        .get("autoFitBounds")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// Fits a Browser Source's crop and canvas box tightly around its visible non-transparent content
+/// while keeping every visible pixel locked at the exact same screen position and scale.
+/// On first visible content it trims empty transparent margins; on later frames it only expands
+/// (monotonic union) so animations or taller/wider alerts are never clipped.
+pub fn apply_browser_auto_fit_bounds(layer: &mut ObsLayer, bounds: &BrowserContentBounds) -> bool {
+    if layer.kind != LayerKind::Browser
+        || layer.locked
+        || layer.ratio_locked
+        || !browser_auto_fit_enabled(layer)
+    {
+        return false;
+    }
+    if bounds.img_w < 32
+        || bounds.img_h < 32
+        || bounds.max_x <= bounds.min_x
+        || bounds.max_y <= bounds.min_y
+    {
+        return false;
+    }
+
+    let src_w = layer.source_width.max(1.0);
+    let src_h = layer.source_height.max(1.0);
+    let sx = src_w / bounds.img_w as f32;
+    let sy = src_h / bounds.img_h as f32;
+    let fx0 = (bounds.min_x as f32 * sx).clamp(0.0, src_w);
+    let fy0 = (bounds.min_y as f32 * sy).clamp(0.0, src_h);
+    let fx1 = (bounds.max_x as f32 * sx).clamp(fx0, src_w);
+    let fy1 = (bounds.max_y as f32 * sy).clamp(fy0, src_h);
+
+    // Ignore thin transient bars/glints (e.g. a 5px loading bar before the video appears).
+    if (fx1 - fx0) < 24.0 || (fy1 - fy0) < 24.0 {
+        return false;
+    }
+
+    const PAD_PX: f32 = 8.0;
+    let want_l = (fx0 - PAD_PX).max(0.0).floor();
+    let want_t = (fy0 - PAD_PX).max(0.0).floor();
+    let want_r = (src_w - (fx1 + PAD_PX)).max(0.0).floor();
+    let want_b = (src_h - (fy1 + PAD_PX)).max(0.0).floor();
+    if (src_w - want_l - want_r) < 24.0 || (src_h - want_t - want_b) < 24.0 {
+        return false;
+    }
+
+    let is_uncropped = layer.crop_left < 0.5
+        && layer.crop_top < 0.5
+        && layer.crop_right < 0.5
+        && layer.crop_bottom < 0.5;
+
+    let (new_l, new_t, new_r, new_b) = if is_uncropped {
+        // Leave near-full-canvas overlays uncropped.
+        if (want_l + want_r) < 16.0 && (want_t + want_b) < 16.0 {
+            return false;
+        }
+        (want_l, want_t, want_r, want_b)
+    } else {
+        // Monotonic expand-only union so taller/wider overlays are never clipped.
+        let nl = layer.crop_left.min(want_l);
+        let nt = layer.crop_top.min(want_t);
+        let nr = layer.crop_right.min(want_r);
+        let nb = layer.crop_bottom.min(want_b);
+        if (layer.crop_left - nl).abs() < 1.0
+            && (layer.crop_top - nt).abs() < 1.0
+            && (layer.crop_right - nr).abs() < 1.0
+            && (layer.crop_bottom - nb).abs() < 1.0
+        {
+            return false;
+        }
+        (nl, nt, nr, nb)
+    };
+
+    apply_crop_preserving_visual_position(layer, new_l, new_t, new_r, new_b)
+}
+
+/// Resets a layer's crop to zero while preserving the current visual scale and pixel alignment.
+pub fn reset_layer_crop_preserving_visual_position(layer: &mut ObsLayer) -> bool {
+    if layer.crop_left < 0.5
+        && layer.crop_top < 0.5
+        && layer.crop_right < 0.5
+        && layer.crop_bottom < 0.5
+    {
+        return false;
+    }
+    apply_crop_preserving_visual_position(layer, 0.0, 0.0, 0.0, 0.0)
+}
+
+fn apply_crop_preserving_visual_position(
+    layer: &mut ObsLayer,
+    new_l: f32,
+    new_t: f32,
+    new_r: f32,
+    new_b: f32,
+) -> bool {
+    if layer.locked || (layer.ratio_locked && layer.kind != LayerKind::Media) {
+        return false;
+    }
+    let src_w = layer.source_width.max(1.0);
+    let src_h = layer.source_height.max(1.0);
+    let old_clipped_w = (src_w - layer.crop_left - layer.crop_right).max(1.0);
+    let old_clipped_h = (src_h - layer.crop_top - layer.crop_bottom).max(1.0);
+    let new_clipped_w = (src_w - new_l - new_r).max(1.0);
+    let new_clipped_h = (src_h - new_t - new_b).max(1.0);
+
+    let scale_x = layer.width / old_clipped_w;
+    let scale_y = layer.height / old_clipped_h;
+    if !scale_x.is_finite() || !scale_y.is_finite() || scale_x <= 0.0 || scale_y <= 0.0 {
+        return false;
+    }
+
+    let dx = if layer.flip_h {
+        (new_r - layer.crop_right) * scale_x
+    } else {
+        (new_l - layer.crop_left) * scale_x
+    };
+    let dy = if layer.flip_v {
+        (new_b - layer.crop_bottom) * scale_y
+    } else {
+        (new_t - layer.crop_top) * scale_y
+    };
+
+    // Preserve fractional canvas coordinates during repeated media crop drags.
+    let coord = |v: f32| {
+        if layer.kind == LayerKind::Media {
+            v
+        } else {
+            v.round()
+        }
+    };
+    let min_dim = layer.kind.min_display_size();
+    layer.x = coord(layer.x + dx);
+    layer.y = coord(layer.y + dy);
+    layer.width = coord(new_clipped_w * scale_x).max(min_dim);
+    layer.height = coord(new_clipped_h * scale_y).max(min_dim);
+    layer.crop_left = new_l;
+    layer.crop_top = new_t;
+    layer.crop_right = new_r;
+    layer.crop_bottom = new_b;
+    true
+}
+
+fn apply_manual_crop_preserving_visual_position(
+    layer: &mut ObsLayer,
+    new_l: f32,
+    new_t: f32,
+    new_r: f32,
+    new_b: f32,
+) -> bool {
+    if layer.locked {
+        return false;
+    }
+    let src_w = layer.source_width.max(1.0);
+    let src_h = layer.source_height.max(1.0);
+    let old_clipped_w = (src_w - layer.crop_left - layer.crop_right).max(1.0);
+    let old_clipped_h = (src_h - layer.crop_top - layer.crop_bottom).max(1.0);
+    let new_clipped_w = (src_w - new_l - new_r).max(1.0);
+    let new_clipped_h = (src_h - new_t - new_b).max(1.0);
+
+    let scale_x = layer.width / old_clipped_w;
+    let scale_y = layer.height / old_clipped_h;
+    if !scale_x.is_finite() || !scale_y.is_finite() || scale_x <= 0.0 || scale_y <= 0.0 {
+        return false;
+    }
+
+    let dx = if layer.flip_h {
+        (new_r - layer.crop_right) * scale_x
+    } else {
+        (new_l - layer.crop_left) * scale_x
+    };
+    let dy = if layer.flip_v {
+        (new_b - layer.crop_bottom) * scale_y
+    } else {
+        (new_t - layer.crop_top) * scale_y
+    };
+
+    let min_dim = layer.kind.min_display_size();
+    layer.x += dx;
+    layer.y += dy;
+    layer.width = (new_clipped_w * scale_x).max(min_dim);
+    layer.height = (new_clipped_h * scale_y).max(min_dim);
+    layer.crop_left = new_l;
+    layer.crop_top = new_t;
+    layer.crop_right = new_r;
+    layer.crop_bottom = new_b;
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LayerKind {
+    Monitor,
+    Game,
+    Window,
+    Camera,
+    MobileCast,
+    Browser,
+    AlertBox,
+    ViewerWishes,
+    Image,
+    Media,
+    Color,
+    Text,
+    ImageSlideshow,
+    NestedScene,
+    Group,
+}
+
+impl LayerKind {
+    pub fn bridge_key(self) -> &'static str {
+        match self {
+            Self::Monitor => "monitor",
+            Self::Game => "game",
+            Self::Window => "window",
+            Self::Camera => "camera",
+            Self::MobileCast => "mobile_cast",
+            Self::Browser => "browser",
+            Self::AlertBox => "alert_box",
+            Self::Image | Self::ViewerWishes => "image",
+            Self::Media => "media",
+            Self::Color => "color",
+            Self::Text => "text",
+            Self::ImageSlideshow => "slideshow",
+            Self::NestedScene => "scene",
+            Self::Group => "group",
+        }
+    }
+
+    pub fn badge(self) -> &'static str {
+        match self {
+            Self::Monitor => "Display",
+            Self::Game => "Game",
+            Self::Window => "Window",
+            Self::Camera => "Camera",
+            Self::MobileCast => "Mobile",
+            Self::Browser => "Browser",
+            Self::AlertBox => "Alert",
+            Self::ViewerWishes => "Wishes",
+            Self::Image => "Image",
+            Self::Media => "Media",
+            Self::Color => "Color",
+            Self::Text => "Text",
+            Self::ImageSlideshow => "Slideshow",
+            Self::NestedScene => "Scene",
+            Self::Group => "Group",
+        }
+    }
+
+    pub fn obs_name(self) -> &'static str {
+        match self {
+            Self::Monitor => "Display Capture",
+            Self::Game => "Game Capture",
+            Self::Window => "Window Capture",
+            Self::Camera => "Camera / Video Capture Device",
+            Self::ViewerWishes => "Viewer Wishes",
+            Self::MobileCast => "Mobile Cast (iOS / Android)",
+            Self::Browser => "Browser",
+            Self::AlertBox => "Alert Box (Follow / Gift / Share)",
+            Self::Image => "Image",
+            Self::Media => "Media Source",
+            Self::Color => "Color Source",
+            Self::Text => "Text (GDI+)",
+            Self::ImageSlideshow => "Image Slide Show",
+            Self::NestedScene => "Scene",
+            Self::Group => "Group",
+        }
+    }
+
+    pub fn is_visual_renderable(self) -> bool {
+        !matches!(self, Self::Group | Self::NestedScene)
+    }
+
+    pub fn supports_crop(self) -> bool {
+        self.is_visual_renderable() && !matches!(self, Self::Color)
+    }
+
+    pub fn min_display_size(self) -> f32 {
+        if self == Self::Browser { 16.0 } else { 32.0 }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextMotion {
+    #[default]
+    Static,
+    ScrollLeft,
+    ScrollRight,
+    Fade,
+    Pulse,
+    Blink,
+    Bounce,
+}
+
+pub const DEFAULT_TEXT_SCROLL_SPEED: f32 = 100.0;
+pub const MIN_TEXT_SCROLL_SPEED: f32 = 20.0;
+pub const MAX_TEXT_SCROLL_SPEED: f32 = 300.0;
+
+fn default_text_scroll_speed() -> f32 {
+    DEFAULT_TEXT_SCROLL_SPEED
+}
+
+impl TextMotion {
+    pub const ALL: [Self; 7] = [
+        Self::Static,
+        Self::ScrollLeft,
+        Self::ScrollRight,
+        Self::Fade,
+        Self::Pulse,
+        Self::Blink,
+        Self::Bounce,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Static => "Static",
+            Self::ScrollLeft => "Scroll left",
+            Self::ScrollRight => "Scroll right",
+            Self::Fade => "Fade",
+            Self::Pulse => "Pulse",
+            Self::Blink => "Blink",
+            Self::Bounce => "Bounce",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VisualFilterKind {
+    ChromaKey,
+    ColorCorrection,
+    Sharpen,
+    RoundedCorners,
+    Border,
+    ApplyLut,
+    BackgroundBlur,
+}
+
+impl VisualFilterKind {
+    pub fn bridge_key(self) -> &'static str {
+        match self {
+            Self::ChromaKey => "chroma_key",
+            Self::ColorCorrection => "color_correction",
+            Self::Sharpen => "sharpen",
+            Self::RoundedCorners => "rounded_corners",
+            Self::Border => "border",
+            Self::ApplyLut => "apply_lut",
+            Self::BackgroundBlur => "background_blur",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ChromaKey => "Chroma Key",
+            Self::ColorCorrection => "Color Correction",
+            Self::Sharpen => "Sharpen",
+            Self::RoundedCorners => "Rounded Corners",
+            Self::Border => "Border",
+            Self::ApplyLut => "Apply LUT",
+            Self::BackgroundBlur => "Background Blur (Camera)",
+        }
+    }
+
+    pub const ALL: [Self; 7] = [
+        Self::ChromaKey,
+        Self::ColorCorrection,
+        Self::Sharpen,
+        Self::RoundedCorners,
+        Self::Border,
+        Self::ApplyLut,
+        Self::BackgroundBlur,
+    ];
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VisualFilterConfig {
+    pub id: String,
+    pub name: String,
+    pub kind: VisualFilterKind,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    // Chroma Key / Border color as [R, G, B, A]
+    #[serde(default = "default_chroma_color")]
+    pub color: [u8; 4],
+    #[serde(default = "default_similarity")]
+    pub similarity: f32,
+    #[serde(default = "default_smoothness")]
+    pub smoothness: f32,
+    #[serde(default = "default_spill")]
+    pub spill: f32,
+    #[serde(default = "default_opacity")]
+    pub opacity: f32,
+    #[serde(default)]
+    pub gamma: f32,
+    #[serde(default)]
+    pub contrast: f32,
+    #[serde(default)]
+    pub brightness: f32,
+    #[serde(default)]
+    pub saturation: f32,
+    #[serde(default)]
+    pub hue_shift: f32,
+    #[serde(default = "default_sharpness")]
+    pub sharpness: f32,
+    #[serde(default = "default_corner_radius")]
+    pub radius: f32,
+    #[serde(default = "default_border_width")]
+    pub border_width: f32,
+    #[serde(default)]
+    pub lut_path: String,
+    #[serde(default = "default_one")]
+    pub lut_amount: f32,
+    #[serde(default = "default_blur_amount")]
+    pub blur_amount: f32,
+}
+
+impl VisualFilterConfig {
+    pub fn new(id: String, kind: VisualFilterKind) -> Self {
+        let color = match kind {
+            VisualFilterKind::Border => [225, 29, 72, 255],
+            _ => [0, 255, 0, 255],
+        };
+        Self {
+            id,
+            name: kind.label().into(),
+            kind,
+            enabled: true,
+            color,
+            similarity: 35.0,
+            smoothness: 8.0,
+            spill: 10.0,
+            opacity: 100.0,
+            gamma: 0.0,
+            contrast: 0.0,
+            brightness: 0.0,
+            saturation: 0.0,
+            hue_shift: 0.0,
+            sharpness: 0.08,
+            radius: 24.0,
+            border_width: 4.0,
+            lut_path: String::new(),
+            lut_amount: 1.0,
+            blur_amount: 18.0,
+        }
+    }
+
+    pub fn to_bridge_json(&self) -> Value {
+        let rgb =
+            ((self.color[0] as u32) << 16) | ((self.color[1] as u32) << 8) | (self.color[2] as u32);
+        json!({
+            "id": self.id,
+            "kind": self.kind.bridge_key(),
+            "enabled": self.enabled,
+            "color": rgb,
+            "similarity": self.similarity,
+            "smoothness": self.smoothness,
+            "spill": self.spill,
+            "opacity": self.opacity,
+            "gamma": self.gamma,
+            "contrast": self.contrast,
+            "brightness": self.brightness,
+            "saturation": self.saturation,
+            "hueShift": self.hue_shift,
+            "sharpness": self.sharpness,
+            "radius": self.radius,
+            "width": self.border_width,
+            "filePath": self.lut_path,
+            "amount": self.lut_amount,
+            "blurAmount": self.blur_amount,
+        })
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewerWish {
+    pub gift: String,
+    pub action: String,
+    #[serde(default)]
+    pub icon: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ObsLayer {
+    pub id: String,
+    pub name: String,
+    pub kind: LayerKind,
+    pub source_key: String,
+    pub payload: Value,
+    pub image_path: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub source_width: f32,
+    pub source_height: f32,
+    pub crop_left: f32,
+    pub crop_top: f32,
+    pub crop_right: f32,
+    pub crop_bottom: f32,
+    pub visible: bool,
+    pub locked: bool,
+    #[serde(default)]
+    pub ratio_locked: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wishes: Vec<ViewerWish>,
+    #[serde(default)]
+    pub wishes_horizontal: bool,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub show_cursor: bool,
+    pub force_winrt: bool,
+    pub forbid_game_inject: bool,
+    pub camera_fps: i32,
+    #[serde(default)]
+    pub filters: Vec<VisualFilterConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+    #[serde(default)]
+    pub group_collapsed: bool,
+    #[serde(default = "default_color_source_rgba")]
+    pub color_rgba: [u8; 4],
+    #[serde(default)]
+    pub text_content: String,
+    #[serde(default = "default_text_font_family")]
+    pub text_font_family: String,
+    #[serde(default = "default_text_font_size")]
+    pub text_font_size: u32,
+    #[serde(default)]
+    pub text_bold: bool,
+    #[serde(default)]
+    pub text_italic: bool,
+    #[serde(default = "default_text_color")]
+    pub text_color: [u8; 4],
+    #[serde(default)]
+    pub text_bg_color: [u8; 4],
+    #[serde(default = "default_true")]
+    pub text_outline: bool,
+    #[serde(default = "default_text_outline_color")]
+    pub text_outline_color: [u8; 4],
+    #[serde(default)]
+    pub text_motion: TextMotion,
+    #[serde(default = "default_text_scroll_speed")]
+    pub text_scroll_speed: f32,
+    #[serde(default)]
+    pub media_path: String,
+    #[serde(default = "default_true")]
+    pub media_loop: bool,
+    #[serde(default = "default_true")]
+    pub media_hard_decode: bool,
+    #[serde(default)]
+    pub media_restart_on_active: bool,
+    #[serde(default = "default_one")]
+    pub media_volume: f32,
+    #[serde(default)]
+    pub media_muted: bool,
+    #[serde(default)]
+    pub slideshow_paths: Vec<String>,
+    #[serde(default = "default_slideshow_interval")]
+    pub slideshow_interval_sec: f32,
+    #[serde(default = "default_true")]
+    pub slideshow_loop: bool,
+    #[serde(default)]
+    pub slideshow_index: usize,
+    #[serde(default)]
+    pub nested_scene_id: String,
+    #[serde(default = "default_true")]
+    pub alert_show_follow: bool,
+    #[serde(default = "default_true")]
+    pub alert_show_gift: bool,
+    #[serde(default = "default_true")]
+    pub alert_show_share: bool,
+    #[serde(default = "default_alert_duration_sec")]
+    pub alert_duration_sec: f32,
+    #[serde(default)]
+    pub alert_light_card: bool,
+    #[serde(default)]
+    pub alert_preview_always: bool,
+}
+
+fn default_alert_duration_sec() -> f32 {
+    5.0
+}
+
+impl Default for ObsLayer {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            kind: LayerKind::Monitor,
+            source_key: String::new(),
+            payload: json!({}),
+            image_path: String::new(),
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            source_width: 1920.0,
+            source_height: 1080.0,
+            crop_left: 0.0,
+            crop_top: 0.0,
+            crop_right: 0.0,
+            crop_bottom: 0.0,
+            visible: true,
+            locked: false,
+            ratio_locked: false,
+            wishes: Vec::new(),
+            wishes_horizontal: false,
+            flip_h: false,
+            flip_v: false,
+            show_cursor: true,
+            force_winrt: true,
+            forbid_game_inject: false,
+            camera_fps: 30,
+            filters: Vec::new(),
+            group_id: None,
+            group_collapsed: false,
+            color_rgba: default_color_source_rgba(),
+            text_content: String::new(),
+            text_font_family: default_text_font_family(),
+            text_font_size: default_text_font_size(),
+            text_bold: false,
+            text_italic: false,
+            text_color: default_text_color(),
+            text_bg_color: [0, 0, 0, 0],
+            text_outline: true,
+            text_outline_color: default_text_outline_color(),
+            text_motion: TextMotion::default(),
+            text_scroll_speed: default_text_scroll_speed(),
+            media_path: String::new(),
+            media_loop: true,
+            media_hard_decode: true,
+            media_restart_on_active: false,
+            media_volume: 1.0,
+            media_muted: false,
+            slideshow_paths: Vec::new(),
+            slideshow_interval_sec: default_slideshow_interval(),
+            slideshow_loop: true,
+            slideshow_index: 0,
+            nested_scene_id: String::new(),
+            alert_show_follow: true,
+            alert_show_gift: true,
+            alert_show_share: true,
+            alert_duration_sec: default_alert_duration_sec(),
+            alert_light_card: false,
+            alert_preview_always: false,
+        }
+    }
+}
+
+pub fn zoom_follow_crop(
+    layer: &ObsLayer,
+    focus_x: f32,
+    focus_y: f32,
+    zoom_factor: f32,
+) -> Option<(f32, f32, f32, f32)> {
+    if !matches!(
+        layer.kind,
+        LayerKind::Monitor | LayerKind::Window | LayerKind::Game
+    ) || !focus_x.is_finite()
+        || !focus_y.is_finite()
+        || !zoom_factor.is_finite()
+    {
+        return None;
+    }
+
+    let source_w = layer.source_width;
+    let source_h = layer.source_height;
+    if !source_w.is_finite() || !source_h.is_finite() || source_w <= 1.0 || source_h <= 1.0 {
+        return None;
+    }
+
+    let left = layer.crop_left.clamp(0.0, source_w - 1.0);
+    let top = layer.crop_top.clamp(0.0, source_h - 1.0);
+    let right = layer
+        .crop_right
+        .clamp(0.0, (source_w - left - 1.0).max(0.0));
+    let bottom = layer
+        .crop_bottom
+        .clamp(0.0, (source_h - top - 1.0).max(0.0));
+    let visible_w = source_w - left - right;
+    let visible_h = source_h - top - bottom;
+    let zoom_factor = zoom_factor.clamp(MIN_ZOOM_FOLLOW_SCALE, MAX_ZOOM_FOLLOW_SCALE);
+    let zoom_w = (visible_w / zoom_factor).max(1.0);
+    let zoom_h = (visible_h / zoom_factor).max(1.0);
+    let focus_x = focus_x.clamp(left, source_w - right);
+    let focus_y = focus_y.clamp(top, source_h - bottom);
+    let zoom_left = (focus_x - zoom_w / 2.0).clamp(left, source_w - right - zoom_w);
+    let zoom_top = (focus_y - zoom_h / 2.0).clamp(top, source_h - bottom - zoom_h);
+
+    Some((
+        zoom_left,
+        zoom_top,
+        source_w - zoom_left - zoom_w,
+        source_h - zoom_top - zoom_h,
+    ))
+}
+
+/// Relative aspect-ratio tolerance within which `Fill` and new-Game auto-fill cover the full
+/// canvas with zero edge cropping instead of slicing off left/right HUD corners.
+/// Maximized 16:9 Windows games lose ~71px to the titlebar + taskbar (`1920x1009` on `1920x1080`
+/// is a 7.04% aspect delta), while genuine aspect mismatches like 16:10 (`10%`), 4:3 (`25%`),
+/// 21:9 (`33%`), and portrait (`216%`) stay above this threshold and use aspect-preserving crop.
+pub const FILL_UNCROPPED_ASPECT_TOLERANCE: f32 = 0.085;
+
+fn is_symmetric_full_canvas_fill_crop(layer: &ObsLayer, canvas_w: f32, canvas_h: f32) -> bool {
+    let cw = canvas_w.max(16.0);
+    let ch = canvas_h.max(16.0);
+    let has_h_crop = layer.crop_left > 0.5 && layer.crop_right > 0.5;
+    let has_v_crop = layer.crop_top > 0.5 && layer.crop_bottom > 0.5;
+    let symmetric_only_one_axis = (has_h_crop
+        && layer.crop_top <= 0.5
+        && layer.crop_bottom <= 0.5
+        && (layer.crop_left - layer.crop_right).abs() <= 2.0)
+        || (has_v_crop
+            && layer.crop_left <= 0.5
+            && layer.crop_right <= 0.5
+            && (layer.crop_top - layer.crop_bottom).abs() <= 2.0);
+    symmetric_only_one_axis
+        && layer.x.abs() <= 2.5
+        && layer.y.abs() <= 2.5
+        && (layer.width - cw).abs() <= 2.5
+        && (layer.height - ch).abs() <= 2.5
+}
+
+impl ObsLayer {
+    pub fn zoom_follow_enabled(&self) -> bool {
+        self.payload["zoomFollow"].as_bool().unwrap_or(false)
+    }
+
+    pub fn zoom_follow_scale(&self) -> f32 {
+        self.payload["zoomFollowScale"]
+            .as_f64()
+            .map(|scale| (scale as f32).clamp(MIN_ZOOM_FOLLOW_SCALE, MAX_ZOOM_FOLLOW_SCALE))
+            .filter(|scale| scale.is_finite())
+            .unwrap_or(DEFAULT_ZOOM_FOLLOW_SCALE)
+    }
+
+    pub fn set_zoom_follow_enabled(&mut self, enabled: bool) {
+        if enabled {
+            if !self.payload.is_object() {
+                self.payload = json!({});
+            }
+            self.payload["zoomFollow"] = json!(true);
+        } else if let Some(payload) = self.payload.as_object_mut() {
+            payload.remove("zoomFollow");
+        }
+    }
+
+    pub fn set_zoom_follow_scale(&mut self, scale: f32) {
+        let scale_tenths = if scale.is_finite() {
+            (scale.clamp(MIN_ZOOM_FOLLOW_SCALE, MAX_ZOOM_FOLLOW_SCALE) * 10.0).round() as u8
+        } else {
+            (DEFAULT_ZOOM_FOLLOW_SCALE * 10.0) as u8
+        };
+        let scale = f64::from(scale_tenths) / 10.0;
+        if (scale - f64::from(DEFAULT_ZOOM_FOLLOW_SCALE)).abs() < 0.05 {
+            if let Some(payload) = self.payload.as_object_mut() {
+                payload.remove("zoomFollowScale");
+            }
+        } else {
+            if !self.payload.is_object() {
+                self.payload = json!({});
+            }
+            self.payload["zoomFollowScale"] = json!(scale);
+        }
+    }
+
+    pub fn to_bridge_json(&self) -> Value {
+        let filters: Vec<Value> = self
+            .filters
+            .iter()
+            .map(VisualFilterConfig::to_bridge_json)
+            .collect();
+        let active_image = if self.kind == LayerKind::Browser {
+            String::new()
+        } else if self.kind == LayerKind::ImageSlideshow
+            && let Some(p) = self
+                .slideshow_paths
+                .get(self.slideshow_index)
+                .or_else(|| self.slideshow_paths.first())
+        {
+            p.clone()
+        } else {
+            self.image_path.clone()
+        };
+        let animated_text = self.kind == LayerKind::Text && self.text_motion != TextMotion::Static;
+        let bridge_kind = if animated_text {
+            "media"
+        } else {
+            self.kind.bridge_key()
+        };
+        let bridge_media_path = if animated_text {
+            active_image.clone()
+        } else {
+            self.media_path.clone()
+        };
+        let mut payload = self.payload.clone();
+        if let Some(payload) = payload.as_object_mut() {
+            payload.remove("zoomFollow");
+            payload.remove("zoomFollowScale");
+        }
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "kind": bridge_kind,
+            "sourceKey": self.source_key,
+            "payload": payload,
+            "zoomFollow": self.zoom_follow_enabled(),
+            "zoomFollowScale": f64::from((self.zoom_follow_scale() * 10.0).round() as u8) / 10.0,
+            "imagePath": active_image,
+            "mediaPath": bridge_media_path,
+            "animatedText": animated_text,
+            "mediaLoop": self.media_loop,
+            "mediaHardDecode": self.media_hard_decode,
+            "mediaRestartOnActive": self.media_restart_on_active,
+            "mediaVolume": self.media_volume,
+            "mediaMuted": self.media_muted,
+            "x": self.x,
+            "y": self.y,
+            "width": self.width,
+            "height": self.height,
+            "sourceWidth": self.source_width,
+            "sourceHeight": self.source_height,
+            "cropLeft": self.crop_left,
+            "cropTop": self.crop_top,
+            "cropRight": self.crop_right,
+            "cropBottom": self.crop_bottom,
+            "visible": self.visible,
+            "locked": self.locked,
+            "ratioLocked": self.ratio_locked,
+            "flipH": self.flip_h,
+            "flipV": self.flip_v,
+            "showCursor": self.show_cursor,
+            "forceWinrt": self.force_winrt,
+            "forbidGameInject": self.forbid_game_inject,
+            "cameraFps": self.camera_fps,
+            "filters": filters,
+        })
+    }
+
+    pub fn crop_edges(&self) -> [f32; 4] {
+        [
+            self.crop_left,
+            self.crop_top,
+            self.crop_right,
+            self.crop_bottom,
+        ]
+    }
+
+    pub fn has_crop(&self) -> bool {
+        self.crop_left > 0.0
+            || self.crop_top > 0.0
+            || self.crop_right > 0.0
+            || self.crop_bottom > 0.0
+    }
+
+    pub fn set_media_crop(&mut self, mut edges: [f32; 4]) -> bool {
+        if !self.kind.supports_crop() || self.locked || !edges.iter().all(|n| n.is_finite()) {
+            return false;
+        }
+        let min_disp = self.kind.min_display_size();
+        let old = self.crop_edges();
+        for (i, src, display) in [
+            (0, self.source_width, self.width),
+            (1, self.source_height, self.height),
+        ] {
+            if src < 1.0 || display <= 0.0 {
+                return false;
+            }
+            let visible = (src - old[i] - old[i + 2]).max(1.0);
+            let limit = (src - (min_disp.min(display) * visible / display).max(1.0)).max(0.0);
+            // Keep the opposite edge fixed even if the pointer crosses it.
+            let (first, second) = if edges[i] == old[i] {
+                (i, i + 2)
+            } else {
+                (i + 2, i)
+            };
+            edges[first] = edges[first].clamp(0.0, limit);
+            edges[second] = edges[second].clamp(0.0, limit - edges[first]);
+        }
+        if edges == old
+            || !apply_manual_crop_preserving_visual_position(
+                self, edges[0], edges[1], edges[2], edges[3],
+            )
+        {
+            return false;
+        }
+        if self.kind == LayerKind::Browser
+            && self.has_crop()
+            && let Some(obj) = self.payload.as_object_mut()
+        {
+            obj.insert("autoFitBounds".into(), json!(false));
+        }
+        true
+    }
+
+    pub fn drag_media_crop(&mut self, handle: DragHandle, delta: Vec2) {
+        use DragHandle::*;
+        let mut edges = self.crop_edges();
+        let dx = delta.x * (self.source_width - edges[0] - edges[2]) / self.width;
+        let dy = delta.y * (self.source_height - edges[1] - edges[3]) / self.height;
+        if matches!(handle, Left | TopLeft | BottomLeft) {
+            edges[if self.flip_h { 2 } else { 0 }] += dx;
+        } else if matches!(handle, Right | TopRight | BottomRight) {
+            edges[if self.flip_h { 0 } else { 2 }] -= dx;
+        }
+        if matches!(handle, Top | TopLeft | TopRight) {
+            edges[if self.flip_v { 3 } else { 1 }] += dy;
+        } else if matches!(handle, Bottom | BottomLeft | BottomRight) {
+            edges[if self.flip_v { 1 } else { 3 }] -= dy;
+        }
+        self.set_media_crop(edges);
+    }
+
+    pub fn allows_drag(&self, handle: DragHandle) -> bool {
+        !self.locked
+            || matches!(
+                handle,
+                DragHandle::Right | DragHandle::Bottom | DragHandle::BottomRight
+            )
+    }
+
+    /// Scale the displayed rectangle, not the native or uncropped source.
+    pub fn resize_by(&mut self, dw: f32, dh: f32, max_size: f32) {
+        let (w, h) = (self.width, self.height);
+        if !dw.is_finite() || !dh.is_finite() || (dw == 0.0 && dh == 0.0) {
+            return;
+        }
+        let min_dim = self.kind.min_display_size();
+        if self.ratio_locked {
+            if w <= 0.0 || h <= 0.0 {
+                return;
+            }
+            let dx = dw / w;
+            let dy = dh / h;
+            let scale = 1.0 + if dx.abs() >= dy.abs() { dx } else { dy };
+            // For extreme ratios the minimum may preclude the numeric field's upper limit.
+            let min = min_dim / w.min(h);
+            let scale = scale.clamp(min, (max_size / w.max(h)).max(min));
+            self.width = w * scale;
+            self.height = h * scale;
+        } else {
+            if dw != 0.0 {
+                self.width = (w + dw).clamp(min_dim, max_size);
+            }
+            if dh != 0.0 {
+                self.height = (h + dh).clamp(min_dim, max_size);
+            }
+        }
+    }
+
+    // Recognize Fit in either orientation, including the letterboxed result of a prior rotation.
+    fn fits_canvas(&self, w: f32, h: f32) -> bool {
+        self.width <= w + 1.0
+            && self.height <= h + 1.0
+            && ((w - self.width) * 0.5 - self.x).abs() <= 1.0
+            && ((h - self.height) * 0.5 - self.y).abs() <= 1.0
+            && ((self.width - w).abs() <= 1.0 || (self.height - h).abs() <= 1.0)
+    }
+
+    fn can_refit_media(&self, w: f32, h: f32) -> bool {
+        self.kind == LayerKind::Media
+            && !self.locked
+            && !self.ratio_locked
+            && !self.has_crop()
+            && self.fits_canvas(w, h)
+    }
+
+    fn reframe_canvas(&mut self, old_w: f32, old_h: f32, w: f32, h: f32) {
+        // Group members have canvas coordinates of their own. Leave deliberately
+        // off-stage sources and non-rendered group/nested scene headers alone.
+        if !self.kind.is_visual_renderable()
+            || self.x >= old_w
+            || self.y >= old_h
+            || self.x + self.width <= 0.0
+            || self.y + self.height <= 0.0
+            || self.width <= 0.0
+            || self.height <= 0.0
+        {
+            return;
+        }
+
+        let fitted = self.fits_canvas(old_w, old_h);
+        if fitted && !self.has_crop() && !self.ratio_locked {
+            if self.kind == LayerKind::Color {
+                (self.x, self.y, self.width, self.height) = (0.0, 0.0, w, h);
+                return;
+            }
+            if !self.locked && self.source_width > 0.0 && self.source_height > 0.0 {
+                self.fit_to_canvas(w, h);
+                return;
+            }
+        }
+
+        // Locks prevent user transforms, not a change of coordinate space. Keep
+        // the displayed aspect and crop, and never enlarge custom placements.
+        let moved_off = self.x >= w || self.y >= h;
+        if fitted || (w < old_w && self.width > w) || (h < old_h && self.height > h) {
+            let scale = (w / self.width).min(h / self.height);
+            self.width *= scale;
+            self.height *= scale;
+            // Scale any intentional overhang with its source. Keeping the old
+            // negative offset could push the smaller box entirely off-stage.
+            if self.x < 0.0 {
+                self.x *= scale;
+            }
+            if self.y < 0.0 {
+                self.y *= scale;
+            }
+        }
+        if fitted || moved_off {
+            self.x = ((w - self.width) * 0.5).round();
+            self.y = ((h - self.height) * 0.5).round();
+        } else {
+            if w < old_w {
+                self.x = self.x.min((w - self.width).max(0.0));
+            }
+            if h < old_h {
+                self.y = self.y.min((h - self.height).max(0.0));
+            }
+        }
+    }
+
+    pub fn fit_to_canvas(&mut self, canvas_w: f32, canvas_h: f32) {
+        if self.locked {
+            return;
+        }
+        if self.ratio_locked {
+            if self.width > 0.0 && self.height > 0.0 {
+                let scale = (canvas_w / self.width).min(canvas_h / self.height);
+                self.width *= scale;
+                self.height *= scale;
+                self.center_on_canvas(canvas_w, canvas_h);
+            }
+            return;
+        }
+        if is_symmetric_full_canvas_fill_crop(self, canvas_w, canvas_h) {
+            self.crop_left = 0.0;
+            self.crop_top = 0.0;
+            self.crop_right = 0.0;
+            self.crop_bottom = 0.0;
+        }
+        let eff_w = (self.source_width - self.crop_left - self.crop_right).max(16.0);
+        let eff_h = (self.source_height - self.crop_top - self.crop_bottom).max(16.0);
+        let scale = (canvas_w / eff_w).min(canvas_h / eff_h);
+        self.width = (eff_w * scale).round();
+        self.height = (eff_h * scale).round();
+        self.x = ((canvas_w - self.width) * 0.5).round();
+        self.y = ((canvas_h - self.height) * 0.5).round();
+    }
+
+    pub fn fill_to_canvas(&mut self, canvas_w: f32, canvas_h: f32) {
+        if self.locked || self.ratio_locked {
+            return;
+        }
+        let src_w = self.source_width.max(16.0);
+        let src_h = self.source_height.max(16.0);
+        let cw = canvas_w.max(16.0);
+        let ch = canvas_h.max(16.0);
+        let src_aspect = src_w / src_h;
+        let canvas_aspect = cw / ch;
+
+        self.x = 0.0;
+        self.y = 0.0;
+        self.width = cw;
+        self.height = ch;
+        self.crop_left = 0.0;
+        self.crop_right = 0.0;
+        self.crop_top = 0.0;
+        self.crop_bottom = 0.0;
+
+        let rel_aspect_diff = (src_aspect - canvas_aspect).abs() / canvas_aspect;
+        if rel_aspect_diff > FILL_UNCROPPED_ASPECT_TOLERANCE + 1e-6 {
+            if src_aspect > canvas_aspect {
+                let vis_w = (src_h * canvas_aspect).clamp(16.0, src_w);
+                let crop_each = ((src_w - vis_w) * 0.5).max(0.0);
+                self.crop_left = crop_each;
+                self.crop_right = crop_each;
+            } else {
+                let vis_h = (src_w / canvas_aspect).clamp(16.0, src_h);
+                let crop_each = ((src_h - vis_h) * 0.5).max(0.0);
+                self.crop_top = crop_each;
+                self.crop_bottom = crop_each;
+            }
+        }
+    }
+
+    /// Clears stale symmetric `Fill` crops saved by older builds on maximized 16:9 games/windows
+    /// (e.g. `1920x1009` on `1920x1080` with `crop_left/right ~= 63px`) so all HUD corners show.
+    pub fn heal_stale_maximized_fill_crop(&mut self, canvas_w: f32, canvas_h: f32) -> bool {
+        if !matches!(self.kind, LayerKind::Game | LayerKind::Window) {
+            return false;
+        }
+        if !is_symmetric_full_canvas_fill_crop(self, canvas_w, canvas_h) {
+            return false;
+        }
+        let src_w = self.source_width.max(16.0);
+        let src_h = self.source_height.max(16.0);
+        let cw = canvas_w.max(16.0);
+        let ch = canvas_h.max(16.0);
+        let src_aspect = src_w / src_h;
+        let canvas_aspect = cw / ch;
+        let rel_aspect_diff = (src_aspect - canvas_aspect).abs() / canvas_aspect;
+        if rel_aspect_diff <= FILL_UNCROPPED_ASPECT_TOLERANCE + 1e-6 {
+            self.crop_left = 0.0;
+            self.crop_top = 0.0;
+            self.crop_right = 0.0;
+            self.crop_bottom = 0.0;
+            return true;
+        }
+        false
+    }
+
+    pub fn apply_default_framing(&mut self, canvas_w: f32, canvas_h: f32) {
+        if self.locked || self.ratio_locked {
+            return;
+        }
+        self.crop_left = 0.0;
+        self.crop_top = 0.0;
+        self.crop_right = 0.0;
+        self.crop_bottom = 0.0;
+        if self.kind == LayerKind::Game
+            && should_fill_new_game_layer(self.source_width, self.source_height, canvas_w, canvas_h)
+        {
+            self.fill_to_canvas(canvas_w, canvas_h);
+        } else {
+            self.fit_to_canvas(canvas_w, canvas_h);
+        }
+    }
+
+    pub fn stretch_to_canvas(&mut self, canvas_w: f32, canvas_h: f32) {
+        if self.locked || self.ratio_locked {
+            return;
+        }
+        self.crop_left = 0.0;
+        self.crop_top = 0.0;
+        self.crop_right = 0.0;
+        self.crop_bottom = 0.0;
+        self.x = 0.0;
+        self.y = 0.0;
+        self.width = canvas_w;
+        self.height = canvas_h;
+    }
+
+    pub fn center_on_canvas(&mut self, canvas_w: f32, canvas_h: f32) {
+        if self.locked {
+            return;
+        }
+        self.x = ((canvas_w - self.width) * 0.5).round();
+        self.y = ((canvas_h - self.height) * 0.5).round();
+    }
+
+    pub fn reset_crop_and_transform(&mut self, canvas_w: f32, canvas_h: f32) {
+        if self.locked || self.ratio_locked {
+            return;
+        }
+        self.crop_left = 0.0;
+        self.crop_top = 0.0;
+        self.crop_right = 0.0;
+        self.crop_bottom = 0.0;
+        self.flip_h = false;
+        self.flip_v = false;
+        self.fit_to_canvas(canvas_w, canvas_h);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ObsScene {
+    pub id: String,
+    pub name: String,
+    // Ordered bottom-to-top (index 0 = background, last = top-most overlay)
+    pub layers: Vec<ObsLayer>,
+}
+
+/// Keeps grouped children contiguous immediately below their parent `LayerKind::Group` in
+/// bottom-to-top `layers` order (so in the reversed top-to-bottom Sources dock every child row
+/// renders directly beneath its folder row), while clearing orphaned or circular `group_id`s.
+pub fn normalize_group_layer_positions(layers: &mut Vec<ObsLayer>) {
+    let valid_groups: std::collections::HashSet<String> = layers
+        .iter()
+        .filter(|l| l.kind == LayerKind::Group)
+        .map(|l| l.id.clone())
+        .collect();
+
+    for l in layers.iter_mut() {
+        if l.kind == LayerKind::Group {
+            l.group_id = None;
+        } else if let Some(gid) = l.group_id.as_deref()
+            && !valid_groups.contains(gid)
+        {
+            l.group_id = None;
+        }
+    }
+
+    if valid_groups.is_empty() {
+        return;
+    }
+
+    let mut children_by_group: std::collections::HashMap<String, Vec<ObsLayer>> =
+        std::collections::HashMap::new();
+    let mut top_level: Vec<ObsLayer> = Vec::with_capacity(layers.len());
+
+    for l in layers.drain(..) {
+        if let Some(gid) = l.group_id.clone() {
+            children_by_group.entry(gid).or_default().push(l);
+        } else {
+            top_level.push(l);
+        }
+    }
+
+    for item in top_level {
+        if item.kind == LayerKind::Group
+            && let Some(mut kids) = children_by_group.remove(&item.id)
+        {
+            layers.append(&mut kids);
+        }
+        layers.push(item);
+    }
+}
+
+pub fn can_move_layer_up(layers: &[ObsLayer], pos: usize) -> bool {
+    let Some(layer) = layers.get(pos) else {
+        return false;
+    };
+    if layer.group_id.is_some() {
+        return pos + 1 < layers.len();
+    }
+    layers[pos + 1..].iter().any(|l| l.group_id.is_none())
+}
+
+pub fn can_move_layer_down(layers: &[ObsLayer], pos: usize) -> bool {
+    let Some(layer) = layers.get(pos) else {
+        return false;
+    };
+    if layer.group_id.is_some() {
+        return true;
+    }
+    layers[..pos].iter().any(|l| l.group_id.is_none())
+}
+
+pub fn move_layer_up(layers: &mut Vec<ObsLayer>, pos: usize) -> bool {
+    if pos >= layers.len() {
+        return false;
+    }
+    let before = layers.clone();
+    if let Some(gid) = layers[pos].group_id.clone() {
+        if pos + 1 < layers.len() && layers[pos + 1].group_id.as_deref() == Some(gid.as_str()) {
+            move_item(layers, pos, pos + 1);
+        } else if let Some(grp_pos) = layers
+            .iter()
+            .position(|l| l.kind == LayerKind::Group && l.id == gid)
+        {
+            layers[pos].group_id = None;
+            move_item(layers, pos, grp_pos);
+        }
+    } else if let Some(rel) = layers[pos + 1..].iter().position(|l| l.group_id.is_none()) {
+        let next_top = pos + 1 + rel;
+        move_item(layers, pos, next_top);
+    }
+    normalize_group_layer_positions(layers);
+    *layers != before
+}
+
+pub fn move_layer_down(layers: &mut Vec<ObsLayer>, pos: usize) -> bool {
+    if pos >= layers.len() {
+        return false;
+    }
+    let before = layers.clone();
+    if let Some(gid) = layers[pos].group_id.clone() {
+        if pos > 0 && layers[pos - 1].group_id.as_deref() == Some(gid.as_str()) {
+            move_item(layers, pos, pos - 1);
+        } else {
+            layers[pos].group_id = None;
+        }
+    } else if let Some(prev_top) = layers[..pos].iter().rposition(|l| l.group_id.is_none()) {
+        move_item(layers, pos, prev_top);
+    }
+    normalize_group_layer_positions(layers);
+    *layers != before
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceTreeRow {
+    pub id: String,
+    pub kind: LayerKind,
+    pub group_id: Option<String>,
+    pub group_collapsed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceTreeDrop {
+    IntoGroup(String),
+    AtSlot {
+        slot: usize,
+        group_id: Option<String>,
+    },
+}
+
+pub fn apply_source_tree_drop(
+    layers: &mut Vec<ObsLayer>,
+    visible_rows: &[SourceTreeRow],
+    drag_id: &str,
+    drop: SourceTreeDrop,
+) -> bool {
+    let Some(from) = layers.iter().position(|l| l.id == drag_id) else {
+        return false;
+    };
+    let before = layers.clone();
+    match drop {
+        SourceTreeDrop::IntoGroup(target_gid) => {
+            if layers[from].kind == LayerKind::Group
+                || drag_id == target_gid
+                || !layers
+                    .iter()
+                    .any(|l| l.id == target_gid && l.kind == LayerKind::Group)
+            {
+                return false;
+            }
+            if let Some(g) = layers
+                .iter_mut()
+                .find(|l| l.id == target_gid && l.kind == LayerKind::Group)
+            {
+                g.group_collapsed = false;
+            }
+            let mut moved = layers.remove(from);
+            moved.group_id = Some(target_gid.clone());
+            if let Some(grp_pos) = layers
+                .iter()
+                .position(|l| l.id == target_gid && l.kind == LayerKind::Group)
+            {
+                layers.insert(grp_pos, moved);
+            } else {
+                layers.push(moved);
+            }
+        }
+        SourceTreeDrop::AtSlot { slot, mut group_id } => {
+            if layers[from].kind == LayerKind::Group {
+                group_id = None;
+            } else if let Some(ref gid) = group_id {
+                if let Some(g) = layers
+                    .iter_mut()
+                    .find(|l| l.id == *gid && l.kind == LayerKind::Group)
+                {
+                    g.group_collapsed = false;
+                } else {
+                    group_id = None;
+                }
+            }
+            let mut moved = layers.remove(from);
+            moved.group_id = group_id.clone();
+            let tail = &visible_rows[slot.min(visible_rows.len())..];
+            if let Some(ref gid) = group_id {
+                if let Some(sib) = tail
+                    .iter()
+                    .find(|r| r.id != drag_id && r.group_id.as_deref() == Some(gid.as_str()))
+                    && let Some(anchor_pos) = layers.iter().position(|l| l.id == sib.id)
+                {
+                    layers.insert(anchor_pos + 1, moved);
+                } else if let Some(bottom_pos) = layers
+                    .iter()
+                    .position(|l| l.id == *gid || l.group_id.as_deref() == Some(gid.as_str()))
+                {
+                    layers.insert(bottom_pos, moved);
+                } else {
+                    layers.insert(0, moved);
+                }
+            } else if let Some(top_row) = tail
+                .iter()
+                .find(|r| r.id != drag_id && r.group_id.is_none())
+                && let Some(anchor_pos) = layers.iter().position(|l| l.id == top_row.id)
+            {
+                layers.insert(anchor_pos + 1, moved);
+            } else {
+                layers.insert(0, moved);
+            }
+        }
+    }
+    normalize_group_layer_positions(layers);
+    *layers != before
+}
+
+impl ObsScene {
+    pub(crate) fn resize_canvas(&mut self, old_size: (i32, i32), size: (i32, i32)) {
+        // A resolution change with the same aspect ratio only changes canvas units.
+        // Keep crop and native source dimensions in source pixels.
+        if old_size.0 > 0
+            && old_size.1 > 0
+            && size.0 > 0
+            && size.1 > 0
+            && i64::from(old_size.0) * i64::from(size.1)
+                == i64::from(old_size.1) * i64::from(size.0)
+        {
+            let scale = f64::from(size.0) / f64::from(old_size.0);
+            for layer in &mut self.layers {
+                if layer.kind.is_visual_renderable() {
+                    for value in [
+                        &mut layer.x,
+                        &mut layer.y,
+                        &mut layer.width,
+                        &mut layer.height,
+                    ] {
+                        *value = (f64::from(*value) * scale) as f32;
+                    }
+                }
+            }
+            return;
+        }
+        for layer in &mut self.layers {
+            layer.reframe_canvas(
+                old_size.0 as f32,
+                old_size.1 as f32,
+                size.0 as f32,
+                size.1 as f32,
+            );
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SyncedLayerInfo {
+    pub id: String,
+    pub preview_hwnd: Option<u64>,
+    pub source_width: f32,
+    pub source_height: f32,
+    pub method: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SceneTransitionKind {
+    Cut,
+    #[default]
+    Fade,
+    Slide,
+    Swipe,
+    FadeToColor,
+}
+
+impl SceneTransitionKind {
+    pub fn bridge_key(self) -> &'static str {
+        match self {
+            Self::Cut => "cut",
+            Self::Fade => "fade",
+            Self::Slide => "slide",
+            Self::Swipe => "swipe",
+            Self::FadeToColor => "fade_to_color",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cut => "Cut",
+            Self::Fade => "Fade",
+            Self::Slide => "Slide",
+            Self::Swipe => "Swipe",
+            Self::FadeToColor => "Fade to Color",
+        }
+    }
+
+    pub const ALL: [Self; 5] = [
+        Self::Cut,
+        Self::Fade,
+        Self::Slide,
+        Self::Swipe,
+        Self::FadeToColor,
+    ];
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SceneTransitionConfig {
+    #[serde(default)]
+    pub kind: SceneTransitionKind,
+    #[serde(default = "default_transition_ms")]
+    pub duration_ms: u32,
+    #[serde(default)]
+    pub direction: i32,
+    #[serde(default)]
+    pub color: [u8; 4],
+}
+
+fn default_transition_ms() -> u32 {
+    300
+}
+
+impl Default for SceneTransitionConfig {
+    fn default() -> Self {
+        Self {
+            kind: SceneTransitionKind::Fade,
+            duration_ms: 300,
+            direction: 0,
+            color: [0, 0, 0, 255],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TransitionLayerDraw {
+    pub rect: Rect,
+    pub uv: Rect,
+    pub alpha: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TransitionComposite {
+    pub from: Option<TransitionLayerDraw>,
+    pub to: Option<TransitionLayerDraw>,
+    pub overlay_color: Option<([u8; 3], f32)>,
+}
+
+/// Smooth ease-in-out sine matching MediaSDK's `TRANSITION_PROGRESS_FUNCTION_EASE_IN_OUT_SINE`.
+pub fn ease_in_out_sine(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0);
+    0.5 * (1.0 - (std::f32::consts::PI * x).cos())
+}
+
+/// Computes pure frame-by-frame compositing geometry for OBS-style scene transitions.
+pub fn compute_transition_composite(
+    stage: Rect,
+    kind: SceneTransitionKind,
+    direction: i32,
+    color: [u8; 4],
+    raw_progress: f32,
+) -> TransitionComposite {
+    let full_uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    let full = |alpha: f32| TransitionLayerDraw {
+        rect: stage,
+        uv: full_uv,
+        alpha,
+    };
+    let raw = raw_progress.clamp(0.0, 1.0);
+    if raw >= 1.0 || kind == SceneTransitionKind::Cut {
+        return TransitionComposite {
+            from: None,
+            to: Some(full(1.0)),
+            overlay_color: None,
+        };
+    }
+
+    match kind {
+        SceneTransitionKind::Cut => TransitionComposite {
+            from: None,
+            to: Some(full(1.0)),
+            overlay_color: None,
+        },
+        SceneTransitionKind::Fade => {
+            let p = ease_in_out_sine(raw);
+            TransitionComposite {
+                from: Some(full(1.0)),
+                to: Some(full(p)),
+                overlay_color: None,
+            }
+        }
+        SceneTransitionKind::FadeToColor => {
+            let rgb = [color[0], color[1], color[2]];
+            if raw < 0.5 {
+                let k = ease_in_out_sine(raw * 2.0);
+                TransitionComposite {
+                    from: Some(full(1.0)),
+                    to: None,
+                    overlay_color: Some((rgb, k)),
+                }
+            } else {
+                let k = ease_in_out_sine((raw - 0.5) * 2.0);
+                TransitionComposite {
+                    from: None,
+                    to: Some(full(1.0)),
+                    overlay_color: Some((rgb, 1.0 - k)),
+                }
+            }
+        }
+        SceneTransitionKind::Slide => {
+            let p = ease_in_out_sine(raw);
+            let w = stage.width();
+            let h = stage.height();
+            let (dx, dy) = match direction {
+                1 => (w, 0.0),  // Right
+                2 => (0.0, -h), // Up
+                3 => (0.0, h),  // Down
+                _ => (-w, 0.0), // Left
+            };
+            TransitionComposite {
+                from: Some(TransitionLayerDraw {
+                    rect: stage.translate(Vec2::new(dx * p, dy * p)),
+                    uv: full_uv,
+                    alpha: 1.0,
+                }),
+                to: Some(TransitionLayerDraw {
+                    rect: stage.translate(Vec2::new(dx * (p - 1.0), dy * (p - 1.0))),
+                    uv: full_uv,
+                    alpha: 1.0,
+                }),
+                overlay_color: None,
+            }
+        }
+        SceneTransitionKind::Swipe => {
+            let p = ease_in_out_sine(raw);
+            let w = stage.width();
+            let h = stage.height();
+            let to = if p > 0.0005 {
+                let (rect, uv) = match direction {
+                    1 => (
+                        // Right: reveal left -> right
+                        Rect::from_min_max(stage.min, Pos2::new(stage.min.x + w * p, stage.max.y)),
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(p, 1.0)),
+                    ),
+                    2 => (
+                        // Up: reveal bottom -> top
+                        Rect::from_min_max(Pos2::new(stage.min.x, stage.max.y - h * p), stage.max),
+                        Rect::from_min_max(Pos2::new(0.0, 1.0 - p), Pos2::new(1.0, 1.0)),
+                    ),
+                    3 => (
+                        // Down: reveal top -> bottom
+                        Rect::from_min_max(stage.min, Pos2::new(stage.max.x, stage.min.y + h * p)),
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, p)),
+                    ),
+                    _ => (
+                        // Left: reveal right -> left
+                        Rect::from_min_max(Pos2::new(stage.max.x - w * p, stage.min.y), stage.max),
+                        Rect::from_min_max(Pos2::new(1.0 - p, 0.0), Pos2::new(1.0, 1.0)),
+                    ),
+                };
+                Some(TransitionLayerDraw {
+                    rect,
+                    uv,
+                    alpha: 1.0,
+                })
+            } else {
+                None
+            };
+            TransitionComposite {
+                from: Some(full(1.0)),
+                to,
+                overlay_color: None,
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CanvasZoomMode {
+    ScaleToWindow,
+    Manual(f32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragHandle {
+    MoveInside,
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+pub fn compute_stage_rect(viewport: Rect, canvas_w: f32, canvas_h: f32) -> Rect {
+    let pad = 14.0_f32;
+    let avail_w = (viewport.width() - pad * 2.0).max(64.0);
+    let avail_h = (viewport.height() - pad * 2.0).max(64.0);
+    let scale = (avail_w / canvas_w.max(1.0)).min(avail_h / canvas_h.max(1.0));
+    let stage_w = canvas_w * scale;
+    let stage_h = canvas_h * scale;
+    let center = viewport.center();
+    Rect::from_center_size(center, Vec2::new(stage_w, stage_h))
+}
+
+fn valid_pixel_scale(pixels_per_point: f32) -> f32 {
+    if pixels_per_point.is_finite() && pixels_per_point > 0.0 {
+        pixels_per_point
+    } else {
+        1.0
+    }
+}
+
+pub fn snap_rect_to_physical_pixels(rect: Rect, pixels_per_point: f32) -> (Rect, (u32, u32)) {
+    let ppp = valid_pixel_scale(pixels_per_point);
+    // Rounding both edges independently adds a pixel when a panned stage
+    // straddles zero and the edges land on opposite half pixels.
+    let origin = (rect.min * ppp).round();
+    let size = (rect.size() * ppp).round().max(Vec2::splat(1.0));
+    let snapped = Rect::from_min_max(origin / ppp, (origin + size) / ppp);
+    (snapped, (size.x as u32, size.y as u32))
+}
+
+#[cfg(test)]
+pub fn compute_physical_stage_rect(
+    viewport: Rect,
+    canvas_w: f32,
+    canvas_h: f32,
+    pixels_per_point: f32,
+) -> (Rect, (u32, u32)) {
+    let raw = compute_stage_rect(viewport, canvas_w, canvas_h);
+    snap_rect_to_physical_pixels(raw, pixels_per_point)
+}
+
+pub fn compute_zoomed_stage_rect(
+    viewport: Rect,
+    canvas_w: f32,
+    canvas_h: f32,
+    zoom: CanvasZoomMode,
+    pan: Vec2,
+    pixels_per_point: f32,
+) -> (Rect, (u32, u32), f32) {
+    let cw = canvas_w.max(1.0);
+    let ch = canvas_h.max(1.0);
+    // Zoom is a ratio of physical pixels, not egui points. At 125% Windows
+    // scaling, 100% must still map each canvas pixel to one display pixel.
+    let ppp = valid_pixel_scale(pixels_per_point);
+    let (raw, scale) = match zoom {
+        CanvasZoomMode::ScaleToWindow => {
+            let r = compute_stage_rect(viewport, cw, ch);
+            let s = (r.width() * ppp / cw).clamp(0.05, 4.0);
+            (r, s)
+        }
+        CanvasZoomMode::Manual(z) => {
+            let s = if z.is_finite() {
+                z.clamp(0.15, 3.0)
+            } else {
+                1.0
+            };
+            let stage_w = cw * s / ppp;
+            let stage_h = ch * s / ppp;
+            let center = viewport.center() + pan;
+            (
+                Rect::from_center_size(center, Vec2::new(stage_w, stage_h)),
+                s,
+            )
+        }
+    };
+    let (snapped, phys) = snap_rect_to_physical_pixels(raw, pixels_per_point);
+    (snapped, phys, scale)
+}
+
+/// Flattens a scene's layers for rendering and MediaSDK sync:
+/// expands NestedScene references (cycle-safe, max depth 4), applies parent Group visibility
+/// and lock flags onto member layers, and omits non-renderable Group headers.
+pub fn flatten_scene_layers(scenes: &[ObsScene], scene_idx: usize) -> Vec<ObsLayer> {
+    fn visit(
+        scenes: &[ObsScene],
+        scene_idx: usize,
+        parent_visible: bool,
+        id_prefix: &str,
+        visited: &mut HashSet<String>,
+        depth: usize,
+        out: &mut Vec<ObsLayer>,
+    ) {
+        if depth > 4 {
+            return;
+        }
+        let Some(scene) = scenes.get(scene_idx) else {
+            return;
+        };
+        if !visited.insert(scene.id.clone()) {
+            return;
+        }
+        let mut group_visibility: std::collections::HashMap<&str, bool> =
+            std::collections::HashMap::new();
+        for layer in &scene.layers {
+            if layer.kind == LayerKind::Group {
+                group_visibility.insert(layer.id.as_str(), layer.visible);
+            }
+        }
+        for layer in &scene.layers {
+            if layer.kind == LayerKind::Group {
+                continue;
+            }
+            let group_vis = layer
+                .group_id
+                .as_deref()
+                .and_then(|gid| group_visibility.get(gid).copied())
+                .unwrap_or(true);
+            let effective_vis = parent_visible && group_vis && layer.visible;
+            if layer.kind == LayerKind::NestedScene {
+                if let Some(target_idx) = scenes.iter().position(|s| s.id == layer.nested_scene_id)
+                {
+                    let nested_prefix = if id_prefix.is_empty() {
+                        format!("{}_", layer.id)
+                    } else {
+                        format!("{id_prefix}{}_", layer.id)
+                    };
+                    visit(
+                        scenes,
+                        target_idx,
+                        effective_vis,
+                        &nested_prefix,
+                        visited,
+                        depth + 1,
+                        out,
+                    );
+                }
+                continue;
+            }
+            let mut resolved = layer.clone();
+            if !id_prefix.is_empty() {
+                resolved.id = format!("{id_prefix}{}", resolved.id);
+            }
+            resolved.visible = effective_vis;
+            if resolved.kind == LayerKind::ImageSlideshow
+                && let Some(p) = resolved
+                    .slideshow_paths
+                    .get(resolved.slideshow_index)
+                    .or_else(|| resolved.slideshow_paths.first())
+            {
+                resolved.image_path = p.clone();
+            }
+            out.push(resolved);
+        }
+        visited.remove(&scene.id);
+    }
+
+    let mut out = Vec::new();
+    let mut visited = HashSet::new();
+    visit(scenes, scene_idx, true, "", &mut visited, 0, &mut out);
+    out
+}
+
+pub fn canvas_to_screen_rect(
+    stage_rect: Rect,
+    canvas_w: f32,
+    canvas_h: f32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+) -> Rect {
+    let sx = stage_rect.width() / canvas_w.max(1.0);
+    let sy = stage_rect.height() / canvas_h.max(1.0);
+    let min = Pos2::new(stage_rect.min.x + x * sx, stage_rect.min.y + y * sy);
+    let max = Pos2::new(min.x + w * sx, min.y + h * sy);
+    Rect::from_min_max(min, max)
+}
+
+pub fn handle_positions(layer_screen_rect: Rect) -> [(DragHandle, Pos2); 8] {
+    let r = layer_screen_rect;
+    let cx = r.center().x;
+    let cy = r.center().y;
+    [
+        (DragHandle::TopLeft, r.left_top()),
+        (DragHandle::Top, Pos2::new(cx, r.top())),
+        (DragHandle::TopRight, r.right_top()),
+        (DragHandle::Left, Pos2::new(r.left(), cy)),
+        (DragHandle::Right, Pos2::new(r.right(), cy)),
+        (DragHandle::BottomLeft, r.left_bottom()),
+        (DragHandle::Bottom, Pos2::new(cx, r.bottom())),
+        (DragHandle::BottomRight, r.right_bottom()),
+    ]
+}
+
+pub fn hit_test_handles(layer_screen_rect: Rect, pos: Pos2, radius: f32) -> Option<DragHandle> {
+    for (h, p) in handle_positions(layer_screen_rect) {
+        if p.distance(pos) <= radius {
+            return Some(h);
+        }
+    }
+    if layer_screen_rect.contains(pos) {
+        return Some(DragHandle::MoveInside);
+    }
+    None
+}
+
+pub fn apply_handle_drag(
+    layer: &mut ObsLayer,
+    handle: DragHandle,
+    delta_canvas: Vec2,
+    canvas_w: f32,
+    canvas_h: f32,
+    snap_threshold: f32,
+) {
+    use DragHandle::*;
+    if !layer.allows_drag(handle) {
+        return;
+    }
+    if handle == MoveInside {
+        layer.x += delta_canvas.x;
+        layer.y += delta_canvas.y;
+        snap_layer_to_guides(layer, canvas_w, canvas_h, snap_threshold);
+        return;
+    }
+    let left = matches!(handle, Left | TopLeft | BottomLeft);
+    let top = matches!(handle, Top | TopLeft | TopRight);
+    let dw = match handle {
+        Top | Bottom => 0.0,
+        _ if left => -delta_canvas.x,
+        _ => delta_canvas.x,
+    };
+    let dh = match handle {
+        Left | Right => 0.0,
+        _ if top => -delta_canvas.y,
+        _ => delta_canvas.y,
+    };
+    let (w, h) = (layer.width, layer.height);
+    layer.resize_by(dw, dh, f32::MAX);
+    if left {
+        layer.x += w - layer.width;
+    }
+    if top {
+        layer.y += h - layer.height;
+    }
+}
+
+/// Canvas-space guide lines a layer snapped to: `x` is a vertical line, `y` a horizontal one.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SnapGuides {
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+}
+
+pub fn snap_layer_to_guides(
+    layer: &mut ObsLayer,
+    canvas_w: f32,
+    canvas_h: f32,
+    threshold: f32,
+) -> SnapGuides {
+    let mut guides = SnapGuides::default();
+    if layer.locked || threshold <= 0.0 {
+        return guides;
+    }
+    if layer.x.abs() <= threshold {
+        layer.x = 0.0;
+        guides.x = Some(0.0);
+    } else if (layer.x + layer.width - canvas_w).abs() <= threshold {
+        layer.x = canvas_w - layer.width;
+        guides.x = Some(canvas_w);
+    } else if ((layer.x + layer.width * 0.5) - canvas_w * 0.5).abs() <= threshold {
+        layer.x = (canvas_w - layer.width) * 0.5;
+        guides.x = Some(canvas_w * 0.5);
+    }
+
+    if layer.y.abs() <= threshold {
+        layer.y = 0.0;
+        guides.y = Some(0.0);
+    } else if (layer.y + layer.height - canvas_h).abs() <= threshold {
+        layer.y = canvas_h - layer.height;
+        guides.y = Some(canvas_h);
+    } else if ((layer.y + layer.height * 0.5) - canvas_h * 0.5).abs() <= threshold {
+        layer.y = (canvas_h - layer.height) * 0.5;
+        guides.y = Some(canvas_h * 0.5);
+    }
+    guides
+}
+
+/// OBS-style canvas handle resize rule: proportional by default, free stretch while `Shift` is held.
+pub fn canvas_resize_preserves_aspect(shift_held: bool) -> bool {
+    !shift_held
+}
+
+/// One drag frame. `raw` accumulates the unsnapped geometry so slow drags can leave a snap
+/// line; `target` receives the raw geometry and is then snapped when moving.
+pub fn apply_drag_step(
+    raw: &mut ObsLayer,
+    target: &mut ObsLayer,
+    handle: DragHandle,
+    delta_canvas: Vec2,
+    canvas: Vec2,
+    snap_threshold: f32,
+    preserve_aspect: bool,
+) -> SnapGuides {
+    let (canvas_w, canvas_h) = (canvas.x, canvas.y);
+    if !target.allows_drag(handle) {
+        return SnapGuides::default();
+    }
+    raw.locked = target.locked;
+    // Only the scratch layer carries the canvas aspect constraint so Shift+Drag can stretch
+    // freely without mutating the persistent `target.ratio_locked` setting.
+    raw.ratio_locked = preserve_aspect;
+    apply_handle_drag(raw, handle, delta_canvas, canvas_w, canvas_h, 0.0);
+    if !target.locked {
+        target.x = raw.x;
+        target.y = raw.y;
+    }
+    target.width = raw.width;
+    target.height = raw.height;
+    if handle == DragHandle::MoveInside {
+        snap_layer_to_guides(target, canvas_w, canvas_h, snap_threshold)
+    } else {
+        SnapGuides::default()
+    }
+}
+
+pub fn nudge_layer(layer: &mut ObsLayer, dir_x: i32, dir_y: i32, fast: bool) {
+    if layer.locked {
+        return;
+    }
+    let step = if fast { 10.0 } else { 1.0 };
+    layer.x += dir_x.signum() as f32 * step;
+    layer.y += dir_y.signum() as f32 * step;
+}
+
+pub fn duplicate_layer(src: &ObsLayer, new_id: String) -> ObsLayer {
+    let mut copy = src.clone();
+    copy.id = new_id;
+    copy.name = format!("{} Copy", layer_display_name(&src.name));
+    copy.x += 20.0;
+    copy.y += 20.0;
+    copy.locked = false;
+    copy
+}
+
+/// Strips a trailing " (1920x1080)" size suffix that device labels carry.
+pub fn layer_display_name(name: &str) -> &str {
+    let trimmed = name.trim_end();
+    if let Some(open) = trimmed.rfind(" (")
+        && let Some(inner) = trimmed[open + 2..].strip_suffix(')')
+        && let Some((w, h)) = inner.split_once('x')
+        && !w.is_empty()
+        && !h.is_empty()
+        && w.bytes().all(|b| b.is_ascii_digit())
+        && h.bytes().all(|b| b.is_ascii_digit())
+    {
+        return &trimmed[..open];
+    }
+    trimmed
+}
+
+/// Sources list shows layers top-most first. Maps a drop slot in that display order
+/// (0 = above the first row, len = below the last) to the final index in bottom-to-top order.
+#[cfg(test)]
+pub fn display_slot_to_layer_index(from_index: usize, slot: usize, len: usize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let from_disp = len - 1 - from_index.min(len - 1);
+    let slot = slot.min(len);
+    let final_disp = if slot > from_disp { slot - 1 } else { slot };
+    len - 1 - final_disp.min(len - 1)
+}
+
+pub fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) -> bool {
+    if from >= items.len() || to >= items.len() || from == to {
+        return false;
+    }
+    let item = items.remove(from);
+    items.insert(to, item);
+    true
+}
+
+pub fn should_fill_new_game_layer(
+    source_w: f32,
+    source_h: f32,
+    canvas_w: f32,
+    canvas_h: f32,
+) -> bool {
+    if !source_w.is_finite()
+        || !source_h.is_finite()
+        || !canvas_w.is_finite()
+        || !canvas_h.is_finite()
+        || source_w <= 0.0
+        || source_h <= 0.0
+        || canvas_w <= 0.0
+        || canvas_h <= 0.0
+    {
+        return false;
+    }
+    let src_aspect = source_w / source_h;
+    let canvas_aspect = canvas_w / canvas_h;
+    ((src_aspect - canvas_aspect).abs() / canvas_aspect) <= FILL_UNCROPPED_ASPECT_TOLERANCE + 1e-6
+}
+
+pub fn parse_synced_layers(raw: &Value) -> Vec<SyncedLayerInfo> {
+    let Some(arr) = raw.get("layers").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let id = item["id"].as_str().unwrap_or("").trim();
+        let w = item["sourceWidth"].as_f64().unwrap_or(0.0) as f32;
+        let h = item["sourceHeight"].as_f64().unwrap_or(0.0) as f32;
+        if id.is_empty() || !w.is_finite() || !h.is_finite() || w < 16.0 || h < 16.0 {
+            continue;
+        }
+        let method = item["method"].as_str().unwrap_or("").trim().to_string();
+        out.push(SyncedLayerInfo {
+            id: id.to_string(),
+            preview_hwnd: item["previewHwnd"]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .filter(|&h| h != 0),
+            source_width: w,
+            source_height: h,
+            method,
+        });
+    }
+    out
+}
+
+pub fn apply_synced_layer_sizes(
+    layers: &mut [ObsLayer],
+    synced: &[SyncedLayerInfo],
+    just_added: &mut HashSet<String>,
+    canvas_w: f32,
+    canvas_h: f32,
+) -> Vec<ObsLayer> {
+    let mut updated = Vec::new();
+    for info in synced {
+        let Some(layer) = layers.iter_mut().find(|l| l.id == info.id) else {
+            continue;
+        };
+        let size_changed = (layer.source_width - info.source_width).abs() > 0.5
+            || (layer.source_height - info.source_height).abs() > 0.5;
+        let prev_geom = (
+            layer.x,
+            layer.y,
+            layer.width,
+            layer.height,
+            layer.crop_left,
+            layer.crop_top,
+            layer.crop_right,
+            layer.crop_bottom,
+        );
+        layer.source_width = info.source_width;
+        layer.source_height = info.source_height;
+
+        let was_just_added = just_added.remove(&layer.id);
+        if size_changed && layer.can_refit_media(canvas_w, canvas_h) {
+            layer.fit_to_canvas(canvas_w, canvas_h);
+        } else if was_just_added
+            && matches!(
+                layer.kind,
+                LayerKind::Game | LayerKind::Window | LayerKind::Monitor
+            )
+        {
+            layer.apply_default_framing(canvas_w, canvas_h);
+        }
+
+        let new_geom = (
+            layer.x,
+            layer.y,
+            layer.width,
+            layer.height,
+            layer.crop_left,
+            layer.crop_top,
+            layer.crop_right,
+            layer.crop_bottom,
+        );
+        if size_changed || new_geom != prev_geom {
+            updated.push(layer.clone());
+        }
+    }
+    updated
+}
+
+/// Applies a live source resolution update (e.g. Minecraft resizing 854x480 -> 1920x1009 -> 1920x1080)
+/// while keeping Fit/Fill full-canvas framing aligned and leaving custom PiP placements untouched.
+/// Returns `(source_changed, geometry_changed)`.
+pub fn apply_runtime_layer_resize(
+    layer: &mut ObsLayer,
+    new_source_w: f32,
+    new_source_h: f32,
+    canvas_w: f32,
+    canvas_h: f32,
+) -> (bool, bool) {
+    if !new_source_w.is_finite()
+        || !new_source_h.is_finite()
+        || new_source_w < 16.0
+        || new_source_h < 16.0
+    {
+        return (false, false);
+    }
+    let source_changed = (layer.source_width - new_source_w).abs() > 1.5
+        || (layer.source_height - new_source_h).abs() > 1.5;
+    if !source_changed {
+        return (false, false);
+    }
+
+    let cw = canvas_w.max(16.0);
+    let ch = canvas_h.max(16.0);
+    let has_crop = layer.crop_left > 0.5
+        || layer.crop_top > 0.5
+        || layer.crop_right > 0.5
+        || layer.crop_bottom > 0.5;
+    let old_src_aspect = layer.source_width.max(16.0) / layer.source_height.max(16.0);
+    let canvas_aspect = cw / ch;
+    let was_cropped_fill = has_crop
+        && layer.x.abs() <= 2.5
+        && layer.y.abs() <= 2.5
+        && (layer.width - cw).abs() <= 2.5
+        && (layer.height - ch).abs() <= 2.5
+        && (layer.crop_left - layer.crop_right).abs() <= 2.0
+        && (layer.crop_top - layer.crop_bottom).abs() <= 2.0;
+    let was_uncropped_fill = !has_crop
+        && layer.x.abs() <= 0.5
+        && layer.y.abs() <= 0.5
+        && (layer.width - cw).abs() <= 0.5
+        && (layer.height - ch).abs() <= 0.5
+        && ((old_src_aspect - canvas_aspect).abs() / canvas_aspect) > 0.005;
+    let was_fill = was_cropped_fill || was_uncropped_fill;
+    // A centered custom box can span one canvas edge without being an auto-fit transform.
+    let old_fit_scale = (cw / layer.source_width.max(16.0)).min(ch / layer.source_height.max(16.0));
+    let old_fit_width = (layer.source_width.max(16.0) * old_fit_scale).round();
+    let old_fit_height = (layer.source_height.max(16.0) * old_fit_scale).round();
+    let was_fit = !has_crop
+        && (layer.width - old_fit_width).abs() <= 3.0
+        && (layer.height - old_fit_height).abs() <= 3.0
+        && (((cw - layer.width) * 0.5 - layer.x).abs() <= 3.0)
+        && (((ch - layer.height) * 0.5 - layer.y).abs() <= 3.0);
+
+    let prev_geom = (
+        layer.x,
+        layer.y,
+        layer.width,
+        layer.height,
+        layer.crop_left,
+        layer.crop_top,
+        layer.crop_right,
+        layer.crop_bottom,
+    );
+
+    let old_landscape = layer.source_width > layer.source_height;
+    let mut new_landscape = new_source_w > new_source_h;
+    if (new_source_w - new_source_h).abs() <= 1.0 {
+        new_landscape = old_landscape;
+    }
+    let mobile_cast_rotated = layer.kind == LayerKind::MobileCast && old_landscape != new_landscape;
+
+    layer.source_width = new_source_w;
+    layer.source_height = new_source_h;
+
+    // A native media size can arrive after sync. Never infer Fill from a
+    // placeholder size or turn a browser viewport into a cropped source.
+    let capture = !matches!(layer.kind, LayerKind::Media | LayerKind::Browser);
+    if mobile_cast_rotated {
+        let canvas_landscape = cw > ch;
+        if was_fill && new_landscape == canvas_landscape {
+            layer.fill_to_canvas(cw, ch);
+        } else {
+            layer.fit_to_canvas(cw, ch);
+        }
+    } else if capture && was_fill {
+        layer.fill_to_canvas(cw, ch);
+    } else if (capture && was_fit) || layer.can_refit_media(cw, ch) {
+        layer.fit_to_canvas(cw, ch);
+    } else {
+        let max_h_crop = (new_source_w - 16.0).max(0.0);
+        let max_v_crop = (new_source_h - 16.0).max(0.0);
+        layer.crop_left = layer.crop_left.clamp(0.0, max_h_crop);
+        layer.crop_right = layer
+            .crop_right
+            .clamp(0.0, (max_h_crop - layer.crop_left).max(0.0));
+        layer.crop_top = layer.crop_top.clamp(0.0, max_v_crop);
+        layer.crop_bottom = layer
+            .crop_bottom
+            .clamp(0.0, (max_v_crop - layer.crop_top).max(0.0));
+    }
+
+    let new_geom = (
+        layer.x,
+        layer.y,
+        layer.width,
+        layer.height,
+        layer.crop_left,
+        layer.crop_top,
+        layer.crop_right,
+        layer.crop_bottom,
+    );
+    (true, new_geom != prev_geom)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_follow_crop_tracks_focus_and_stays_inside_existing_crop() {
+        let mut layer = ObsLayer {
+            kind: LayerKind::Monitor,
+            source_width: 1920.0,
+            source_height: 1080.0,
+            crop_left: 100.0,
+            crop_top: 40.0,
+            crop_right: 120.0,
+            crop_bottom: 60.0,
+            ..ObsLayer::default()
+        };
+        assert_eq!(
+            zoom_follow_crop(&layer, 500.0, 300.0, 2.0),
+            Some((100.0, 55.0, 970.0, 535.0))
+        );
+        assert_eq!(
+            zoom_follow_crop(&layer, 1800.0, 1000.0, 2.0),
+            Some((950.0, 530.0, 120.0, 60.0))
+        );
+        assert_eq!(
+            zoom_follow_crop(&layer, 500.0, 300.0, 4.0),
+            Some((287.5, 177.5, 1207.5, 657.5))
+        );
+        assert_eq!(
+            zoom_follow_crop(&layer, 500.0, 300.0, 1.0),
+            Some((100.0, 40.0, 120.0, 60.0))
+        );
+        layer.kind = LayerKind::Camera;
+        assert_eq!(zoom_follow_crop(&layer, 500.0, 300.0, 2.0), None);
+    }
+
+    #[test]
+    fn zoom_follow_flag_is_saved_but_not_forwarded_as_source_payload() {
+        let mut layer = ObsLayer {
+            payload: json!({"deviceId": "screen-1"}),
+            ..ObsLayer::default()
+        };
+        layer.set_zoom_follow_enabled(true);
+        layer.set_zoom_follow_scale(3.4);
+        assert!(layer.zoom_follow_enabled());
+        assert!((layer.zoom_follow_scale() - 3.4).abs() < 0.001);
+        let persisted: ObsLayer = serde_json::from_value(
+            serde_json::to_value(&layer).expect("serialize zoom-follow source"),
+        )
+        .expect("restore zoom-follow source");
+        assert!(persisted.zoom_follow_enabled());
+        assert!((persisted.zoom_follow_scale() - 3.4).abs() < 0.001);
+        let bridge = layer.to_bridge_json();
+        assert_eq!(bridge["zoomFollow"], true);
+        assert_eq!(bridge["zoomFollowScale"], 3.4);
+        assert_eq!(bridge["payload"], json!({"deviceId": "screen-1"}));
+        layer.set_zoom_follow_enabled(false);
+        assert!(!layer.zoom_follow_enabled());
+        assert_eq!(layer.payload["deviceId"], "screen-1");
+        assert_eq!(layer.payload["zoomFollowScale"], 3.4);
+    }
+
+    #[test]
+    fn runtime_capture_resize_preserves_custom_full_width_layouts() {
+        for kind in [
+            LayerKind::Monitor,
+            LayerKind::Window,
+            LayerKind::Game,
+            LayerKind::Camera,
+        ] {
+            let mut layer = ObsLayer {
+                kind,
+                source_width: 1440.0,
+                source_height: 1080.0,
+                x: 0.0,
+                y: 140.0,
+                width: 1920.0,
+                height: 800.0,
+                ..ObsLayer::default()
+            };
+            let original_geometry = (layer.x, layer.y, layer.width, layer.height);
+
+            assert_eq!(
+                apply_runtime_layer_resize(&mut layer, 1920.0, 1080.0, 1920.0, 1080.0),
+                (true, false),
+                "{kind:?}"
+            );
+            assert_eq!(
+                (layer.x, layer.y, layer.width, layer.height),
+                original_geometry,
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn just_added_monitor_reframes_to_live_size_inside_resize_box() {
+        // Catalog guessed 1920x1080 and the layer was fit to a portrait
+        // canvas; the live display is 1366x768. The box must re-fit to
+        // the live aspect instead of keeping the guessed geometry.
+        let mut layer = ObsLayer {
+            id: "mon1".into(),
+            kind: LayerKind::Monitor,
+            source_width: 1920.0,
+            source_height: 1080.0,
+            x: 0.0,
+            y: 437.0,
+            width: 720.0,
+            height: 405.0,
+            ..ObsLayer::default()
+        };
+        let synced = [SyncedLayerInfo {
+            id: "mon1".into(),
+            preview_hwnd: None,
+            source_width: 1366.0,
+            source_height: 768.0,
+            method: "monitor".into(),
+        }];
+        let mut just_added = std::collections::HashSet::from(["mon1".to_string()]);
+        let updated = apply_synced_layer_sizes(
+            std::slice::from_mut(&mut layer),
+            &synced,
+            &mut just_added,
+            720.0,
+            1280.0,
+        );
+        assert_eq!(updated.len(), 1);
+        assert_eq!((layer.source_width, layer.source_height), (1366.0, 768.0));
+        assert!(
+            (layer.width / layer.height - 1366.0 / 768.0).abs() < 0.01,
+            "box {}x{} does not match live aspect",
+            layer.width,
+            layer.height
+        );
+        assert!(layer.x >= 0.0 && layer.x + layer.width <= 720.0);
+        assert!(layer.y >= 0.0 && layer.y + layer.height <= 1280.0);
+    }
+
+    #[test]
+    fn text_motion_defaults_for_older_layers_and_serializes_by_name() {
+        let mut stored =
+            serde_json::to_value(ObsLayer::default()).expect("serialize default source");
+        stored
+            .as_object_mut()
+            .expect("source object")
+            .remove("text_motion");
+        stored
+            .as_object_mut()
+            .expect("source object")
+            .remove("text_scroll_speed");
+        let old: ObsLayer = serde_json::from_value(stored).expect("deserialize old source");
+        assert_eq!(old.text_motion, TextMotion::Static);
+        assert_eq!(old.text_scroll_speed, DEFAULT_TEXT_SCROLL_SPEED);
+        assert_eq!(
+            serde_json::to_value(TextMotion::ScrollLeft).expect("serialize text motion"),
+            serde_json::json!("scroll_left")
+        );
+    }
+
+    #[test]
+    fn default_canvas_drag_step_preserves_aspect_across_corners_and_edges() {
+        let canvas = Vec2::new(1920.0, 1080.0);
+        for (handle, delta) in [
+            (DragHandle::BottomRight, Vec2::new(160.0, 10.0)),
+            (DragHandle::TopLeft, Vec2::new(-160.0, -20.0)),
+            (DragHandle::TopRight, Vec2::new(160.0, -30.0)),
+            (DragHandle::BottomLeft, Vec2::new(-160.0, 25.0)),
+            (DragHandle::Left, Vec2::new(-160.0, 0.0)),
+            (DragHandle::Right, Vec2::new(160.0, 0.0)),
+            (DragHandle::Top, Vec2::new(0.0, -90.0)),
+            (DragHandle::Bottom, Vec2::new(0.0, 90.0)),
+        ] {
+            let mut target = ObsLayer {
+                kind: LayerKind::Monitor,
+                x: 200.0,
+                y: 150.0,
+                width: 640.0,
+                height: 360.0,
+                ratio_locked: false,
+                ..ObsLayer::default()
+            };
+            let mut raw = target.clone();
+            apply_drag_step(
+                &mut raw,
+                &mut target,
+                handle,
+                delta,
+                canvas,
+                12.0,
+                canvas_resize_preserves_aspect(false),
+            );
+            assert!(
+                (target.width / target.height - 16.0 / 9.0).abs() < 1e-4,
+                "handle {handle:?} distorted aspect to {}x{}",
+                target.width,
+                target.height
+            );
+            assert_eq!((target.width, target.height), (800.0, 450.0));
+            assert!(!target.ratio_locked);
+        }
+    }
+
+    #[test]
+    fn shift_canvas_drag_step_stretches_freely_even_when_layer_ratio_locked() {
+        let canvas = Vec2::new(1920.0, 1080.0);
+        let mut cam = ObsLayer {
+            kind: LayerKind::Camera,
+            x: 100.0,
+            y: 80.0,
+            width: 480.0,
+            height: 270.0,
+            ratio_locked: true,
+            ..ObsLayer::default()
+        };
+        let mut raw = cam.clone();
+        apply_drag_step(
+            &mut raw,
+            &mut cam,
+            DragHandle::Right,
+            Vec2::new(120.0, 0.0),
+            canvas,
+            12.0,
+            canvas_resize_preserves_aspect(true),
+        );
+        assert_eq!((cam.width, cam.height), (600.0, 270.0));
+        assert!(cam.ratio_locked);
+
+        apply_drag_step(
+            &mut raw,
+            &mut cam,
+            DragHandle::TopLeft,
+            Vec2::new(-40.0, 30.0),
+            canvas,
+            12.0,
+            canvas_resize_preserves_aspect(true),
+        );
+        assert_eq!(
+            (cam.x, cam.y, cam.width, cam.height),
+            (60.0, 110.0, 640.0, 240.0)
+        );
+        assert!(cam.ratio_locked);
+    }
+}

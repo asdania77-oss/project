@@ -1,0 +1,51 @@
+/* Signal changes with event type. */
+:root {
+  --signal: #00eaff;
+  --card-bg: #07121a;
+  --card-text: #f2ffff;
+  --card-subtext: #f2ffff;
+  --card-radius: 0;
+  --card-shadow: none;
+  --card-padding: 12px 34px;
+  --avatar-size: 66px;
+  --username-size: 17px;
+  --message-size: 23px;
+}
+.alert-card { --glow: color-mix(in srgb,var(--signal) 24%,transparent); }
+.gift { --signal: #ff4048; }
+.share { --signal: #a891ff; }
+.alert-root { padding: 37px 12px 10px 121px; font-family: Consolas, monospace; }
+.alert-card { background: transparent; border: none; overflow: visible; }
+.alert-card::before {
+  content: ""; position: absolute; inset: 0;
+  border-top: 3px solid var(--signal); border-bottom: 1px solid var(--signal);
+  clip-path: polygon(0 0,100% 0,100% 74%,96% 100%,0 100%);
+  background: linear-gradient(90deg,#ffffff0b 1px,transparent 1px) 0 0/20px 20px,
+              linear-gradient(#ffffff0b 1px,transparent 1px) 0 0/20px 20px,
+              linear-gradient(var(--glow),transparent),var(--card-bg);
+}
+.alert-card::after {
+  content: ""; position: absolute; inset: 11px 28px 11px 11px;
+  background: linear-gradient(var(--signal) 0 0) top left/17px 2px,
+    linear-gradient(var(--signal) 0 0) top left/2px 17px,
+    linear-gradient(var(--signal) 0 0) bottom right/17px 2px,
+    linear-gradient(var(--signal) 0 0) bottom right/2px 17px;
+  background-repeat: no-repeat;
+}
+.alert-avatar {
+  position: absolute; left: -94px; top: -9px;
+  color: var(--signal); background: #041622; border: 1px solid var(--signal);
+  box-shadow: 0 0 0 8px var(--glow),0 0 0 16px #001318bb,0 0 0 17px var(--signal);
+}
+.alert-title, .alert-badge {
+  position: absolute; top: -35px; color: var(--signal);
+  text-transform: uppercase; letter-spacing: .09em; background: #031017;
+  text-shadow: 0 0 8px var(--glow);
+}
+.alert-title {
+  padding: 7px 36px 7px 20px; left: 0; max-width: 68%;
+  clip-path: polygon(0 0,93% 0,100% 100%,0 100%);
+}
+.alert-title::before { content: "●  "; }
+.alert-badge { right: 0; border-radius: 0; top: -26px; max-width: 30%; overflow: hidden; white-space: nowrap; }
+.alert-message { position: relative; text-shadow: 0 0 9px var(--glow); }

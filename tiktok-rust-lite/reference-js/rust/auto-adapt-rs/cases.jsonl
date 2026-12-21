@@ -1,0 +1,659 @@
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1000000,42],"ok":-499958,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},2,0],"ok":-1,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,{"$num":"-0"},{"$num":"-0"}],"ok":-500,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1,0,-2.5],"ok":-3,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.5,{"$num":"-Infinity"},1],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"Infinity"},3,3],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-Infinity"},-1,42],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-2.5,2147483648,1000000],"ok":-1072741823,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,10,1000],"ok":495,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,-1,-2.5],"ok":-502,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-Infinity"},2,2],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-Infinity"},3,42],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1,100,1],"ok":-49,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-1,9007199254740992,2147483648],"ok":-4503597479886847,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"NaN"},3,{"$num":"-0"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},{"$num":"-Infinity"},-1],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[9007199254740992,{"$num":"-0"},{"$num":"-Infinity"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[10,1000,{"$num":"NaN"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},3,0.5],"ok":-1,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[10,3,-2.5],"ok":-9,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},9007199254740992,{"$num":"NaN"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000000,1000000,-1],"ok":-1000001,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2147483648,2147483648,{"$num":"Infinity"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-Infinity"},3,-2.5],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-2.5,100,2147483648],"ok":2147483599,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000000,1000000,2147483648],"ok":2146483648,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-1,{"$num":"-Infinity"},-2.5],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,100,100],"ok":-450,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[42,{"$num":"-0"},2],"ok":-19,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[42,2,-2.5],"ok":-24,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[3,0.5,1],"ok":-1,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0,1,100],"ok":100,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,0.5,2],"ok":-498,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[100,{"$num":"-Infinity"},1],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2147483648,-2.5,1000],"ok":-1073740823,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},0.5,10],"ok":10,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-Infinity"},10,10],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"NaN"},9007199254740992,100],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000000,100,0],"ok":-500050,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"Infinity"},10,2147483648],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[100,1000000,1000],"ok":-499050,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.5,9007199254740992,1000],"ok":-4503599627369496,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2147483648,3,1000000],"ok":-1072741825,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0,3,100],"ok":99,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000000,0.5,1000],"ok":-499000,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,{"$num":"-Infinity"},{"$num":"Infinity"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[9007199254740992,{"$num":"-0"},{"$num":"-0"}],"ok":-4503599627370496,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1,-2.5,3],"ok":4,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000000,100,2147483648],"ok":2146983598,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-2.5,{"$num":"-Infinity"},-1],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[9007199254740992,1000000,9007199254740992],"ok":4503599626870496,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,{"$num":"NaN"},-2.5],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[3,1,2147483648],"ok":2147483646,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[10,1000,2147483648],"ok":2147483143,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[3,-1,2],"ok":1,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1000000,0],"ok":-500000,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[10,0.5,-2.5],"ok":-8,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,-2.5,{"$num":"NaN"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"NaN"},9007199254740992,{"$num":"NaN"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"NaN"},2,42],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-Infinity"},1,0.5],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},42,{"$num":"NaN"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-Infinity"},1000000,{"$num":"-0"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-2.5,0,10],"ok":11,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-2.5,0,-2.5],"ok":-1,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[3,{"$num":"NaN"},1000000],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2,0,{"$num":"-0"}],"ok":-1,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[42,-2.5,-2.5],"ok":-22,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[3,-2.5,2],"ok":2,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-2.5,1,0],"ok":1,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[3,9007199254740992,0],"ok":-4503599627370498,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-1,42,{"$num":"NaN"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2147483648,10,-1],"ok":-1073741830,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[9007199254740992,1000000,{"$num":"Infinity"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,1000,{"$num":"NaN"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.5,{"$num":"-Infinity"},{"$num":"-0"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,{"$num":"-0"},1000000],"ok":999500,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2147483648,2,3],"ok":-1073741822,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[100,0.5,-1],"ok":-51,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[9007199254740992,1000000,{"$num":"-Infinity"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-2.5,{"$num":"NaN"},1000000],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[9007199254740992,{"$num":"NaN"},0],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-1,0.5,9007199254740992],"ok":9007199254740992,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,42,{"$num":"-0"}],"ok":-521,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[10,{"$num":"-Infinity"},{"$num":"-0"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"Infinity"},2,-1],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000000,2,0.5],"ok":-500000,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[3,{"$num":"-0"},0],"ok":-1,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2147483648,42,{"$num":"-0"}],"ok":-1073741845,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[3,1000,{"$num":"-Infinity"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-2.5,9007199254740992,0],"ok":-4503599627370494,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[10,-1,{"$num":"-0"}],"ok":-4,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[42,2147483648,42],"ok":-1073741803,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-Infinity"},2147483648,1000],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0,{"$num":"NaN"},-1],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[9007199254740992,9007199254740992,9007199254740992],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[10,10,1],"ok":-9,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000000,100,3],"ok":-500047,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1,1000],"ok":1000,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"Infinity"},0.5,42],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-Infinity"},0,{"$num":"-Infinity"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.5,2147483648,1],"ok":-1073741823,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1,{"$num":"-0"},0.5],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-1,0.5,1000],"ok":1000,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2,2,3],"ok":1,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2147483648,1000000,100],"ok":-1074241724,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[3,42,-1],"ok":-23,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.5,{"$num":"NaN"},1],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.5,100,{"$num":"NaN"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2147483648,{"$num":"NaN"},{"$num":"-0"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[42,2,1000000],"ok":999978,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[9007199254740992,2147483648,3],"ok":-4503600701112317,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0,10,-1],"ok":-6,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[3,2,42],"ok":40,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},0.5,100],"ok":100,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2,-1,10],"ok":10,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[9007199254740992,-2.5,0.5],"ok":-4503599627370494,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[3,{"$num":"Infinity"},100],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0,1,10],"ok":10,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2147483648,{"$num":"-Infinity"},42],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[3,1000000,1000],"ok":-499001,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0,3,3],"ok":2,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"Infinity"},2,0],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-Infinity"},-1,100],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[10,100,0.5],"ok":-54,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},2147483648,2],"ok":-1073741822,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,-1,2147483648],"ok":2147483149,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2147483648,1,1],"ok":-1073741823,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[10,0.5,0.5],"ok":-5,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[100,0.5,0],"ok":-50,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-1,10,0.5],"ok":-4,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2147483648,9007199254740992,{"$num":"Infinity"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2147483648,{"$num":"Infinity"},0.5],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000000,2,-2.5],"ok":-500003,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000000,{"$num":"Infinity"},-1],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2147483648,3,3],"ok":-1073741822,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[9007199254740992,100,{"$num":"-0"}],"ok":-4503599627370546,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[100,42,42],"ok":-29,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[3,100,100],"ok":49,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"NaN"},1000000,-1],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[9007199254740992,-1,-1],"ok":-4503599627370497,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[42,1,1],"ok":-20,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000000,9007199254740992,3],"ok":-4503599627870493,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,{"$num":"NaN"},1],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-Infinity"},1,{"$num":"Infinity"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[10,1,10],"ok":5,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,-1,42],"ok":-457,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-Infinity"},{"$num":"-0"},1000],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0,1000,42],"ok":-458,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-2.5,0.5,1000000],"ok":1000001,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-2.5,2,3],"ok":3,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-1,42,9007199254740992],"ok":9007199254740972,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0,-2.5,-1],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[10,10,1000],"ok":990,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.5,1000,{"$num":"NaN"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[100,-2.5,{"$num":"-Infinity"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[100,{"$num":"Infinity"},1000000],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1,{"$num":"-0"}],"ok":{"$num":"-0"},"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"Infinity"},2147483648,1],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[100,3,1],"ok":-50,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.5,9007199254740992,10],"ok":-4503599627370486,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0,0.5,0.5],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.5,9007199254740992,0],"ok":-4503599627370496,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,0.5,{"$num":"Infinity"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[10,1000000,2],"ok":-500003,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2,1000,100],"ok":-401,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.5,100,1000],"ok":950,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-Infinity"},10,42],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.5,-2.5,{"$num":"NaN"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[9007199254740992,1,100],"ok":-4503599627370396,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1000000,100],"ok":-499900,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.5,2,2147483648],"ok":2147483647,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[9007199254740992,0.5,-2.5],"ok":-4503599627370498,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},3,{"$num":"Infinity"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-1,100,1000],"ok":951,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.5,10,-1],"ok":-6,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2,{"$num":"Infinity"},9007199254740992],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[3,{"$num":"-Infinity"},10],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-1,0,2],"ok":3,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,100,{"$num":"Infinity"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"NaN"},0,2],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1,1000000,100],"ok":-499900,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000000,100,1000],"ok":-499050,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0,{"$num":"-Infinity"},1000],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-1,1,0],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0,1000,{"$num":"NaN"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"NaN"},10,{"$num":"-0"}],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2147483648,1000,2],"ok":-1073742322,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"Infinity"},{"$num":"-Infinity"},0],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"Infinity"},2,10],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1,10,1],"ok":-4,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[100,{"$num":"Infinity"},100],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"NaN"},-2.5,0.5],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0,0,{"$num":"-0"}],"ok":{"$num":"-0"},"post":true}
+{"fn":"computeClientTimeDiffMs","args":[2147483648,1000,1000000],"ok":-1072742324,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[10,42,1000],"ok":974,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[9007199254740992,-1,0],"ok":-4503599627370496,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},{"$num":"NaN"},2],"ok":0,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.5,1000000,2],"ok":-499998,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[10,-2.5,42],"ok":38,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[-7.5,1000000,42],"ok":-499954,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.1,1000000,42],"ok":-499958,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[0.30000000000000004,1000000,42],"ok":-499958,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1e+21,1000000,42],"ok":-500000000000000500000,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1e-7,1000000,42],"ok":-499958,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[5e-324,1000000,42],"ok":-499958,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[1.7976931348623157e+308,1000000,42],"ok":-8.988465674311579e+307,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[9007199254740992,1000000,42],"ok":-4503599627870454,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},-7.5,42],"ok":46,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},0.1,42],"ok":42,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},0.30000000000000004,42],"ok":42,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1e+21,42],"ok":-500000000000000000000,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1e-7,42],"ok":42,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},5e-324,42],"ok":42,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1.7976931348623157e+308,42],"ok":-8.988465674311579e+307,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},9007199254740992,42],"ok":-4503599627370454,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},{"$num":"-0"},42],"ok":42,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1000000,-7.5],"ok":-500007,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1000000,0.1],"ok":-500000,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1000000,0.30000000000000004],"ok":-500000,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1000000,1e+21],"ok":999999999999999500000,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1000000,1e-7],"ok":-500000,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1000000,5e-324],"ok":-500000,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1000000,1.7976931348623157e+308],"ok":1.7976931348623157e+308,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1000000,9007199254740992],"ok":9007199254240992,"post":true}
+{"fn":"computeClientTimeDiffMs","args":[{"$num":"-0"},1000000,{"$num":"-0"}],"ok":-500000,"post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ns:key.path"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["é"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["abc"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a..b"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[":"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["straße"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["hello world"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ab"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["key_name-1"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["日本語のテキスト"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["trailing."],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ans:key.path"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[":hello"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["hello"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{name} has {count} items"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["emoji 👍🏽 mix"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["HELLO"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["key_name-1line1\nline2"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["tab\tseparated"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["src/a/b.ts"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a:b:cİstanbul"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a😀b😀c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["./x/**/*.json"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["日本語のテキストemoji 👍🏽 mix"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a:b:c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ΣΊΣΥΦΟΣ"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ünïcödé"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[".leading:"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[""],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["é😀"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["  padded  "],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["😀"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["😀hello"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a.b.c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ΣΊΣΥΦΟΣ:"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["straße😀"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["﻿bom"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["line1\nline2"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ünïcödéa"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["./x/**/*.jsona"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a﻿bom"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["Hello World"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["éa:b:c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["İstanbul"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a.b.cİstanbul"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["tab\tseparateda😀b😀c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a.leading"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[".leading"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ünïcödéa:b:c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[":a😀b😀c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["  padded  ns:key.path"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["İstanbulns:key.path"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ΣΊΣΥΦΟΣΣΊΣΥΦΟΣ"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a😀b😀c:"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["日本語のテキストtab\tseparated"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[":hello world"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["tab\tseparatedline1\nline2"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["日本語のテキストab"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["abckey_name-1"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["Hello World:"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a.b.ca:b:c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["😀ab"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["hello:"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[".leadingé"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["emoji 👍🏽 mix😀"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a😀b😀cHello World"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{name} has {count} itemsΣΊΣΥΦΟΣ"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["hello😀"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ΣΊΣΥΦΟΣa:b:c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["éabc"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a..bab"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a:b:cstraße"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a..babc"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ünïcödéemoji 👍🏽 mix"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["./x/**/*.jsona..b"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[".leadingab"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["😀é"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["HELLOtab\tseparated"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["hellotrailing."],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["Hello Worldns:key.path"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["straßehello world"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["😀line1\nline2"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ns:key.pathns:key.path"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["abc.leading"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["﻿bomHELLO"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[".leading{name} has {count} items"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["😀abc"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[".leading./x/**/*.json"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["é日本語のテキスト"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a.b.chello world"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[":./x/**/*.json"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["abca😀b😀c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["emoji 👍🏽 mixns:key.path"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["İstanbul﻿bom"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["日本語のテキスト./x/**/*.json"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[".leadingkey_name-1"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["trailing.HELLO"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["src/a/b.ts😀"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{name} has {count} itemsa😀b😀c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ünïcödésrc/a/b.ts"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["tab\tseparateda..b"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["  padded  ab"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["abHello World"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["éHELLO"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["line1\nline2line1\nline2"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["helloline1\nline2"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["hello worldstraße"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["./x/**/*.jsonstraße"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["İstanbulhello world"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["hello world:"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["HELLOhello"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["trailing.key_name-1"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["line1\nline2tab\tseparated"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["emoji 👍🏽 mixHello World"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["hello worldhello"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["abcHELLO"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a..bline1\nline2"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["aline1\nline2"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["akey_name-1"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["abcHello World"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a.b.c日本語のテキスト"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["﻿bomhello"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[":abc"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["abc😀"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[":{name} has {count} items"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a日本語のテキスト"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[".leading  padded  "],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a😀b😀cline1\nline2"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":[":HELLO"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["日本語のテキスト:"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a.b.cab"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["日本語のテキストsrc/a/b.ts"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["İstanbulHELLO"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["Hello Worldé"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["trailing.﻿bom"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a😀b😀cabc"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["Hello Worldİstanbul"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a.b.c.leading"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{name} has {count} itemstrailing."],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["İstanbula😀b😀c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ΣΊΣΥΦΟΣ{name} has {count} items"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["trailing.a"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["😀HELLO"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ΣΊΣΥΦΟΣİstanbul"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["abünïcödé"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a.b.ckey_name-1"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["emoji 👍🏽 mixstraße"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["asrc/a/b.ts"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["  padded  Hello World"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["./x/**/*.jsonab"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["abns:key.path"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["./x/**/*.jsona😀b😀c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ΣΊΣΥΦΟΣtrailing."],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["src/a/b.tsa.b.c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["  padded  hello"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ΣΊΣΥΦΟΣ  padded  "],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["straßehello"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a😀b😀csrc/a/b.ts"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a.b.c:"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["emoji 👍🏽 mixa:b:c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["helloİstanbul"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a.b.cünïcödé"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["line1\nline2trailing."],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a:b:c  padded  "],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a😀b😀ca:b:c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["  padded  trailing."],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["line1\nline2  padded  "],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["hello worldünïcödé"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["aba.b.c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a.b.chello"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["key_name-1  padded  "],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["﻿bom:"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["hello worldΣΊΣΥΦΟΣ"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ünïcödéstraße"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["helloünïcödé"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["tab\tseparated日本語のテキスト"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["tab\tseparated.leading"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["😀a:b:c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["emoji 👍🏽 mixΣΊΣΥΦΟΣ"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["tab\tseparatedab"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["İstanbul.leading"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ΣΊΣΥΦΟΣstraße"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["./x/**/*.json  padded  "],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["key_name-1Hello World"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["HELLOé"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["line1\nline2ΣΊΣΥΦΟΣ"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ns:key.pathΣΊΣΥΦΟΣ"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["tab\tseparatedns:key.path"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a:b:c.leading"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["éstraße"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a.b.ca😀b😀c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a😀b😀cünïcödé"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["HELLOHello World"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["src/a/b.tsemoji 👍🏽 mix"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["hello worlda:b:c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["😀a.b.c"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["straßeHELLO"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["İstanbultrailing."],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["hellosrc/a/b.ts"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["héllo wörld"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["👍🏽 thumbs"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["日本語"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ılık ırmak"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["👨‍👩‍👧 family"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a b"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a😀b"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a²b x½ y①"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["aⅠb Ⅻ"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a𐐀b 𝐀bc"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["कि ٣٤"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["Iı İi"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["K K k"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ſ s S"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["x‍y 👨‍👩‍👧"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["a b c　d"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["١٢٣ ٤٥"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["𝟘𝟙 ²³"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["snake_case foo-bar o'neil"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ǅungla Ǆ"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["one\r\ntwo threefour"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["café café"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["ΣΑΣ σας ς"],"ok":"","post":true}
+{"fn":"computeClientTimeDiffMs","args":[1000,1200,1500],"ok":400,"post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.60,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.60,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.40,\"memoryUsage\":0.50,\"gpu3dUsage\":0.50,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["bad-json"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["null"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["123"],"ok":"","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":-7,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":-7,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":-7,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":-7,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":30,\"bitrateKbps\":4500,\"minBitrateKbps\":2250,\"abrStrategy\":\"{\\\"up\\\":4500,\\\"down\\\":2250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":-7,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":-7,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":-7,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":-7,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":-7,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":-7,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":-7,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":-7,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":-7,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":-7,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":-7,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":-7,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":-7,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":-7,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":-7,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":-7,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":-7,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":-7,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":-7,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":-7,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":-7,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":-7,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":-7,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":-7,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":720,\"height\":1280,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":-7,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":-7,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":-7,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":720,\"height\":1280,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":-1,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":-1,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":-7,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":854,\"height\":480,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":-7,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":-7,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":-1,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":30,\"bitrateKbps\":4500,\"minBitrateKbps\":2250,\"abrStrategy\":\"{\\\"up\\\":4500,\\\"down\\\":2250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":-1,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":-1,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":-7,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":-7,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":-7,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":-7,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":-1,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":-1,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":-1,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":-7,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":-7,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":-7,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":-1,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":-1,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":-1,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":true}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1080,\"height\":1920,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":720,\"height\":1280,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":-1,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":null}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":null}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":-1,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":-1,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":-1,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":-1,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":-1,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":-1,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":-1,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":null}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":0,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":0,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":-1,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":-1,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":-1,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":30,\"bitrateKbps\":4500,\"minBitrateKbps\":2250,\"abrStrategy\":\"{\\\"up\\\":4500,\\\"down\\\":2250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":0,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":0,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":-1,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":-1,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":-1,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":0,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":0,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":0,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":-1,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":-1,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":-1,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":0,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":2147483648,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":2147483648,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":-1,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":-1,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":-1,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":0,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":2147483648,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":2147483648,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":-1,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":854,\"height\":480,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":-1,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":-1,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":0,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":2147483648,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":2147483648,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":-1,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":-1,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":-1,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":-1,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":2147483648,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":2147483648,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":2147483648,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":-1,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":-1,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":-1,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":2147483648,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":-2147483649,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":-2147483649,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":null}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":null}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":null}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":2147483648,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":-2147483649,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":-2147483649,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":2147483648,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":-2147483649,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":-2147483649,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":2147483648,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":-2147483649,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":-2147483649,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":-2147483649,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":30,\"bitrateKbps\":4500,\"minBitrateKbps\":2250,\"abrStrategy\":\"{\\\"up\\\":4500,\\\"down\\\":2250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":9007199254740993,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":9007199254740993,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":-2147483649,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":9007199254740993,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":9007199254740993,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":-2147483649,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":9007199254740993,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":9007199254740993,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":-2147483649,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":9007199254740993,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":9007199254740993,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":0,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":854,\"height\":480,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":0,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":0,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":-2147483649,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":9223372036854775807,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":9223372036854775807,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":0,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":0,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":0,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":0,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":9007199254740993,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":9223372036854775807,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":9223372036854775807,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":0,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":0,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":0,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":9007199254740993,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":9223372036854775807,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":9223372036854775807,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":2147483648,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":2147483648,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":2147483648,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":9007199254740993,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":9223372036854775807,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":9223372036854775807,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":2147483648,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":2147483648,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":2147483648,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":9007199254740993,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":-9223372036854775808,\"currentHeight\":720,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":-9223372036854775808,\"currentHeight\":480,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":2147483648,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":2147483648,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":2147483648,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.95,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":9007199254740993,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":-9223372036854775808,\"currentFps\":60,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":-9223372036854775808,\"currentFps\":30,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":2147483648,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":2147483648,\"encodeNoStutterRatio\":0.85,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.4,\"memoryUsage\":0.5,\"gpu3dUsage\":0.5,\"renderNoStutterRatio\":2147483648,\"encodeNoStutterRatio\":0.99,\"pushNoStutterRatio\":0.75,\"currentHeight\":720,\"currentFps\":30,\"currentBitrateKbps\":3000,\"isPortrait\":true}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":480,\"height\":854,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":9223372036854775807,\"currentWidth\":1920,\"currentHeight\":1080,\"currentFps\":30,\"currentBitrateKbps\":4500,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":60,\"bitrateKbps\":4000,\"minBitrateKbps\":2000,\"abrStrategy\":\"{\\\"up\\\":4000,\\\"down\\\":2000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":720,\"currentFps\":-9223372036854775808,\"currentBitrateKbps\":4000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"pushNoStutterRatio\":0.5,\"currentHeight\":480,\"currentFps\":-9223372036854775808,\"currentBitrateKbps\":1200,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"net\",\"width\":854,\"height\":480,\"fps\":30,\"bitrateKbps\":1200,\"minBitrateKbps\":600,\"abrStrategy\":\"{\\\"up\\\":1200,\\\"down\\\":600}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.45,\"memoryUsage\":0.55,\"gpu3dUsage\":0.6,\"renderNoStutterRatio\":0.99,\"encodeNoStutterRatio\":2147483648,\"pushNoStutterRatio\":0.99,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"hold\",\"reason\":\"none\",\"width\":1920,\"height\":1080,\"fps\":60,\"bitrateKbps\":6000,\"minBitrateKbps\":3000,\"abrStrategy\":\"{\\\"up\\\":6000,\\\"down\\\":3000}\"}","post":true}
+{"fn":"evaluateAutoAdaptJson","args":["{\"cpuUsage\":0.93,\"memoryUsage\":0.6,\"gpu3dUsage\":0.88,\"renderNoStutterRatio\":0.82,\"encodeNoStutterRatio\":2147483648,\"pushNoStutterRatio\":0.98,\"currentHeight\":1080,\"currentFps\":60,\"currentBitrateKbps\":6000,\"isPortrait\":false}"],"ok":"{\"action\":\"downgrade\",\"reason\":\"perf\",\"width\":1280,\"height\":720,\"fps\":30,\"bitrateKbps\":2500,\"minBitrateKbps\":1250,\"abrStrategy\":\"{\\\"up\\\":2500,\\\"down\\\":1250}\"}","post":true}

@@ -1,0 +1,27 @@
+{
+  "unit": "src/auto_adapt.js",
+  "files": 1,
+  "fingerprint": "25a9a0c371920604",
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false
+  },
+  "cases": 659,
+  "cases_hash": "0b4d6eedc718f3b3",
+  "coverage": {
+    "lines": 124,
+    "reached": 124,
+    "files": [
+      {
+        "file": "src/auto_adapt.js",
+        "lines": 124,
+        "reached": 124,
+        "missed": ""
+      }
+    ]
+  },
+  "generated": 659,
+  "dropped": 0,
+  "inapplicable": 0
+}

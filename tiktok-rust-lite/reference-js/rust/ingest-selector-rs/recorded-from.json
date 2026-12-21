@@ -1,0 +1,27 @@
+{
+  "unit": "src/ingest_selector.js",
+  "files": 1,
+  "fingerprint": "024a0a76f40bd255",
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false
+  },
+  "cases": 1142,
+  "cases_hash": "5ea237a7966fa062",
+  "coverage": {
+    "lines": 270,
+    "reached": 269,
+    "files": [
+      {
+        "file": "src/ingest_selector.js",
+        "lines": 270,
+        "reached": 269,
+        "missed": "123"
+      }
+    ]
+  },
+  "generated": 1142,
+  "dropped": 0,
+  "inapplicable": 0
+}

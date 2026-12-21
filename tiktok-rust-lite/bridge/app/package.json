@@ -1,0 +1,10 @@
+{
+  "name": "tiktok-studio-lite-headless-bridge",
+  "version": "1.6.8",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "main": "bridge.js",
+  "dependencies": {
+    "protobufjs": "^8.8.1"
+  }
+}

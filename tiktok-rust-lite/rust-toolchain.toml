@@ -1,0 +1,6 @@
+[toolchain]
+# Pinned to the crate MSRV (`rust-version = "1.88"`) so local and release builds are
+# reproducible and CI fails on MSRV regressions instead of a surprise stable bump.
+channel = "1.88"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

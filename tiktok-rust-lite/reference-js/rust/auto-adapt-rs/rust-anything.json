@@ -1,0 +1,61 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "src/auto_adapt.js",
+  "language": "ts",
+  "kind": "wasm",
+  "crate_name": "auto-adapt-rs",
+  "exports": [
+    {
+      "name": "computeClientTimeDiffMs",
+      "file": "src/auto_adapt.js",
+      "line": 21,
+      "params": [
+        {
+          "name": "reqStartMs",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "respEndMs",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "serverNowMs",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "number",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "evaluateAutoAdaptJson",
+      "file": "src/auto_adapt.js",
+      "line": 51,
+      "params": [
+        {
+          "name": "metricsJson",
+          "ts_type": "string",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "string",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [],
+  "end_state": "scaffold"
+}

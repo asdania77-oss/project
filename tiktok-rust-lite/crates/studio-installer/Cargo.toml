@@ -1,0 +1,23 @@
+[package]
+name = "studio-installer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "tiktok-rust-lite-setup"
+path = "src/main.rs"
+
+[dependencies]
+studio-core = { path = "../studio-core" }
+eframe = "0.31"
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[lints]
+workspace = true
+
+[build-dependencies]
+tauri-winres = "0.3.7"

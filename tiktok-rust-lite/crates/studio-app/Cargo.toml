@@ -1,0 +1,36 @@
+[package]
+name = "tiktok-studio-lite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "tiktok-rust-lite"
+path = "src/main.rs"
+
+[dependencies]
+crc32fast = "1"
+studio-core = { path = "../studio-core" }
+eframe = "0.31"
+egui_dock = { version = "0.16", features = ["serde"] }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+qrcode = "0.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true
+
+[build-dependencies]
+tauri-winres = "0.3.7"

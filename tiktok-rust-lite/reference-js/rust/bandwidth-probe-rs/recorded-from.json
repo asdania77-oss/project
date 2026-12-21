@@ -1,0 +1,27 @@
+{
+  "unit": "src/bandwidth_probe.js",
+  "files": 1,
+  "fingerprint": "7fa31503022bc5c4",
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false
+  },
+  "cases": 144,
+  "cases_hash": "cc7b2bc03fc31329",
+  "coverage": {
+    "lines": 93,
+    "reached": 93,
+    "files": [
+      {
+        "file": "src/bandwidth_probe.js",
+        "lines": 93,
+        "reached": 93,
+        "missed": ""
+      }
+    ]
+  },
+  "generated": 144,
+  "dropped": 0,
+  "inapplicable": 0
+}
