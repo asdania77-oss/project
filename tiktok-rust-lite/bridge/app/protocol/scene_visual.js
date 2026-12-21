@@ -748,10 +748,21 @@ function composeLayerTransformWithClientCrop(
   // normalized crop MediaSDK itself applies for window client insets
   // (ApplyGameWindowClientClip), so for zoom-follow layers express the
   // whole crop (insets + zoom window) there and zero transform.clip to
-  // avoid double-cropping. Geometry is unchanged: translate still shifts
-  // the full frame back by the clipped amount, so the cropped window
-  // lands exactly on the layer box (x, y, width, height) and the cursor
-  // point stays at its center; only the content inside the box moves.
+  // avoid double-cropping.
+  //
+  // prepareClip pre-crops the texture and RE-ORIGINS it: the cropped
+  // window's top-left becomes the texture origin, and MediaSDK paints it
+  // as a box-sized rect (size * scale * (1 - prepareClip fractions) =
+  // width x height) whose top-left is exactly `translate`. Proven on the
+  // installed run #12 build: with translate shifted back by
+  // totalClip * scale (the full-frame origin transform.clip expects),
+  // the painted rect was exactly the resize box shifted up/left by
+  // totalClip * scale — breadcrumb strip above the red box, empty strip
+  // at the box bottom, and a completely empty box when the cursor was at
+  // the right edge (clipLeft * scaleX > canvas width). So for
+  // zoom-follow layers translate must be the box origin itself (x, y);
+  // subtracting the clip again double-counts it. Only the content
+  // inside the fixed box then moves, cursor point at its center.
   const zoomFollow = safeLayer.zoomFollow === true;
   const prepareClip = zoomFollow
     ? {
@@ -783,12 +794,17 @@ function composeLayerTransformWithClientCrop(
     transform: {
       size: { x: rawW, y: rawH },
       scale: { x: scaleX, y: scaleY },
-      // Translate is the origin of the full (unclipped) frame: shift it
-      // back by the clipped amount so the visible content starts exactly
-      // at the layer box (x, y) and fills width/height. Without this,
-      // window insets / user crop push the picture right/down and it
-      // spills out of the resize box looking zoomed.
-      translate: { x: x - totalClipL * scaleX, y: y - totalClipT * scaleY },
+      // Ordinary layers: translate is the origin of the full (unclipped)
+      // frame, shifted back by the clipped amount so the transform.clip
+      // window starts exactly at the layer box (x, y) and fills
+      // width/height. Without this, window insets / user crop push the
+      // picture right/down and it spills out of the resize box looking
+      // zoomed.
+      // Zoom-follow layers: prepareClip already re-origined the cropped
+      // texture (see above), so translate is the box origin itself.
+      translate: zoomFollow
+        ? { x, y }
+        : { x: x - totalClipL * scaleX, y: y - totalClipT * scaleY },
       clip: transformClip,
       flipH: Boolean(safeLayer.flipH),
       flipV: Boolean(safeLayer.flipV),
