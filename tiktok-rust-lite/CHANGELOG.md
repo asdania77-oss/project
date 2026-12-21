@@ -4,6 +4,12 @@ All notable changes to **TikTok Rust Lite** are documented in this file.
 
 ## Unreleased
 
+### Gift Goal (Target Hadiah) + Top 3 Pemberi Hadiah
+
+- Live Feed now has a **Gift Goal (Target Hadiah)** panel: every gift adds its coins/diamonds automatically (combo streaks count their delta only, never double), with collected/target, a progress bar and percent (display capped at 100% while the total keeps counting), an editable target with presets, Reset, and Copy text. Target and collected persist in the profile.
+- **Top 3 Pemberi Hadiah**: per-viewer gift totals for the session (reset per room/account) ranked 1-3 with names and coin totals, updated on every gift.
+- Both can be added to the scene as auto-updating text overlay sources ("Add goal overlay" / "Add Top 3 overlay"); they are ordinary text sources recognised by name, so they can be moved/resized/restyled, and re-render at most once a second (immediately on a whole-percent change).
+
 ### Guest requests (tamu / co-host)
 
 - Live Feed now has a **Guest Requests (Tamu)** panel: viewers who ask in chat ("request tamu", "minta naik", "co-host", ...) are queued with Pending/Accepted/Rejected status, and unknown guest/link-mic IM events are surfaced instead of dropped. Accept/Reject only mark the local queue — this public source has no MediaSDK/bridge guest API (Multi-Guest is only in the closed beta installer), so a guest cannot be brought on air from here yet.

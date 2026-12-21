@@ -1659,6 +1659,7 @@ impl StudioLiteApp {
                     self.avatar_failed.clear();
                     self.live_feed.reset_for_new_room();
                     self.guest_requests.reset();
+                    self.gift_goal.reset_session();
                     self.host_notices.begin_room(&room_id);
                     self.reset_wishes();
                     self.start_live_im_feed(room_id);
@@ -2127,6 +2128,15 @@ impl StudioLiteApp {
                     }
                     self.receive_wishes(&data);
                     self.guest_requests.ingest_im_events(&data, &self.uid);
+                    // Gift Goal + Top 3: same gift events, combo deltas only.
+                    let gift_added = self.gift_goal.ingest_im_events(
+                        &data,
+                        &mut self.profile.live_feed_settings.gift_goal_collected_coins,
+                    );
+                    if gift_added > 0 {
+                        self.save_profile();
+                        self.sync_gift_overlays(false);
+                    }
                     // Visual & audio alerts only fire when at least one visible Alert Box source
                     // exists in the active scene with that event kind enabled.
                     let mut allow_follow = false;

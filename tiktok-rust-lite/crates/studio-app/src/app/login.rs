@@ -305,6 +305,7 @@ impl StudioLiteApp {
         self.clear_active_boost();
         self.live_feed.reset_for_new_room();
         self.guest_requests.reset();
+        self.gift_goal.reset_session();
         self.host_notices.begin_room("");
         self.live_chat_draft.clear();
         self.live_chat_sending = false;

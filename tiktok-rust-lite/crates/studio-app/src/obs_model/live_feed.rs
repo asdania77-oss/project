@@ -172,6 +172,16 @@ pub struct LiveFeedSettings {
     pub alert_use_custom_bg_color: bool,
     #[serde(default = "default_alert_bg_rgba")]
     pub alert_bg_rgba: [u8; 4],
+    /// Gift Goal (Target Hadiah): target in coins/diamonds for 100%.
+    #[serde(default = "default_gift_goal_target_coins")]
+    pub gift_goal_target_coins: u64,
+    /// Gift Goal collected total; persists until the host resets it.
+    #[serde(default)]
+    pub gift_goal_collected_coins: u64,
+}
+
+fn default_gift_goal_target_coins() -> u64 {
+    1000
 }
 
 /// Strips invisible Unicode variation selectors and zero-width formatting marks that
@@ -245,6 +255,8 @@ impl Default for LiveFeedSettings {
             alert_bg_image_path: String::new(),
             alert_use_custom_bg_color: false,
             alert_bg_rgba: default_alert_bg_rgba(),
+            gift_goal_target_coins: default_gift_goal_target_coins(),
+            gift_goal_collected_coins: 0,
         }
     }
 }

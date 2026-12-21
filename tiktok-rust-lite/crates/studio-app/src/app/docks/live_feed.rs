@@ -924,6 +924,258 @@ impl StudioLiteApp {
     }
 
 
+    /// Re-render the Gift Goal / Top 3 scene text overlays (layers named
+    /// `GIFT_GOAL_OVERLAY_NAME` / `TOP_GIFTERS_OVERLAY_NAME`) when their text
+    /// changed. Throttled unless `force` (host action / percent change).
+    pub(in crate::app) fn sync_gift_overlays(&mut self, force: bool) {
+        use crate::app::gift_goal::{
+            GIFT_GOAL_OVERLAY_NAME, TOP_GIFTERS_OVERLAY_NAME, goal_overlay_text, goal_percent,
+        };
+        let collected = self.profile.live_feed_settings.gift_goal_collected_coins;
+        let target = self.profile.live_feed_settings.gift_goal_target_coins.max(1);
+        if !self
+            .gift_goal
+            .overlay_sync_due(goal_percent(collected, target), force)
+        {
+            return;
+        }
+        let goal_text = goal_overlay_text(collected, target);
+        let top_text = self.gift_goal.top_gifters_overlay_text();
+        let mut changed_ids: Vec<String> = Vec::new();
+        for scene in &mut self.profile.scenes {
+            for layer in &mut scene.layers {
+                if layer.kind != LayerKind::Text {
+                    continue;
+                }
+                let desired = if layer.name == GIFT_GOAL_OVERLAY_NAME {
+                    Some(&goal_text)
+                } else if layer.name == TOP_GIFTERS_OVERLAY_NAME {
+                    Some(&top_text)
+                } else {
+                    None
+                };
+                if let Some(desired) = desired
+                    && layer.text_content != *desired
+                {
+                    layer.text_content = desired.clone();
+                    changed_ids.push(layer.id.clone());
+                }
+            }
+        }
+        if changed_ids.is_empty() {
+            return;
+        }
+        for id in &changed_ids {
+            self.render_generated_asset(id, true);
+        }
+        self.mark_scene_dirty();
+    }
+
+    /// Add (or refresh) one auto-updating gift overlay text source in the
+    /// active scene. The layer is recognised by name from then on, so the
+    /// host can move/resize/restyle it like any text source.
+    fn add_gift_overlay_source(&mut self, name: &str, text: String, y: f32) {
+        let existing_id = self
+            .active_scene()
+            .layers
+            .iter()
+            .find(|l| l.kind == LayerKind::Text && l.name == name)
+            .map(|l| l.id.clone());
+        if let Some(id) = existing_id {
+            self.selected_layer_id = Some(id);
+            self.sync_gift_overlays(true);
+            return;
+        }
+        let layer = ObsLayer {
+            id: next_unique_id("layer"),
+            name: name.to_string(),
+            kind: LayerKind::Text,
+            text_content: text,
+            x: 40.0,
+            y,
+            width: 560.0,
+            height: 72.0,
+            source_width: 560.0,
+            source_height: 72.0,
+            ratio_locked: true,
+            text_bold: true,
+            text_bg_color: [0, 0, 0, 160],
+            show_cursor: false,
+            force_winrt: false,
+            ..ObsLayer::default()
+        };
+        let id = layer.id.clone();
+        self.push_new_layer(layer);
+        self.render_generated_asset(&id, true);
+        self.mark_scene_dirty();
+    }
+
+    /// Gift Goal (Target Hadiah) + Top 3 gifters panel. Every gift adds its
+    /// diamonds/coins automatically (combo streaks count their delta only);
+    /// the percent is capped at 100% for display while the total keeps
+    /// counting. Target + collected persist in the profile.
+    fn ui_gift_goal_panel(&mut self, ui: &mut egui::Ui) {
+        use crate::app::gift_goal::{
+            GIFT_GOAL_OVERLAY_NAME, TOP_GIFTERS_OVERLAY_NAME, format_coins, goal_overlay_text,
+            goal_percent,
+        };
+        let collected = self.profile.live_feed_settings.gift_goal_collected_coins;
+        let target = self.profile.live_feed_settings.gift_goal_target_coins.max(1);
+        let percent = goal_percent(collected, target);
+        ui.add_space(4.0);
+        egui::Frame::new()
+            .fill(BG_SURFACE)
+            .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let arrow = if self.gift_goal.panel_open { "▾" } else { "▸" };
+                    if ui
+                        .button(
+                            RichText::new(format!("{arrow} Gift Goal (Target Hadiah)"))
+                                .color(TEXT_PRIMARY)
+                                .strong()
+                                .size(11.5),
+                        )
+                        .clicked()
+                    {
+                        self.gift_goal.panel_open = !self.gift_goal.panel_open;
+                    }
+                    ui.label(
+                        RichText::new(format!(
+                            "{}/{} koin · {percent}%",
+                            format_coins(collected),
+                            format_coins(target)
+                        ))
+                        .color(STATE_AMBER)
+                        .strong()
+                        .size(10.5),
+                    );
+                });
+                if !self.gift_goal.panel_open {
+                    return;
+                }
+                ui.add(
+                    egui::ProgressBar::new(percent as f32 / 100.0)
+                        .text(format!("{percent}%"))
+                        .fill(STATE_AMBER),
+                );
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.label(
+                        RichText::new("Target (koin):")
+                            .color(TEXT_SECONDARY)
+                            .size(10.5),
+                    );
+                    let mut new_target = target;
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut new_target)
+                                .range(1..=100_000_000)
+                                .speed(10.0),
+                        )
+                        .changed()
+                    {
+                        self.profile.live_feed_settings.gift_goal_target_coins = new_target;
+                        self.save_profile();
+                        self.sync_gift_overlays(true);
+                    }
+                    for preset in [100u64, 500, 1000, 5000, 10000] {
+                        if ui
+                            .small_button(RichText::new(format_coins(preset)).size(10.0))
+                            .clicked()
+                        {
+                            self.profile.live_feed_settings.gift_goal_target_coins = preset;
+                            self.save_profile();
+                            self.sync_gift_overlays(true);
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if ui
+                        .button(RichText::new("Reset total").size(10.5))
+                        .on_hover_text("Collected back to 0; target stays")
+                        .clicked()
+                    {
+                        self.profile.live_feed_settings.gift_goal_collected_coins = 0;
+                        self.save_profile();
+                        self.sync_gift_overlays(true);
+                    }
+                    if ui
+                        .button(RichText::new("Copy text").size(10.5))
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(goal_overlay_text(collected, target));
+                    }
+                    if ui
+                        .button(RichText::new("Add goal overlay").size(10.5))
+                        .on_hover_text(
+                            "Text source in this scene, auto-updates as gifts arrive",
+                        )
+                        .clicked()
+                    {
+                        self.add_gift_overlay_source(
+                            GIFT_GOAL_OVERLAY_NAME,
+                            goal_overlay_text(collected, target),
+                            40.0,
+                        );
+                    }
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.label(
+                        RichText::new("Top 3 Pemberi Hadiah")
+                            .color(TEXT_PRIMARY)
+                            .strong()
+                            .size(11.0),
+                    );
+                    if ui
+                        .small_button(RichText::new("Add Top 3 overlay").size(10.0))
+                        .on_hover_text(
+                            "Text source in this scene, auto-updates as gifts arrive",
+                        )
+                        .clicked()
+                    {
+                        let text = self.gift_goal.top_gifters_overlay_text();
+                        self.add_gift_overlay_source(TOP_GIFTERS_OVERLAY_NAME, text, 130.0);
+                    }
+                });
+                let top = self.gift_goal.top_gifters(3);
+                if top.is_empty() {
+                    ui.label(
+                        RichText::new("Belum ada hadiah sesi ini.")
+                            .color(TEXT_SECONDARY)
+                            .size(10.5),
+                    );
+                } else {
+                    for (i, g) in top.iter().enumerate() {
+                        let who = if g.display_id.is_empty() {
+                            g.username.clone()
+                        } else {
+                            format!("{} (@{})", g.username, g.display_id)
+                        };
+                        ui.label(
+                            RichText::new(format!(
+                                "{}. {} — {} koin",
+                                i + 1,
+                                who,
+                                format_coins(g.diamonds)
+                            ))
+                            .color(TEXT_SECONDARY)
+                            .size(10.5),
+                        );
+                    }
+                }
+            });
+        // Catch up a throttled overlay update once the interval passes,
+        // even if no new gift arrives.
+        self.sync_gift_overlays(false);
+    }
+
     /// Guest (tamu/co-host) request queue panel. Accept/Reject only mark the
     /// local queue: this source has no MediaSDK/bridge guest API, so nobody
     /// is brought on air from here (see app/guest_requests.rs).
@@ -1451,6 +1703,7 @@ impl StudioLiteApp {
                     });
             }
 
+            self.ui_gift_goal_panel(ui);
             self.ui_guest_requests_panel(ui);
 
             ui.add_space(6.0);

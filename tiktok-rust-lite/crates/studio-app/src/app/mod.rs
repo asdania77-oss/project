@@ -95,6 +95,7 @@ mod memory_guard;
 mod menu;
 use menu::menu_command;
 mod downloads;
+mod gift_goal;
 mod guest_requests;
 use downloads::ExtensionHub;
 mod settings;
