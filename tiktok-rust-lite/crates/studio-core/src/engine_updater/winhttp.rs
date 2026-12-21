@@ -1,5 +1,5 @@
 #[cfg(target_os = "windows")]
-pub(super) mod winhttp_client {
+pub(crate) mod winhttp_client {
     use crate::win32_util::wide_null_str;
     use std::ffi::c_void;
 
@@ -449,7 +449,7 @@ pub(super) mod winhttp_client {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub(super) mod winhttp_client {
+pub(crate) mod winhttp_client {
     pub fn https_get_bytes(
         _url: &str,
         _range: Option<(u64, u64)>,
