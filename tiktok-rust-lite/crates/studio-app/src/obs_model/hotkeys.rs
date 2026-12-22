@@ -17,12 +17,14 @@ pub enum HotkeyAction {
     DuplicateSource,
     RemoveSource,
     RenameScene,
+    NextScene,
+    PreviousScene,
     Undo,
     Redo,
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 19] = [
         Self::ToggleStream,
         Self::ToggleRecord,
         Self::Highlight,
@@ -38,6 +40,8 @@ impl HotkeyAction {
         Self::DuplicateSource,
         Self::RemoveSource,
         Self::RenameScene,
+        Self::NextScene,
+        Self::PreviousScene,
         Self::Undo,
         Self::Redo,
     ];
@@ -59,6 +63,8 @@ impl HotkeyAction {
             Self::DuplicateSource => "Duplicate Source",
             Self::RemoveSource => "Remove Source",
             Self::RenameScene => "Rename Scene",
+            Self::NextScene => "Next Scene",
+            Self::PreviousScene => "Previous Scene",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
         }
@@ -141,6 +147,10 @@ pub struct HotkeyMap {
     pub remove_source: Option<HotkeyBinding>,
     #[serde(default = "default_hk_rename_scene")]
     pub rename_scene: Option<HotkeyBinding>,
+    #[serde(default = "default_hk_next_scene")]
+    pub next_scene: Option<HotkeyBinding>,
+    #[serde(default = "default_hk_previous_scene")]
+    pub previous_scene: Option<HotkeyBinding>,
     #[serde(default = "default_hk_undo")]
     pub undo: Option<HotkeyBinding>,
     #[serde(default = "default_hk_redo")]
@@ -169,6 +179,12 @@ fn default_hk_remove() -> Option<HotkeyBinding> {
 fn default_hk_rename_scene() -> Option<HotkeyBinding> {
     Some(HotkeyBinding::new("F2", false, false, false))
 }
+fn default_hk_next_scene() -> Option<HotkeyBinding> {
+    Some(HotkeyBinding::new("PageDown", false, false, false))
+}
+fn default_hk_previous_scene() -> Option<HotkeyBinding> {
+    Some(HotkeyBinding::new("PageUp", false, false, false))
+}
 fn default_hk_undo() -> Option<HotkeyBinding> {
     Some(HotkeyBinding::new("Z", true, false, false))
 }
@@ -194,6 +210,8 @@ impl Default for HotkeyMap {
             duplicate_source: default_hk_duplicate(),
             remove_source: default_hk_remove(),
             rename_scene: default_hk_rename_scene(),
+            next_scene: default_hk_next_scene(),
+            previous_scene: default_hk_previous_scene(),
             undo: default_hk_undo(),
             redo: default_hk_redo(),
         }
@@ -226,6 +244,8 @@ impl HotkeyMap {
             HotkeyAction::DuplicateSource => self.duplicate_source.as_ref(),
             HotkeyAction::RemoveSource => self.remove_source.as_ref(),
             HotkeyAction::RenameScene => self.rename_scene.as_ref(),
+            HotkeyAction::NextScene => self.next_scene.as_ref(),
+            HotkeyAction::PreviousScene => self.previous_scene.as_ref(),
             HotkeyAction::Undo => self.undo.as_ref(),
             HotkeyAction::Redo => self.redo.as_ref(),
         }
@@ -264,6 +284,8 @@ impl HotkeyMap {
             HotkeyAction::DuplicateSource => &mut self.duplicate_source,
             HotkeyAction::RemoveSource => &mut self.remove_source,
             HotkeyAction::RenameScene => &mut self.rename_scene,
+            HotkeyAction::NextScene => &mut self.next_scene,
+            HotkeyAction::PreviousScene => &mut self.previous_scene,
             HotkeyAction::Undo => &mut self.undo,
             HotkeyAction::Redo => &mut self.redo,
         }
@@ -391,4 +413,27 @@ fn live_highlight_rebind_and_old_profiles() {
         Some(HotkeyAction::ToggleRecord)
     );
     assert!(old.get(HotkeyAction::Highlight).is_none());
+}
+
+#[test]
+fn next_previous_scene_hotkey_defaults_and_rebind() {
+    let mut hk: HotkeyMap = serde_json::from_str("{}").unwrap();
+    assert_eq!(
+        hk.match_action("PageDown", false, false, false),
+        Some(HotkeyAction::NextScene)
+    );
+    assert_eq!(
+        hk.match_action("PageUp", false, false, false),
+        Some(HotkeyAction::PreviousScene)
+    );
+    hk.set(
+        HotkeyAction::NextScene,
+        Some(HotkeyBinding::new("N", true, false, false)),
+    );
+    let hk: HotkeyMap = serde_json::from_value(serde_json::to_value(hk).unwrap()).unwrap();
+    assert_eq!(
+        hk.match_action("N", true, false, false),
+        Some(HotkeyAction::NextScene)
+    );
+    assert_eq!(hk.match_action("PageDown", false, false, false), None);
 }

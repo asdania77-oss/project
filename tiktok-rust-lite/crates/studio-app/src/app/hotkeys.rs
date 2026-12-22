@@ -244,7 +244,14 @@ impl StudioLiteApp {
             if let Some(token) = egui_key_to_token(key)
                 && let Some(action) = self.profile.hotkeys.match_action(token, ctrl, alt, shift)
             {
-                if action == HotkeyAction::Highlight && repeat {
+                if repeat
+                    && matches!(
+                        action,
+                        HotkeyAction::Highlight
+                            | HotkeyAction::NextScene
+                            | HotkeyAction::PreviousScene
+                    )
+                {
                     continue;
                 }
                 self.execute_hotkey_action(action);
@@ -427,6 +434,8 @@ impl StudioLiteApp {
                 }
                 self.begin_scene_rename(self.profile.active_scene_idx);
             }
+            HotkeyAction::NextScene => self.switch_scene_relative(1),
+            HotkeyAction::PreviousScene => self.switch_scene_relative(-1),
             HotkeyAction::Undo => self.undo(),
             HotkeyAction::Redo => self.redo(),
         }
