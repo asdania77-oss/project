@@ -241,12 +241,12 @@ impl SnapshotWorker {
         // capture layer that GDI cannot read (black PrintWindow) otherwise turns
         // into a back-to-back snapshot/decode loop at whatever rate the bridge
         // answers, competing with the cursor and the captured app.
+        // Idle keeps the offline rate: the preview must stay smooth
+        // while Ready, and this fallback only runs when GDI/shared
+        // surface cannot read the capture at all.
+        let _ = idle_offline;
         let min_interval = if output_active {
             Duration::from_millis(125)
-        } else if idle_offline {
-            // Untouched Ready: the JPEG fallback (SDK snapshot + disk +
-            // decode) must not run 4x/s for a preview nobody is touching.
-            Duration::from_millis(1000)
         } else {
             Duration::from_millis(250)
         };
@@ -536,20 +536,11 @@ impl PreviewOutput {
         program_gen: Option<u64>,
     ) -> bool {
         studio_core::diagnostic_log::render_phase(studio_core::diagnostic_log::Phase::Publish);
-        // Adaptive fingerprint: while frames keep changing (moving display
-        // overlay), a full-frame CRC32 every publish is a wasted pass over
-        // ~2 MB. After 3 changed frames, CRC only every 10th publish to
-        // re-arm static detection; skipped frames get a unique hash so
-        // they always upload. Static detection itself is unchanged.
+        // Sampled fingerprint (see preview_frame_fingerprint): cheap
+        // enough to run every publish, so a static capture frame is
+        // deduped immediately instead of re-uploaded to the GPU.
         self.publish_tick = self.publish_tick.wrapping_add(1);
-        let hash = if self.changed_streak >= 3 && self.publish_tick % 10 != 0 {
-            ((image.size[0] as u64) << 48)
-                | ((image.size[1] as u64) << 32)
-                | (1u64 << 47)
-                | (self.publish_tick & 0xffff_ffff)
-        } else {
-            preview_frame_fingerprint(&image)
-        };
+        let hash = preview_frame_fingerprint(&image);
         let preview = preview_gen.filter(|&g| self.preview != Some((g, hash)));
         let program = program_gen.filter(|&g| self.program != Some((g, hash)));
         if preview.is_none() && program.is_none() {

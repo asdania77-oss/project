@@ -715,6 +715,13 @@ fn scale_bgra<'a>(
 ) -> ColorImage {
     let w = (target.0 as usize).clamp(1, width);
     let h = (target.1 as usize).clamp(1, height);
+    // The tolerant mip pick lands within ~13% of the stage size.
+    // Bilinear-resampling that on CPU every readback was a full-frame
+    // per-pixel pass for a sub-15% size change; hand egui the mip
+    // frame as-is and let its GPU LINEAR sampling cover the small
+    // difference at no CPU cost and no visible quality loss.
+    let close = width <= w + w / 7 && height <= h + h / 7;
+    let (w, h) = if close { (width, height) } else { (w, h) };
     let mut pixels = crate::win_preview::take_frame_buffer(w * h);
     if (w, h) == (width, height) {
         for y in 0..height {

@@ -2572,16 +2572,11 @@ pub(super) mod win32_gdi {
                 // the single most expensive preview step: 5 FPS while
                 // content moves, 2 FPS once it proves static. The
                 // resized/cropped scaled frame is reused in between.
-                if idle_offline {
-                    // Untouched Ready: compose already ticks at 1 FPS;
-                    // a proven-static window only re-prints every other
-                    // tick and reuses its scaled frame in between.
-                    if entry.static_streak >= 3 {
-                        Duration::from_millis(2000)
-                    } else {
-                        Duration::from_millis(1000)
-                    }
-                } else if entry.static_streak >= 3 {
+                // Idle matches editing: the preview must stay smooth
+                // while Ready, so an occluded window re-prints at the
+                // same rate and reuses its scaled frame in between.
+                let _ = idle_offline;
+                if entry.static_streak >= 3 {
                     Duration::from_millis(500)
                 } else {
                     Duration::from_millis(200)

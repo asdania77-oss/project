@@ -467,11 +467,10 @@ pub struct RuntimeCadence {
     pub allow_mediasdk_snapshot: bool,
     pub fast_preview_scale: bool,
     pub max_preview_dim: u32,
-    /// Ready and untouched: not live/record/busy/interacting. Capture
-    /// preview drops to a 1 FPS tick in this state (see
-    /// `limit_capture_preview_load_counted`); any interaction or going
-    /// live restores full cadence on the next frame. Editor-only: the
-    /// encoder/output cadence and quality never read this flag.
+    /// Ready and untouched: not live/record/busy/interacting. The
+    /// preview stays smooth in this state (user requirement: idle
+    /// preview must not stutter); lightness comes from the capture
+    /// path itself, not from dropping frames or resolution.
     pub idle_offline: bool,
 }
 
@@ -562,11 +561,10 @@ pub fn compute_runtime_cadence(input: RuntimePowerInput) -> RuntimeCadence {
     let active_ui = input.focused || input.live_feed_popped_out;
 
     let saving = input.low_power_preview && (input.is_live || input.is_recording);
-    // Offline and untouched: nothing on air, nobody editing. Running the
-    // editor preview + full UI repaint at 30 FPS here cost double-digit
-    // CPU on the user's laptop while merely Ready. Drop to a slow tick;
-    // any input, drag, scene change or going live restores full cadence
-    // on the very next frame, and live chat push wakes the UI directly.
+    // Offline and untouched: nothing on air, nobody editing. The user
+    // requires the idle preview to stay smooth and full quality, so
+    // cadence matches offline editing (15 FPS focused); CPU is saved
+    // in the capture/compose/upload path, never by stuttering here.
     let idle_offline = !input.is_live
         && !input.is_recording
         && !input.busy_or_polling
@@ -576,7 +574,7 @@ pub fn compute_runtime_cadence(input: RuntimePowerInput) -> RuntimeCadence {
     } else if input.eco_mode {
         Some(if active_ui { 200 } else { 600 })
     } else if idle_offline {
-        Some(if active_ui { 250 } else { 500 })
+        Some(if active_ui { 67 } else { 100 })
     } else if saving {
         // Keep time between frames consistent across orientations. Cut pixels
         // before sacrificing motion, leaving the SDK encoder on its own clock.
@@ -660,10 +658,6 @@ pub fn compute_runtime_cadence(input: RuntimePowerInput) -> RuntimeCadence {
             (true, true) | (false, false) => 640,
             (false, true) => 480,
         })
-    } else if idle_offline {
-        // Smaller idle compose; full detail returns the moment the
-        // user interacts or goes live.
-        max_preview_dim.min(854)
     } else {
         max_preview_dim
     };
@@ -677,7 +671,7 @@ pub fn compute_runtime_cadence(input: RuntimePowerInput) -> RuntimeCadence {
         drop_preview_buffers,
         preview_paused_by_eco,
         allow_mediasdk_snapshot,
-        fast_preview_scale: input.eco_mode || !active_ui || idle_offline,
+        fast_preview_scale: input.eco_mode || !active_ui,
         max_preview_dim,
         idle_offline,
     }
@@ -730,18 +724,12 @@ pub fn limit_capture_preview_load_counted(
     } else {
         base_tier
     };
-    // Idle offline with a capture overlay is the expensive Ready state
-    // the user measured at 16-20% CPU (vs ~3% with the overlay deleted):
-    // every tick pays PrintWindow/desktop blit + compose + fingerprint +
-    // texture upload + full UI repaint for a preview nobody is touching.
-    // Drop the editor copy to 1 FPS/640px while untouched; the first
-    // pointer/key/drag/scene change or going live restores the tiers
-    // above on the next frame, and the live output is never involved.
-    let minimum_interval_ms = if cadence.idle_offline {
-        1000
-    } else {
-        [67, 100, 125, 167, 200][tier.min(4)]
-    };
+    // Idle uses the same tiers as editing: the preview must stay
+    // smooth and full quality while Ready. The tiers only bound how
+    // many capture overlays share one serial compose worker; the
+    // per-frame capture cost itself is cut in the GDI/compose/upload
+    // path (see win_preview), not by stuttering the idle preview.
+    let minimum_interval_ms = [67, 100, 125, 167, 200][tier.min(4)];
     let interval_ms = interval_ms.max(minimum_interval_ms);
     cadence.preview_interval_ms = Some(interval_ms);
     cadence.repaint_interval_ms = Some(
@@ -749,11 +737,9 @@ pub fn limit_capture_preview_load_counted(
             .repaint_interval_ms
             .map_or(interval_ms, |current| current.max(interval_ms)),
     );
-    cadence.max_preview_dim = cadence.max_preview_dim.min(if cadence.idle_offline {
-        640
-    } else {
-        [854, 720, 640, 540, 480][tier.min(4)]
-    });
+    cadence.max_preview_dim = cadence
+        .max_preview_dim
+        .min([854, 720, 640, 540, 480][tier.min(4)]);
     cadence.fast_preview_scale = true;
 }
 
@@ -1989,7 +1975,7 @@ mod tests {
             under_load: false,
             low_power_preview: false,
             live_feed_popped_out: false,
-            interacting: true, // editing cadence; idle offline is slower still
+            interacting: true, // editing cadence; idle matches it (smooth idle)
         };
         let mut cadence = compute_runtime_cadence(input);
         limit_capture_preview_load(&mut cadence, true, false);
@@ -2015,26 +2001,26 @@ mod tests {
         assert_eq!(cadence.preview_interval_ms, Some(67));
         assert_eq!(cadence.max_preview_dim, 1280);
 
-        // Idle offline (not interacting) with capture overlays drops to
-        // a 1 FPS/640px editor tick: capture+compose+upload+repaint at
-        // 4 FPS was the measured 16-20% idle CPU. One overlay is enough
-        // to trigger it; interacting/live tiers above are unchanged.
+        // Idle offline (not interacting) stays smooth: same tiers as
+        // editing, never a stutter tick. Lightness comes from the
+        // capture path, not from dropping idle frames/resolution.
         let idle = RuntimePowerInput {
             interacting: false,
             ..input
         };
-        for count in [1, 6] {
+        for (count, interval, dim) in [(1, 67, 854), (6, 167, 540)] {
             let mut cadence = compute_runtime_cadence(idle);
             assert!(cadence.idle_offline);
             limit_capture_preview_load_counted(&mut cadence, count, false);
-            assert_eq!(cadence.preview_interval_ms, Some(1000), "count {count}");
-            assert_eq!(cadence.repaint_interval_ms, Some(1000), "count {count}");
-            assert_eq!(cadence.max_preview_dim, 640, "count {count}");
+            assert_eq!(cadence.preview_interval_ms, Some(interval), "count {count}");
+            assert_eq!(cadence.repaint_interval_ms, Some(interval), "count {count}");
+            assert_eq!(cadence.max_preview_dim, dim, "count {count}");
         }
-        // Idle without capture keeps the 250ms tick (cheap layers only).
+        // Idle without capture is the same smooth 15 FPS editing tick.
         let mut cadence = compute_runtime_cadence(idle);
         limit_capture_preview_load_counted(&mut cadence, 0, false);
-        assert_eq!(cadence.preview_interval_ms, Some(250));
+        assert_eq!(cadence.preview_interval_ms, Some(67));
+        assert_eq!(cadence.max_preview_dim, 1280);
     }
 
     #[test]

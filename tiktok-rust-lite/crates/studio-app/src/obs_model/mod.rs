@@ -1186,13 +1186,14 @@ mod tests {
             (portrait.preview_interval_ms, portrait.max_preview_dim),
             (Some(33), 720)
         );
-        // Offline and untouched (Ready, not live, nobody editing): the
-        // preview + repaint clock idles at 4 FPS instead of 30, so CPU
-        // sits near zero. Interaction restores editing cadence at once.
+        // Offline and untouched (Ready, not live, nobody editing):
+        // idle preview stays smooth at editing cadence and full
+        // detail (user requirement); lightness comes from the
+        // capture path, not from stuttering the idle preview.
         let normal = compute_runtime_cadence(base);
-        assert_eq!(normal.preview_interval_ms, Some(250));
-        assert_eq!(normal.repaint_interval_ms, Some(250));
-        assert_eq!(normal.max_preview_dim, 854);
+        assert_eq!(normal.preview_interval_ms, Some(67));
+        assert_eq!(normal.repaint_interval_ms, Some(67));
+        assert_eq!(normal.max_preview_dim, 1280);
         assert_eq!(normal.peaks_interval_ms, Some(500));
         assert!(normal.allow_mediasdk_snapshot);
         assert!(!normal.drop_preview_buffers);
@@ -1204,7 +1205,7 @@ mod tests {
         assert_eq!(editing.peaks_interval_ms, Some(100));
         assert_eq!(editing.max_preview_dim, 1280);
         for (focused, is_live, is_recording, under_load, interval, cap) in [
-            (false, false, false, false, 500, 854),
+            (false, false, false, false, 100, 1280),
             (true, true, false, false, 33, 1280),
             (true, false, true, false, 33, 1280),
             (true, true, false, true, 50, 1280),
@@ -1406,7 +1407,7 @@ mod tests {
             fullscreen_game_foreground: true,
             ..base
         });
-        assert_eq!(game_focused.preview_interval_ms, Some(250)); // focused but offline idle
+        assert_eq!(game_focused.preview_interval_ms, Some(67)); // focused offline idle stays smooth
         assert!(game_focused.allow_mediasdk_snapshot);
 
         // Minimize stops polling but keeps the last good frame for restore.

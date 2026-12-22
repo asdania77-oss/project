@@ -44,6 +44,24 @@ fn monitor_region(
     layer: &ObsLayer,
     displays: &[win32_gdi::DesktopDisplay],
 ) -> Option<(i32, i32, i32, i32)> {
+    monitor_region_cropped(
+        layer,
+        displays,
+        (
+            layer.crop_left,
+            layer.crop_top,
+            layer.crop_right,
+            layer.crop_bottom,
+        ),
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn monitor_region_cropped(
+    layer: &ObsLayer,
+    displays: &[win32_gdi::DesktopDisplay],
+    crop: (f32, f32, f32, f32),
+) -> Option<(i32, i32, i32, i32)> {
     // SDK rect.left/top can be zero on *every* output. Never guess the primary monitor.
     let did = layer.payload["did"]
         .as_str()
@@ -58,12 +76,7 @@ fn monitor_region(
         height,
         layer.source_width,
         layer.source_height,
-        (
-            layer.crop_left,
-            layer.crop_top,
-            layer.crop_right,
-            layer.crop_bottom,
-        ),
+        crop,
     );
     Some((left + x, top + y, w, h))
 }
@@ -1108,9 +1121,36 @@ fn blit_bgra_onto_canvas(
         if !b.flip_h {
             let src_start = (src_row_off + x_start) * 4;
             let src_slice = &b.src_rgba[src_start..src_start + copy_w * 4];
+            // BGRA -> RGBA is a byte swap of lanes 0/2 plus opaque
+            // alpha. Do it two pixels at a time with SWAR masks
+            // instead of per-channel Color32 construction: this blit
+            // runs over every capture pixel of every preview frame
+            // and was a measurable slice of idle capture CPU.
+            let mut dst_chunks = dst_slice.as_chunks_mut::<2>().0.iter_mut();
+            let mut src_chunks = src_slice.as_chunks::<8>().0.iter();
+            for (dst_px, src_px) in dst_chunks.by_ref().zip(src_chunks.by_ref()) {
+                let v = u64::from_le_bytes(*src_px);
+                let swapped = ((v & 0x0000_00ff_0000_00ff) << 16)
+                    | (v & 0x0000_ff00_0000_ff00)
+                    | ((v & 0x00ff_0000_00ff_0000) >> 16)
+                    | 0xff00_0000_ff00_0000;
+                dst_px[0] = Color32::from_rgba_unmultiplied(
+                    swapped as u8,
+                    (swapped >> 8) as u8,
+                    (swapped >> 16) as u8,
+                    255,
+                );
+                dst_px[1] = Color32::from_rgba_unmultiplied(
+                    (swapped >> 32) as u8,
+                    (swapped >> 40) as u8,
+                    (swapped >> 48) as u8,
+                    255,
+                );
+            }
             for (dst_px, src_px) in dst_slice
                 .iter_mut()
-                .zip(src_slice.as_chunks::<4>().0.iter())
+                .skip(copy_w & !1)
+                .zip(src_slice.as_chunks::<4>().0.iter().skip(copy_w & !1))
             {
                 *dst_px = Color32::from_rgb(src_px[2], src_px[1], src_px[0]);
             }
@@ -1193,12 +1233,44 @@ fn blend_mix_div255_matches_plain_division_for_every_alpha() {
     }
 }
 
-/// A sampled hash can miss a pointer or a thin moving overlay on a static desktop.
-/// Check the whole buffer without copying it or retaining a previous frame.
+/// Fingerprint for publish dedupe only (skip re-uploading an unchanged
+/// preview). A full-frame CRC32 over ~2 MB every publish was a wasted
+/// pass while a capture overlay moves; sample ~16k pixels spread over
+/// the whole frame instead. A moving capture/avatar changes sampled
+/// pixels with overwhelming probability; the worst case of a miss is
+/// one skipped upload of a frame that differs only between samples,
+/// corrected by the next publish. Quality of published frames is
+/// unaffected.
 pub fn preview_frame_fingerprint(img: &ColorImage) -> u64 {
-    ((img.size[0] as u64) << 48)
-        | ((img.size[1] as u64) << 32)
-        | u64::from(crc32fast::hash(img.as_raw()))
+    let raw = img.as_raw();
+    let pixels = raw.len() / 4;
+    let step = (pixels / 16384).max(1);
+    let mut hash = 0xcbf2_9ce4_8422_2325u64 ^ (raw.len() as u64);
+    // Dense head/tail (cursor, clocks, counters live at edges) plus
+    // the strided body sample.
+    for i in (0..pixels.min(64)).chain(pixels.saturating_sub(64)..pixels) {
+        let px = u32::from_le_bytes([
+            raw[i * 4],
+            raw[i * 4 + 1],
+            raw[i * 4 + 2],
+            raw[i * 4 + 3],
+        ]);
+        hash ^= u64::from(px);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let mut i = 0;
+    while i < pixels {
+        let px = u32::from_le_bytes([
+            raw[i * 4],
+            raw[i * 4 + 1],
+            raw[i * 4 + 2],
+            raw[i * 4 + 3],
+        ]);
+        hash ^= u64::from(px);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        i += step;
+    }
+    ((img.size[0] as u64) << 48) | ((img.size[1] as u64) << 32) | (hash & 0xffff_ffff)
 }
 
 pub fn compute_preview_dimensions(
@@ -1666,15 +1738,12 @@ pub fn compose_local_obs_preview(
                         image_cache.displays =
                             Some((Instant::now(), win32_gdi::desktop_displays()));
                     }
-                    let mut monitor_layer = layer.clone();
-                    monitor_layer.crop_left = eff_crop.0;
-                    monitor_layer.crop_top = eff_crop.1;
-                    monitor_layer.crop_right = eff_crop.2;
-                    monitor_layer.crop_bottom = eff_crop.3;
-                    let Some(region) = image_cache
-                        .displays
-                        .as_ref()
-                        .and_then(|(_, displays)| monitor_region(&monitor_layer, displays))
+                    // No layer.clone() here: ObsLayer carries a JSON
+                    // payload, and deep-cloning it every preview frame
+                    // for a crop override was pure allocator traffic.
+                    let Some(region) = image_cache.displays.as_ref().and_then(|(_, displays)| {
+                        monitor_region_cropped(layer, displays, eff_crop)
+                    })
                     else {
                         needs_mediasdk_fallback = true;
                         continue;
