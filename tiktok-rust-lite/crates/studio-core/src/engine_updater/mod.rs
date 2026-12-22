@@ -2168,6 +2168,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    // Windows named pipes / driver install: cannot run on other OSes.
+    #[cfg(target_os = "windows")]
     #[test]
     fn usb_driver_integrity_checks_match_mismatch_missing_hash_and_deletes_on_failure() {
         let zadig_bytes = b"fake-zadig-installer-binary-payload";

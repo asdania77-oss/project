@@ -91,6 +91,25 @@ fn selection_rect(layer: &ObsLayer, uv: Rect) -> Rect {
     )
 }
 
+/// Selection box in canvas coordinates as the layer is actually drawn:
+/// the raw selection rect mapped through its Group header's transform
+/// (the same transform `flatten_scene_layers` applies for preview/live).
+/// Without this, a child of a moved/resized group kept its selection box
+/// at the raw stored coordinates while the child itself was drawn offset
+/// and scaled by the header. Mapping the raw rect (instead of building
+/// one from the displayed layer) also mirrors the uv sub-rect correctly
+/// under a flipped parent.
+fn displayed_selection_rect(layers: &[ObsLayer], layer: &ObsLayer, uv: Rect) -> Rect {
+    let raw = selection_rect(layer, uv);
+    match layer_parent_transform(layers, layer) {
+        Some(transform) => {
+            let rect = transform.map_rect([raw.left(), raw.top(), raw.right(), raw.bottom()]);
+            Rect::from_min_max(Pos2::new(rect[0], rect[1]), Pos2::new(rect[2], rect[3]))
+        }
+        None => raw,
+    }
+}
+
 impl ActiveCanvasDrag {
     fn start(mut raw_layer: ObsLayer, handle: DragHandle, hit_uv: Rect) -> Self {
         let bounds = selection_rect(&raw_layer, hit_uv);
@@ -105,6 +124,8 @@ impl ActiveCanvasDrag {
             raw_layer,
             hit_uv,
             cropping: false,
+            parent_transform: None,
+            needs_scene_sync: false,
         }
     }
 }
@@ -144,16 +165,38 @@ fn drag_selection_with_threshold(
     shift: bool,
     snap_threshold: f32,
 ) -> SnapGuides {
+    // A child of a moved/resized/flipped group is drawn through the
+    // header transform, so canvas-space deltas/handles must be converted
+    // into the child's stored coordinates or the box would lag/lead the
+    // cursor and resize the wrong edge. Snap guides are canvas-space
+    // lines while the stored rect is not, so snapping is disabled for
+    // transformed children instead of snapping to the wrong place.
+    let (handle, delta, snap_threshold) = match drag.parent_transform {
+        Some(transform) => (
+            transform.child_handle(drag.handle),
+            transform.canvas_delta_to_child(delta),
+            0.0,
+        ),
+        None => (drag.handle, delta, snap_threshold),
+    };
     if drag.cropping {
-        layer.drag_media_crop(drag.handle, delta);
+        layer.drag_media_crop(handle, delta);
         return SnapGuides::default();
     }
     let uv = drag.hit_uv;
     let preserve_aspect = crate::obs_model::canvas_resize_preserves_aspect(shift);
+    // The canvas handle was already checked against the layer's lock at
+    // drag start; under a flipped parent the stored handle is mirrored
+    // and would fail that same check, sticking the drag. Unlock for the
+    // step (the anchored canvas edge still stays fixed) and restore.
+    let was_locked = layer.locked;
+    if drag.parent_transform.is_some() {
+        layer.locked = false;
+    }
     let guides = apply_drag_step(
         &mut drag.raw_layer,
         layer,
-        drag.handle,
+        handle,
         delta,
         Vec2::new(cw, ch),
         snap_threshold,
@@ -167,6 +210,7 @@ fn drag_selection_with_threshold(
             layer.y -= uv.min.y * layer.height;
         }
     }
+    layer.locked = was_locked;
     guides
 }
 
@@ -1029,6 +1073,15 @@ impl StudioLiteApp {
     }
 
     fn clear_live_state(&mut self) {
+        // Stop the chat WebSocket too; otherwise it reconnects forever
+        // after live ends and its events are discarded.
+        if self.is_live || !self.active_room_id.is_empty() {
+            if let Some(client) = self.bridge.clone() {
+                thread::spawn(move || {
+                    let _ = client.call("im.stop", json!({}), Duration::from_secs(5));
+                });
+            }
+        }
         if let Some(flag) = self.live_stop_flag.take() {
             flag.store(true, Ordering::SeqCst);
         }
@@ -1467,6 +1520,9 @@ impl StudioLiteApp {
                     seq,
                 } => {
                     self.handle_alert_card_rendered(layer_id, path, width, height, seq);
+                }
+                WorkerMsg::AlertCardFailed { layer_id, seq } => {
+                    self.handle_alert_card_failed(layer_id, seq);
                 }
                 WorkerMsg::ScenesExported(path) => {
                     self.scene_export_busy = false;
@@ -2159,9 +2215,14 @@ impl StudioLiteApp {
                     }
                 } else if evt == "im.hostNotice" {
                     self.host_notices.receive(&data);
-                } else if evt == "im.events" && self.is_live {
+                } else if evt == "im.events" {
+                    // Ingest even during start/stop transitions: events already
+                    // drained from the bridge must reach sisi, never be dropped.
+                    let was_live = self.is_live;
                     let added = self.live_feed.ingest_im_events(&data, &self.uid);
-                    self.live_report.record_im_events(&data, &self.uid);
+                    if was_live {
+                        self.live_report.record_im_events(&data, &self.uid);
+                    }
                     // Otomatis tandai terhubung saat kita benar-benar menerima event IM,
                     // meski bridge tidak pernah mengirim im.status "connected" secara eksplisit.
                     if added > 0 {
@@ -2170,15 +2231,21 @@ impl StudioLiteApp {
                             self.live_feed.transport = "ws".into();
                         }
                     }
-                    self.receive_wishes(&data);
+                    if was_live {
+                        self.receive_wishes(&data);
+                    }
                     // Guest request feature removed (host order
                     // 2026-12-22): all chat/events already pushed to
                     // the bundled sisi server inside ingest_im_events.
                     // Gift Goal + Top 3: same gift events, combo deltas only.
-                    let gift_added = self.gift_goal.ingest_im_events(
-                        &data,
-                        &mut self.profile.live_feed_settings.gift_goal_collected_coins,
-                    );
+                    let gift_added = if was_live {
+                        self.gift_goal.ingest_im_events(
+                            &data,
+                            &mut self.profile.live_feed_settings.gift_goal_collected_coins,
+                        )
+                    } else {
+                        0
+                    };
                     if gift_added > 0 {
                         self.save_profile();
                         self.sync_gift_overlays(false);
@@ -2211,7 +2278,7 @@ impl StudioLiteApp {
                         }
                     }
                     let any_alert_source = allow_follow || allow_gift || allow_share;
-                    if added > 0 && any_alert_source {
+                    if was_live && added > 0 && any_alert_source {
                         for index in appended_feed_items(&self.live_feed, added) {
                             let item = &self.live_feed.items[index];
                             let enabled = match item.kind {
@@ -2225,7 +2292,8 @@ impl StudioLiteApp {
                             }
                         }
                     }
-                    if added > 0
+                    if was_live
+                        && added > 0
                         && any_alert_source
                         && let Some(alert_kind) =
                             detect_alert_sound_kind(&data, &self.profile.live_feed_settings)
@@ -2400,11 +2468,20 @@ impl StudioLiteApp {
         }
         if let Some(client) = self.bridge.clone() {
             thread::spawn(move || {
-                let _ = client.call(
-                    "im.start",
-                    json!({ "roomId": room_id }),
-                    Duration::from_secs(10),
-                );
+                // Chat must never die silently: retry a few times and log.
+                for attempt in 0..3 {
+                    match client.call(
+                        "im.start",
+                        json!({ "roomId": room_id.clone() }),
+                        Duration::from_secs(10),
+                    ) {
+                        Ok(_) => return,
+                        Err(err) => {
+                            eprintln!("[live-im] im.start attempt {} failed: {err}", attempt + 1);
+                            thread::sleep(Duration::from_millis(500 * (attempt + 1)));
+                        }
+                    }
+                }
             });
         }
     }
@@ -2693,14 +2770,15 @@ impl StudioLiteApp {
                 if !layer.visible || !layer.kind.is_visual_renderable() {
                     continue;
                 }
+                let shown = displayed_layer_rect(&self.active_scene().layers, layer);
                 let lr = canvas_to_screen_rect(
                     stage_rect,
                     cw,
                     ch,
-                    layer.x,
-                    layer.y,
-                    layer.width,
-                    layer.height,
+                    shown.left(),
+                    shown.top(),
+                    shown.width(),
+                    shown.height(),
                 )
                 .intersect(stage_rect);
                 if lr.width() > 2.0 && lr.height() > 2.0 {
@@ -2737,14 +2815,15 @@ impl StudioLiteApp {
                 if st.is_some_and(|s| s.state == "streaming") {
                     continue;
                 }
+                let shown = displayed_layer_rect(&self.active_scene().layers, layer);
                 let lr = canvas_to_screen_rect(
                     stage_rect,
                     cw,
                     ch,
-                    layer.x,
-                    layer.y,
-                    layer.width,
-                    layer.height,
+                    shown.left(),
+                    shown.top(),
+                    shown.width(),
+                    shown.height(),
                 )
                 .intersect(stage_rect);
                 if lr.width() < 90.0 || lr.height() < 60.0 {
@@ -3109,7 +3188,11 @@ impl StudioLiteApp {
                     continue;
                 }
                 let uv = self.selection_uv(layer);
-                let lr = on_screen(selection_rect(layer, uv));
+                let lr = on_screen(displayed_selection_rect(
+                    &self.active_scene().layers,
+                    layer,
+                    uv,
+                ));
                 if uv.is_positive() && lr.contains(pos) {
                     picked = Some(layer.id.clone());
                     break;
@@ -3134,7 +3217,11 @@ impl StudioLiteApp {
                     .find(|l| &l.id == sel_id && l.visible)
             {
                 let uv = selected_frame_uv(sel_layer, self.selection_uv(sel_layer));
-                let lr = on_screen(selection_rect(sel_layer, uv));
+                let lr = on_screen(displayed_selection_rect(
+                    &self.active_scene().layers,
+                    sel_layer,
+                    uv,
+                ));
                 if uv.is_positive()
                     && let Some(handle) = hit_test_handles(lr, pos, 9.0)
                     && sel_layer.allows_drag(handle)
@@ -3149,7 +3236,11 @@ impl StudioLiteApp {
                         continue;
                     }
                     let uv = self.selection_uv(layer);
-                    let lr = on_screen(selection_rect(layer, uv));
+                    let lr = on_screen(displayed_selection_rect(
+                        &self.active_scene().layers,
+                        layer,
+                        uv,
+                    ));
                     if uv.is_positive()
                         && let Some(handle) = hit_test_handles(lr, pos, 9.0)
                     {
@@ -3169,7 +3260,18 @@ impl StudioLiteApp {
                 if let Some(raw_layer) = raw_layer {
                     self.pending_auto_frame_layers.remove(&layer_id);
                     self.selected_layer_id = Some(layer_id);
+                    let parent_transform =
+                        layer_parent_transform(&self.active_scene().layers, &raw_layer);
                     let mut drag = ActiveCanvasDrag::start(raw_layer, handle, hit_uv);
+                    drag.parent_transform = parent_transform;
+                    // Headers have no bridge layer of their own and a
+                    // transformed child's bridge geometry is its flattened
+                    // rect, so neither can use the single-layer push; the
+                    // drag ends with a scene sync instead (below).
+                    drag.needs_scene_sync = matches!(
+                        drag.raw_layer.kind,
+                        LayerKind::Group | LayerKind::NestedScene
+                    ) || parent_transform.is_some();
                     // Latch Alt until mouse-up so releasing Alt first cannot stretch the clip.
                     drag.cropping = drag.raw_layer.kind.supports_crop()
                         && !drag.raw_layer.locked
@@ -3220,7 +3322,11 @@ impl StudioLiteApp {
                         ui.input(|i| i.modifiers.shift),
                         snap_threshold,
                     );
-                    if should_push {
+                    // Header/transformed-child drags update the local
+                    // preview through flatten; pushing the raw stored
+                    // geometry would make live children jump. They sync
+                    // once at drag-end instead.
+                    if should_push && !drag_state.needs_scene_sync {
                         updated_clone = Some(l.clone());
                     }
                 }
@@ -3243,8 +3349,23 @@ impl StudioLiteApp {
                 .find(|l| l.id == done_drag.layer_id)
                 .cloned();
             if let Some(l) = found {
-                self.push_single_layer_transform(&l);
-                self.save_profile();
+                if done_drag.needs_scene_sync {
+                    // Group/NestedScene header (or transformed child):
+                    // sync the flattened scene now so live children move
+                    // immediately instead of waiting for the next full
+                    // sync. In Studio Mode with Preview != Program the
+                    // edit stays in Preview (dirty) until Transition, so
+                    // it must not leak into the on-air Program scene.
+                    self.mark_scene_dirty();
+                    if !self.studio_mode
+                        || self.program_scene_idx_safe() == self.profile.active_scene_idx
+                    {
+                        self.trigger_scene_sync();
+                    }
+                } else {
+                    self.push_single_layer_transform(&l);
+                    self.save_profile();
+                }
             }
         }
 
@@ -3257,7 +3378,8 @@ impl StudioLiteApp {
                 if !uv.is_positive() {
                     continue;
                 }
-                let bounds = selection_rect(layer, uv);
+                let bounds =
+                    displayed_selection_rect(&self.active_scene().layers, layer, uv);
                 let lr = on_screen(bounds);
                 let cropping = self
                     .active_drag
@@ -4024,6 +4146,85 @@ mod tests {
         );
         let outside = Rect::from_min_max(Pos2::new(0.0, 0.625), Pos2::new(1.0, 1.0));
         assert!(!browser_hit_uv(&layer, outside).is_positive());
+    }
+
+    #[test]
+    fn group_child_selection_and_drag_follow_the_parent_transform() {
+        // Header moved to (100, 50), resized to half size: the child
+        // stored at (480, 270) 960x540 is drawn at (340, 185) 480x270.
+        let header = ObsLayer {
+            id: "grp".into(),
+            kind: LayerKind::Group,
+            x: 100.0,
+            y: 50.0,
+            width: 960.0,
+            height: 540.0,
+            source_width: 1920.0,
+            source_height: 1080.0,
+            ..Default::default()
+        };
+        let mut child = ObsLayer {
+            id: "child".into(),
+            kind: LayerKind::Image,
+            x: 480.0,
+            y: 270.0,
+            width: 960.0,
+            height: 540.0,
+            group_id: Some("grp".into()),
+            ..Default::default()
+        };
+        let layers = vec![child.clone(), header.clone()];
+        let bounds = displayed_selection_rect(&layers, &child, FULL_VIEWPORT);
+        assert_eq!(bounds.min, Pos2::new(340.0, 185.0));
+        assert_eq!(bounds.size(), Vec2::new(480.0, 270.0));
+
+        // Move drag: 20 canvas px = 40 stored px at 0.5 parent scale, so
+        // the box tracks the cursor instead of moving at half speed.
+        let mut drag = ActiveCanvasDrag::start(child.clone(), DragHandle::MoveInside, FULL_VIEWPORT);
+        drag.parent_transform = layer_parent_transform(&layers, &child);
+        drag_selection(&mut drag, &mut child, Vec2::new(20.0, 10.0), 1920.0, 1080.0, false);
+        assert_eq!((child.x, child.y), (520.0, 290.0));
+        let layers = vec![child.clone(), header.clone()];
+        assert_eq!(
+            displayed_selection_rect(&layers, &child, FULL_VIEWPORT).min,
+            Pos2::new(360.0, 195.0)
+        );
+
+        // Bottom-edge drag: only the displayed bottom edge moves (per-side
+        // resize preserved under the parent transform).
+        let mut drag = ActiveCanvasDrag::start(child.clone(), DragHandle::Bottom, FULL_VIEWPORT);
+        drag.parent_transform = layer_parent_transform(&layers, &child);
+        drag_selection(&mut drag, &mut child, Vec2::new(0.0, 27.0), 1920.0, 1080.0, false);
+        assert_eq!((child.x, child.y, child.width), (520.0, 290.0, 960.0));
+        assert_eq!(child.height, 594.0);
+        let layers = vec![child.clone(), header.clone()];
+        let bounds = displayed_selection_rect(&layers, &child, FULL_VIEWPORT);
+        assert_eq!(bounds.min, Pos2::new(360.0, 195.0));
+        assert_eq!(bounds.size(), Vec2::new(480.0, 297.0));
+
+        // Flipped parent: canvas Right handle is the stored Left edge.
+        // Dragging it right widens the displayed box to the right while
+        // its left edge stays anchored.
+        let mut flip_header = header;
+        flip_header.flip_h = true;
+        let mut child = ObsLayer {
+            x: 480.0,
+            y: 270.0,
+            width: 960.0,
+            height: 540.0,
+            ..child
+        };
+        let layers = vec![child.clone(), flip_header.clone()];
+        let before = displayed_selection_rect(&layers, &child, FULL_VIEWPORT);
+        assert_eq!(before.min, Pos2::new(340.0, 185.0));
+        let mut drag = ActiveCanvasDrag::start(child.clone(), DragHandle::Right, FULL_VIEWPORT);
+        drag.parent_transform = layer_parent_transform(&layers, &child);
+        drag_selection(&mut drag, &mut child, Vec2::new(48.0, 0.0), 1920.0, 1080.0, false);
+        let layers = vec![child.clone(), flip_header];
+        let after = displayed_selection_rect(&layers, &child, FULL_VIEWPORT);
+        assert_eq!(after.min, before.min);
+        assert_eq!(after.width(), before.width() + 48.0);
+        assert_eq!(after.height(), before.height());
     }
 
     #[test]

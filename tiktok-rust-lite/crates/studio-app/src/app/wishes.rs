@@ -251,12 +251,16 @@ impl StudioLiteApp {
                 .or_else(|| round.map(|r| r.icons[i].as_str()));
             if let Some(url) = url.filter(|url| !url.is_empty()) {
                 let canon = crate::obs_model::canonical_avatar_key(url);
-                icons[i] = self
+                // Carry the URL as the icon cache key so refreshes reuse the
+                // decoded/thumbnailled icon until the URL itself changes.
+                match self
                     .avatar_raw_images
                     .get(canon)
-                    .or_else(|| self.avatar_raw_images.get(url));
-                if active && icons[i].is_none() {
-                    missing.push(url.to_owned());
+                    .or_else(|| self.avatar_raw_images.get(url))
+                {
+                    Some(img) => icons[i] = Some((Some(url), img)),
+                    None if active => missing.push(url.to_owned()),
+                    None => {}
                 }
             }
         }

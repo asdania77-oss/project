@@ -648,10 +648,27 @@ pub fn limit_capture_preview_load(
     capture_source_visible: bool,
     under_load: bool,
 ) {
+    limit_capture_preview_load_counted(
+        cadence,
+        if capture_source_visible { 1 } else { 0 },
+        under_load,
+    );
+}
+
+/// Shared preview frame budget: every visible capture overlay pays capture +
+/// composite in the same serial worker, so the editor preview (never the
+/// live output) steps down as more capture sources stack up, and steps back
+/// up when they are removed/hidden. Tiers: 1 -> 50ms/960px, 2-3 -> 67/854,
+/// 4-5 -> 100/720, 6+ -> 125/640. Under load shifts one tier down.
+pub fn limit_capture_preview_load_counted(
+    cadence: &mut RuntimeCadence,
+    capture_source_count: usize,
+    under_load: bool,
+) {
     let Some(interval_ms) = cadence.preview_interval_ms else {
         return;
     };
-    if !capture_source_visible {
+    if capture_source_count == 0 {
         return;
     }
 
@@ -661,7 +678,18 @@ pub fn limit_capture_preview_load(
     // leaving CPU/GPU headroom for the cursor, the captured app and the encoder,
     // whose own cadence and resolution are untouched. Under load (memory pressure
     // or a stressed LIVE output) drop to 10 FPS / 720px instead of stuttering.
-    let minimum_interval_ms = if under_load { 100 } else { 50 };
+    let base_tier = match capture_source_count {
+        0 | 1 => 0,
+        2 | 3 => 1,
+        4 | 5 => 2,
+        _ => 3,
+    };
+    let tier = if under_load {
+        (base_tier + 1).max(2)
+    } else {
+        base_tier
+    };
+    let minimum_interval_ms = [50, 67, 100, 125, 167][tier.min(4)];
     let interval_ms = interval_ms.max(minimum_interval_ms);
     cadence.preview_interval_ms = Some(interval_ms);
     cadence.repaint_interval_ms = Some(
@@ -671,7 +699,7 @@ pub fn limit_capture_preview_load(
     );
     cadence.max_preview_dim = cadence
         .max_preview_dim
-        .min(if under_load { 720 } else { 960 });
+        .min([960, 854, 720, 640, 540][tier.min(4)]);
     cadence.fast_preview_scale = true;
 }
 
@@ -1917,6 +1945,14 @@ mod tests {
         limit_capture_preview_load(&mut cadence, true, true);
         assert_eq!(cadence.preview_interval_ms, Some(100));
         assert_eq!(cadence.max_preview_dim, 720);
+
+        // Shared budget: more capture overlays step the preview down.
+        for (count, interval, dim) in [(2, 67, 854), (4, 100, 720), (6, 125, 640), (9, 125, 640)] {
+            let mut cadence = compute_runtime_cadence(input);
+            limit_capture_preview_load_counted(&mut cadence, count, false);
+            assert_eq!(cadence.preview_interval_ms, Some(interval), "count {count}");
+            assert_eq!(cadence.max_preview_dim, dim, "count {count}");
+        }
 
         let mut cadence = compute_runtime_cadence(input);
         limit_capture_preview_load(&mut cadence, false, false);

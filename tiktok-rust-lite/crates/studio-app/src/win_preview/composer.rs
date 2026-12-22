@@ -117,12 +117,12 @@ pub fn compute_cropped_source_rect(
     let bw = buf_w.max(1);
     let bh = buf_h.max(1);
     let sx = if layer_src_w.is_finite() && layer_src_w > 1.0 {
-        (bw as f32) / layer_src_w
+        f64::from(bw) / f64::from(layer_src_w)
     } else {
         1.0
     };
     let sy = if layer_src_h.is_finite() && layer_src_h > 1.0 {
-        (bh as f32) / layer_src_h
+        f64::from(bh) / f64::from(layer_src_h)
     } else {
         1.0
     };
@@ -133,19 +133,39 @@ pub fn compute_cropped_source_rect(
     // pixel, while rounding both edges keeps the center within half a
     // buffer pixel of the exact fractional center at any DPI scale ratio
     // between buffer pixels and source units.
-    let axis = |buf: i32, scale: f32, crop_start: f32, crop_end: f32| {
+    //
+    // The edge math runs in f64 with a half-pixel snap: crop values are
+    // stored as f32, so an edge that is exactly on a half buffer pixel in
+    // exact math (the common zoom case, e.g. hi = 435.5 for a 270px-tall
+    // window at 125% scaling) can land a hair below the half
+    // (435.49994) purely from f32 representation error in the stored crop,
+    // shrinking the window by a pixel and shifting its center compared
+    // with the same zoom at 100%. Snapping edges within 0.001 buffer
+    // pixels of a half back to the half restores the exact-math rect;
+    // a genuinely off-half edge that close would move by under a
+    // thousandth of a pixel either way. The result is still clamped
+    // inside the buffer, so the zoom window never leaves the source.
+    let axis = |buf: i32, scale: f64, crop_start: f32, crop_end: f32| {
         let start = if crop_start.is_finite() {
-            crop_start.max(0.0)
+            f64::from(crop_start.max(0.0))
         } else {
             0.0
         };
         let end = if crop_end.is_finite() {
-            crop_end.max(0.0)
+            f64::from(crop_end.max(0.0))
         } else {
             0.0
         };
-        let lo = (start * scale).round() as i32;
-        let hi = (buf as f32 - end * scale).round() as i32;
+        let snap_half = |v: f64| {
+            let floor = v.floor();
+            if ((v - floor) - 0.5).abs() < 0.001 {
+                floor + 0.5
+            } else {
+                v
+            }
+        };
+        let lo = snap_half(start * scale).round() as i32;
+        let hi = snap_half(f64::from(buf) - end * scale).round() as i32;
         let lo = lo.clamp(0, buf - 1);
         let hi = hi.clamp(lo + 1, buf);
         (lo, hi - lo)
@@ -206,8 +226,13 @@ type FileSignature = (Option<SystemTime>, u64);
 pub type CachedAlphaBounds = (u32, u32, u32, u32, u32, u32);
 
 const MAX_PREVIEW_SIDE: u32 = 3840;
-const MAX_ORIGINAL_BYTES: usize = 64 * 1024 * 1024;
-const MAX_RESIZED_BYTES: usize = 32 * 1024 * 1024;
+const MAX_ORIGINAL_BYTES: usize = 96 * 1024 * 1024;
+const MAX_RESIZED_BYTES: usize = 48 * 1024 * 1024;
+// Entry caps raised for overlay stabilization (wishes/slideshow/gift/alert
+// icons share this cache; evicting an in-use original forces a re-decode
+// and a visible flicker). The byte caps above still bound memory.
+const MAX_ORIGINAL_ENTRIES: usize = 48;
+const MAX_RESIZED_ENTRIES: usize = 64;
 const MAX_GIF_PREVIEW_FRAMES: usize = 24;
 const MAX_GIF_PREVIEW_BYTES: usize = 24 * 1024 * 1024;
 const MAX_GIF_DECODE_FRAMES: usize = 512;
@@ -532,7 +557,7 @@ impl PreviewImageCache {
         }
         make_room(
             &mut self.originals,
-            12,
+            MAX_ORIGINAL_ENTRIES,
             MAX_ORIGINAL_BYTES,
             pixels.as_raw().capacity().saturating_add(extra_bytes),
             |old| self.resized.retain(|key, _| key.0 != old.id),
@@ -704,7 +729,13 @@ impl PreviewImageCache {
         let cache_key = (entry.info.id, dst_w, dst_h, src_rect, fast_scale);
         if !self.resized.contains_key(&cache_key) {
             let bytes = dst_w as usize * dst_h as usize * 4;
-            make_room(&mut self.resized, 16, MAX_RESIZED_BYTES, bytes, |_| {})?;
+            make_room(
+                &mut self.resized,
+                MAX_RESIZED_ENTRIES,
+                MAX_RESIZED_BYTES,
+                bytes,
+                |_| {},
+            )?;
         }
         let resized = self.resized.entry(cache_key).or_insert_with(|| {
             let filter = if fast_scale {
@@ -740,20 +771,30 @@ impl PreviewImageCache {
 
 #[test]
 fn preview_lru_keeps_recent_images_and_resize_variants() {
+    // Entry caps are the overlay-stabilization values (48 originals /
+    // 64 resized variants); the LRU must keep recently used entries and
+    // evict the oldest once a cap is exceeded, not before.
     let mut cache = PreviewImageCache::default();
-    for index in 0..12 {
+    for index in 0..MAX_ORIGINAL_ENTRIES {
         cache.put_original(format!("mem://{index}"), RgbaImage::new(2, 2));
     }
-    for width in (1..=16).chain([1, 17]) {
+    assert_eq!(cache.originals.len(), MAX_ORIGINAL_ENTRIES);
+    // Touching mem://0 through resize variants makes it most-recent; the
+    // variant list itself fills to its cap, re-touches width 1, then one
+    // more variant evicts the oldest untouched variant (width 2).
+    for width in (1..=MAX_RESIZED_ENTRIES as u32).chain([1, MAX_RESIZED_ENTRIES as u32 + 1]) {
         cache
             .get_or_resize_filtered("mem://0", width, 1, (2.0, 2.0), Default::default(), false)
             .unwrap();
     }
-    cache.put_original("mem://12".into(), RgbaImage::new(2, 2));
-    assert_eq!(cache.originals.len(), 12);
+    cache.put_original(
+        format!("mem://{MAX_ORIGINAL_ENTRIES}"),
+        RgbaImage::new(2, 2),
+    );
+    assert_eq!(cache.originals.len(), MAX_ORIGINAL_ENTRIES);
     assert!(cache.originals.contains_key("mem://0"));
     assert!(!cache.originals.contains_key("mem://1"));
-    assert_eq!(cache.resized.len(), 16);
+    assert_eq!(cache.resized.len(), MAX_RESIZED_ENTRIES);
     assert!(cache.resized.keys().any(|key| key.1 == 1));
     assert!(!cache.resized.keys().any(|key| key.1 == 2));
     cache.invalidate_path("mem://0");
@@ -1257,6 +1298,143 @@ fn preview_content_is_clipped_to_the_exact_layer_rect() {
     assert_eq!(at(10, 14), [11, 13, 17, 255]);
 }
 
+#[test]
+fn parent_clip_keeps_child_content_inside_the_parent_resize_box() {
+    let mut cache = PreviewImageCache::default();
+    cache.put_original(
+        "mem://child".into(),
+        RgbaImage::from_pixel(64, 64, image::Rgba([220, 45, 87, 255])),
+    );
+    // Child spans 10..50 on both axes; the parent box cuts it to
+    // x 20..35, y 0..30, so only that intersection may paint.
+    let layer = ObsLayer {
+        kind: LayerKind::Color,
+        x: 10.0,
+        y: 10.0,
+        width: 40.0,
+        height: 40.0,
+        image_path: "mem://child".into(),
+        parent_clip: Some([20.0, 0.0, 35.0, 30.0]),
+        ..Default::default()
+    };
+    let frame = compose_local_obs_preview(64, 64, &[layer], &mut cache, None, true, None).unwrap();
+    let at = |x: usize, y: usize| frame.image.pixels[y * 64 + x].to_array();
+    assert_eq!(at(20, 10), [220, 45, 87, 255]);
+    assert_eq!(at(34, 29), [220, 45, 87, 255]);
+    assert_eq!(at(19, 10), [11, 13, 17, 255]);
+    assert_eq!(at(35, 10), [11, 13, 17, 255]);
+    assert_eq!(at(20, 30), [11, 13, 17, 255]);
+    assert_eq!(at(10, 10), [11, 13, 17, 255]);
+}
+
+#[test]
+fn parent_clipped_full_canvas_layer_does_not_occlude_beneath_it() {
+    let mut cache = PreviewImageCache::default();
+    cache.put_original(
+        "mem://below".into(),
+        RgbaImage::from_pixel(64, 64, image::Rgba([20, 120, 220, 255])),
+    );
+    cache.put_original(
+        "mem://above".into(),
+        RgbaImage::from_pixel(64, 64, image::Rgba([220, 45, 87, 255])),
+    );
+    let below = ObsLayer {
+        kind: LayerKind::Color,
+        width: 64.0,
+        height: 64.0,
+        image_path: "mem://below".into(),
+        color_rgba: [20, 120, 220, 255],
+        ..Default::default()
+    };
+    // Opaque and full-canvas, but its parent only lets the left half paint;
+    // the layer beneath must still compose on the right half.
+    let above = ObsLayer {
+        kind: LayerKind::Color,
+        width: 64.0,
+        height: 64.0,
+        image_path: "mem://above".into(),
+        color_rgba: [220, 45, 87, 255],
+        parent_clip: Some([0.0, 0.0, 32.0, 64.0]),
+        ..Default::default()
+    };
+    let frame =
+        compose_local_obs_preview(64, 64, &[below, above], &mut cache, None, true, None).unwrap();
+    let at = |x: usize, y: usize| frame.image.pixels[y * 64 + x].to_array();
+    assert_eq!(at(10, 32), [220, 45, 87, 255]);
+    assert_eq!(at(50, 32), [20, 120, 220, 255]);
+}
+
+#[test]
+fn child_clipped_away_by_parent_needs_no_mediasdk_fallback() {
+    let mut cache = PreviewImageCache::default();
+    // On-canvas, but the parent clip rect does not intersect the layer.
+    let layer = ObsLayer {
+        kind: LayerKind::Camera,
+        x: 10.0,
+        y: 10.0,
+        width: 40.0,
+        height: 40.0,
+        parent_clip: Some([50.0, 50.0, 64.0, 64.0]),
+        ..Default::default()
+    };
+    let frame = compose_local_obs_preview(64, 64, &[layer], &mut cache, None, true, None).unwrap();
+    assert!(!frame.needs_mediasdk_fallback);
+}
+
+/// Painting clip for one layer in preview pixels: the layer's exact resize
+/// box intersected with its parent Group/NestedScene clip rect (canvas
+/// coordinates, set by `flatten_scene_layers`). Edges round the same way as
+/// the layer rect itself, so content can never spill past the parent's
+/// resize line by a rounding pixel. A non-finite parent clip is ignored
+/// rather than clipping the layer away.
+fn layer_paint_clip(
+    layer: &ObsLayer,
+    dst_rect: (i32, i32, i32, i32),
+    scale_x: f32,
+    scale_y: f32,
+) -> (i32, i32, i32, i32) {
+    let Some(clip) = layer.parent_clip.filter(|c| c.iter().all(|v| v.is_finite())) else {
+        return dst_rect;
+    };
+    (
+        dst_rect.0.max((clip[0] * scale_x).round() as i32),
+        dst_rect.1.max((clip[1] * scale_y).round() as i32),
+        dst_rect.2.min((clip[2] * scale_x).round() as i32),
+        dst_rect.3.min((clip[3] * scale_y).round() as i32),
+    )
+}
+
+#[test]
+fn parent_clip_intersects_the_layer_rect_in_preview_pixels() {
+    let mut layer = ObsLayer {
+        x: 10.0,
+        y: 10.0,
+        width: 40.0,
+        height: 40.0,
+        parent_clip: Some([20.0, 0.0, 35.0, 30.0]),
+        ..Default::default()
+    };
+    assert_eq!(
+        layer_paint_clip(&layer, (10, 10, 50, 50), 1.0, 1.0),
+        (20, 10, 35, 30)
+    );
+    // Scaled preview: parent edges round like layer edges.
+    assert_eq!(
+        layer_paint_clip(&layer, (5, 5, 25, 25), 0.5, 0.5),
+        (10, 5, 18, 15)
+    );
+    layer.parent_clip = Some([f32::NAN, 0.0, 35.0, 30.0]);
+    assert_eq!(
+        layer_paint_clip(&layer, (10, 10, 50, 50), 1.0, 1.0),
+        (10, 10, 50, 50)
+    );
+    layer.parent_clip = None;
+    assert_eq!(
+        layer_paint_clip(&layer, (10, 10, 50, 50), 1.0, 1.0),
+        (10, 10, 50, 50)
+    );
+}
+
 pub fn compose_local_obs_preview(
     canvas_w: i32,
     canvas_h: i32,
@@ -1282,7 +1460,7 @@ pub fn compose_local_obs_preview(
             continue;
         }
         let is_opaque_full = match layer.kind {
-            LayerKind::Monitor => true,
+            LayerKind::Monitor | LayerKind::Window | LayerKind::Game => true,
             LayerKind::Color => layer.color_rgba[3] == 255,
             _ => false,
         };
@@ -1293,6 +1471,10 @@ pub fn compose_local_obs_preview(
         let ly0 = (layer.y * scale_y).round() as i32;
         let lx1 = ((layer.x + layer.width) * scale_x).round() as i32;
         let ly1 = ((layer.y + layer.height) * scale_y).round() as i32;
+        // A parent clip can cut a full-canvas layer down to part of the
+        // canvas; only the painted region occludes layers beneath it.
+        let (lx0, ly0, lx1, ly1) =
+            layer_paint_clip(layer, (lx0, ly0, lx1, ly1), scale_x, scale_y);
         if lx0 <= 0 && ly0 <= 0 && lx1 >= out_w as i32 && ly1 >= out_h as i32 {
             start_idx = idx;
             break;
@@ -1308,6 +1490,26 @@ pub fn compose_local_obs_preview(
         let dst_right = ((layer.x + layer.width) * scale_x).round() as i32;
         let dst_bottom = ((layer.y + layer.height) * scale_y).round() as i32;
         if dst_right <= dst_x || dst_bottom <= dst_y {
+            continue;
+        }
+        // Fully off-canvas or fully transparent: never capture/composite.
+        // Painting would be clipped to nothing anyway, so this cannot
+        // change what is visible inside any resize box.
+        if dst_right <= 0
+            || dst_bottom <= 0
+            || dst_x >= out_w as i32
+            || dst_y >= out_h as i32
+        {
+            continue;
+        }
+        // Painting stays inside both the layer's resize box and any parent
+        // Group/NestedScene clip rect. The capture/resize buffer below still
+        // spans the full layer rect so content scaling is unchanged; only
+        // painting is cut. A layer clipped away entirely by its parent is
+        // invisible, so it needs no capture and no MediaSDK fallback.
+        let paint_clip =
+            layer_paint_clip(layer, (dst_x, dst_y, dst_right, dst_bottom), scale_x, scale_y);
+        if paint_clip.2 <= paint_clip.0 || paint_clip.3 <= paint_clip.1 {
             continue;
         }
         // Capture/resize buffers keep a 4px minimum, but painting is clipped
@@ -1358,7 +1560,7 @@ pub fn compose_local_obs_preview(
                                     filters: &layer.filters,
                                     flip_h: layer.flip_h,
                                     flip_v: layer.flip_v,
-                                    clip: (dst_x, dst_y, dst_right, dst_bottom),
+                                    clip: paint_clip,
                                 },
                             );
                         },
@@ -1417,7 +1619,7 @@ pub fn compose_local_obs_preview(
                                     filters: &layer.filters,
                                     flip_h: layer.flip_h,
                                     flip_v: layer.flip_v,
-                                    clip: (dst_x, dst_y, dst_right, dst_bottom),
+                                    clip: paint_clip,
                                 },
                             );
                         },
@@ -1483,7 +1685,7 @@ pub fn compose_local_obs_preview(
                             filters: &layer.filters,
                             flip_h: layer.flip_h,
                             flip_v: layer.flip_v,
-                            clip: (dst_x, dst_y, dst_right, dst_bottom),
+                            clip: paint_clip,
                         },
                     );
                 } else if layer.kind == LayerKind::Browser {

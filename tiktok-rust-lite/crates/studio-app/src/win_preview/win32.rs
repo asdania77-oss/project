@@ -1781,6 +1781,10 @@ pub(super) mod win32_gdi {
         /// the previous scaled frame instead of re-rendering the target app.
         /// Cleared whenever the DIB is released/resized or overwritten.
         content_tag: u64,
+        /// Up to 3 retired DIBs of other sizes. Many overlays at different
+        /// sizes (and resize-drag) used to destroy/recreate the DIB on
+        /// every source every frame; pooling by exact size ends that churn.
+        pooled: Vec<GdiScratchDib>,
     }
 
     /// Per-window capture state kept across preview frames.
@@ -1801,6 +1805,12 @@ pub(super) mod win32_gdi {
         hwnd: u64,
         occlusion: Option<(Instant, bool)>,
         last_print_at: Option<Instant>,
+        /// Last scaled BGRA frame for THIS window (bounded, see
+        /// `store_reusable_frame`). The shared scratch DIB only holds one
+        /// window's frame, so with several occluded overlays the old
+        /// tag-only reuse always missed and PrintWindow ran every frame.
+        reusable_frame: Vec<u8>,
+        reusable_tag: u64,
     }
 
     impl WindowCaptureCache {
@@ -1808,7 +1818,7 @@ pub(super) mod win32_gdi {
             if let Some(pos) = self.entries.iter().position(|e| e.hwnd == hwnd) {
                 return &mut self.entries[pos];
             }
-            if self.entries.len() >= 8 {
+            if self.entries.len() >= 16 {
                 let oldest = self
                     .entries
                     .iter()
@@ -1822,8 +1832,23 @@ pub(super) mod win32_gdi {
                 hwnd,
                 occlusion: None,
                 last_print_at: None,
+                reusable_frame: Vec::new(),
+                reusable_tag: 0,
             });
             self.entries.last_mut().expect("entry just pushed")
+        }
+    }
+
+    impl WindowCaptureCache {
+        fn store_reusable_frame(&mut self, hwnd: u64, tag: u64, bgra: &[u8]) {
+            // Bound memory: at most 16 entries x 4 MiB of scaled preview.
+            if bgra.len() > 4 * 1024 * 1024 {
+                return;
+            }
+            let entry = self.entry_mut(hwnd);
+            entry.reusable_frame.clear();
+            entry.reusable_frame.extend_from_slice(bgra);
+            entry.reusable_tag = tag;
         }
     }
 
@@ -1877,7 +1902,7 @@ pub(super) mod win32_gdi {
         for hwnd in 0..16u64 {
             cache.entry_mut(hwnd).occlusion = Some((Instant::now(), true));
         }
-        assert!(cache.entries.len() <= 8);
+        assert!(cache.entries.len() <= 16);
     }
 
     // SAFETY: GdiScratchDib is only accessed while holding PreviewImageCache's Mutex, and Win32 GDI
@@ -1894,12 +1919,20 @@ pub(super) mod win32_gdi {
                 width: 0,
                 height: 0,
                 content_tag: 0,
+                pooled: Vec::new(),
             }
         }
     }
 
     impl GdiScratchDib {
         pub fn release(&mut self) {
+            for mut pooled in self.pooled.drain(..) {
+                pooled.release_current();
+            }
+            self.release_current();
+        }
+
+        fn release_current(&mut self) {
             // SAFETY: Non-zero handles were allocated by `CreateCompatibleDC`/`CreateDIBSection`
             // in `ensure()`. We restore `old_obj` before deleting `dib` and `mem_dc`, then zero
             // every handle so `release()` is idempotent across repeated calls and `Drop`.
@@ -1946,7 +1979,49 @@ pub(super) mod win32_gdi {
                     .checked_mul(4)?;
                 return Some((self.mem_dc, self.bits, len));
             }
-            self.release();
+            // Reuse a pooled DIB of exactly this size if one exists;
+            // otherwise retire the current DIB into the pool (bounded)
+            // instead of destroying it, so alternating overlay sizes
+            // stop churning GDI objects every frame.
+            if let Some(pos) = self
+                .pooled
+                .iter()
+                .position(|d| d.width == width && d.height == height && d.mem_dc != 0)
+            {
+                let mut pooled = self.pooled.swap_remove(pos);
+                std::mem::swap(&mut pooled.mem_dc, &mut self.mem_dc);
+                std::mem::swap(&mut pooled.dib, &mut self.dib);
+                std::mem::swap(&mut pooled.old_obj, &mut self.old_obj);
+                std::mem::swap(&mut pooled.bits, &mut self.bits);
+                std::mem::swap(&mut pooled.width, &mut self.width);
+                std::mem::swap(&mut pooled.height, &mut self.height);
+                self.content_tag = 0;
+                if pooled.mem_dc != 0 && self.pooled.len() < 3 {
+                    self.pooled.push(pooled);
+                } else {
+                    pooled.release_current();
+                }
+                let len = (width as usize)
+                    .checked_mul(height as usize)?
+                    .checked_mul(4)?;
+                return Some((self.mem_dc, self.bits, len));
+            }
+            if self.mem_dc != 0 && self.pooled.len() < 3 {
+                let retired = GdiScratchDib {
+                    mem_dc: std::mem::replace(&mut self.mem_dc, 0),
+                    dib: std::mem::replace(&mut self.dib, 0),
+                    old_obj: std::mem::replace(&mut self.old_obj, 0),
+                    bits: std::mem::replace(&mut self.bits, ptr::null_mut()),
+                    width: std::mem::replace(&mut self.width, 0),
+                    height: std::mem::replace(&mut self.height, 0),
+                    content_tag: 0,
+                    pooled: Vec::new(),
+                };
+                self.content_tag = 0;
+                self.pooled.push(retired);
+            } else {
+                self.release_current();
+            }
             // SAFETY: `screen_dc` is a live display DC borrowed from `ScreenDcGuard`; `bmi`
             // describes a positive top-down 32-bpp DIB (`width > 0`, `height > 0`), and on success
             // `bits_ptr` points to `width * height * 4` bytes valid until `self.release()`/`Drop`.
@@ -2414,6 +2489,7 @@ pub(super) mod win32_gdi {
                         let bgra = std::slice::from_raw_parts(dst_bits, dst_len);
                         if has_non_black_pixel(bgra) {
                             scaled_scratch.content_tag = frame_tag;
+                            window_cache.store_reusable_frame(hwnd_val, frame_tag, bgra);
                             on_bgra(bgra);
                             return true;
                         }
@@ -2433,6 +2509,13 @@ pub(super) mod win32_gdi {
                 .entry_mut(hwnd_val)
                 .last_print_at
                 .is_none_or(|at| now.duration_since(at) >= Duration::from_millis(100));
+            if !print_due {
+                let entry = window_cache.entry_mut(hwnd_val);
+                if entry.reusable_tag == frame_tag && !entry.reusable_frame.is_empty() {
+                    on_bgra(&entry.reusable_frame);
+                    return true;
+                }
+            }
             if !print_due && scaled_scratch.content_tag == frame_tag {
                 if let Some((_, dst_bits, dst_len)) =
                     scaled_scratch.ensure(screen_dc.0, dst_w, dst_h)
@@ -2497,6 +2580,7 @@ pub(super) mod win32_gdi {
                     && win_w == dst_w as i32
                     && win_h == dst_h as i32
                 {
+                    window_cache.store_reusable_frame(hwnd_val, frame_tag, full_bgra);
                     on_bgra(full_bgra);
                     captured = true;
                 } else if let Some((scaled_dc, dst_bits, dst_len)) =
@@ -2513,6 +2597,7 @@ pub(super) mod win32_gdi {
                         GdiFlush();
                         let bgra = std::slice::from_raw_parts(dst_bits, dst_len);
                         scaled_scratch.content_tag = frame_tag;
+                        window_cache.store_reusable_frame(hwnd_val, frame_tag, bgra);
                         on_bgra(bgra);
                         captured = true;
                     }

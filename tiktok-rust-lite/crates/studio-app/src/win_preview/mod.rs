@@ -45,15 +45,30 @@ pub use win32::{
 };
 
 pub(crate) fn desktop_display_bounds() -> Vec<(String, (i32, i32, i32, i32))> {
-    #[cfg(target_os = "windows")]
-    {
-        win32_gdi::desktop_displays()
-            .into_iter()
-            .map(|display| (display.id, display.bounds))
-            .collect()
+    // Zoom-follow asks every 50 ms and every preview tick; enumerating
+    // monitors+devices that often is pure overhead. Display topology
+    // changes are picked up within 2 s, matching the composer cache.
+    static CACHE: std::sync::Mutex<
+        Option<(std::time::Instant, Vec<(String, (i32, i32, i32, i32))>)>,
+    > = std::sync::Mutex::new(None);
+    if let Ok(cache) = CACHE.lock() {
+        if let Some((at, bounds)) = cache.as_ref() {
+            if at.elapsed() < std::time::Duration::from_secs(2) {
+                return bounds.clone();
+            }
+        }
     }
+    #[cfg(target_os = "windows")]
+    let bounds: Vec<(String, (i32, i32, i32, i32))> = win32_gdi::desktop_displays()
+        .into_iter()
+        .map(|display| (display.id, display.bounds))
+        .collect();
     #[cfg(not(target_os = "windows"))]
-    Vec::new()
+    let bounds: Vec<(String, (i32, i32, i32, i32))> = Vec::new();
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = Some((std::time::Instant::now(), bounds.clone()));
+    }
+    bounds
 }
 
 /// Fresh HWNDs for bridge resolution, never written back to the saved source.

@@ -582,6 +582,15 @@ pub struct ObsLayer {
     pub group_id: Option<String>,
     #[serde(default)]
     pub group_collapsed: bool,
+    /// Parent Group/NestedScene clip rect `[left, top, right, bottom]` in
+    /// canvas coordinates (right/bottom exclusive), set only on flattened
+    /// render copies by `flatten_scene_layers` when a parent transform is
+    /// non-identity. Saved profile layers keep this `None` (it is skipped
+    /// when serializing), and it is never sent to the bridge; the local
+    /// preview composer intersects painting with it so children stay inside
+    /// the parent's resize box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_clip: Option<[f32; 4]>,
     #[serde(default = "default_color_source_rgba")]
     pub color_rgba: [u8; 4],
     #[serde(default)]
@@ -679,6 +688,7 @@ impl Default for ObsLayer {
             filters: Vec::new(),
             group_id: None,
             group_collapsed: false,
+            parent_clip: None,
             color_rgba: default_color_source_rgba(),
             text_content: String::new(),
             text_font_family: default_text_font_family(),
@@ -1338,7 +1348,9 @@ pub fn move_layer_up(layers: &mut Vec<ObsLayer>, pos: usize) -> bool {
             .iter()
             .position(|l| l.kind == LayerKind::Group && l.id == gid)
         {
-            layers[pos].group_id = None;
+            // Leaving the group: bake the header transform so the layer
+            // stays where it was drawn instead of jumping to raw coords.
+            assign_layer_to_group(layers, pos, None);
             move_item(layers, pos, grp_pos);
         }
     } else if let Some(rel) = layers[pos + 1..].iter().position(|l| l.group_id.is_none()) {
@@ -1358,7 +1370,7 @@ pub fn move_layer_down(layers: &mut Vec<ObsLayer>, pos: usize) -> bool {
         if pos > 0 && layers[pos - 1].group_id.as_deref() == Some(gid.as_str()) {
             move_item(layers, pos, pos - 1);
         } else {
-            layers[pos].group_id = None;
+            assign_layer_to_group(layers, pos, None);
         }
     } else if let Some(prev_top) = layers[..pos].iter().rposition(|l| l.group_id.is_none()) {
         move_item(layers, pos, prev_top);
@@ -1410,6 +1422,9 @@ pub fn apply_source_tree_drop(
             {
                 g.group_collapsed = false;
             }
+            // Bake old/new parent transforms so the layer stays put on
+            // canvas when its group changes.
+            assign_layer_to_group(layers, from, Some(target_gid.clone()));
             let mut moved = layers.remove(from);
             moved.group_id = Some(target_gid.clone());
             if let Some(grp_pos) = layers
@@ -1434,6 +1449,7 @@ pub fn apply_source_tree_drop(
                     group_id = None;
                 }
             }
+            assign_layer_to_group(layers, from, group_id.clone());
             let mut moved = layers.remove(from);
             moved.group_id = group_id.clone();
             let tail = &visible_rows[slot.min(visible_rows.len())..];
@@ -1820,14 +1836,372 @@ pub fn compute_zoomed_stage_rect(
     (snapped, phys, scale)
 }
 
+/// Axis-aligned affine transform a parent Group/NestedScene header applies
+/// to its children: `canvas = offset + scale * child`, per axis. A negative
+/// scale mirrors the child (parent flip) and toggles the child's flip flag.
+///
+/// `flatten_scene_layers` applies this for rendering/live sync; the canvas
+/// editor uses the same transform (via `layer_parent_transform`) so the
+/// selection box, picking, and child drags land where the child is actually
+/// drawn instead of at its raw stored coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ParentTransform {
+    pub(crate) scale_x: f32,
+    pub(crate) scale_y: f32,
+    pub(crate) offset_x: f32,
+    pub(crate) offset_y: f32,
+}
+
+impl ParentTransform {
+    const IDENTITY: Self = Self {
+        scale_x: 1.0,
+        scale_y: 1.0,
+        offset_x: 0.0,
+        offset_y: 0.0,
+    };
+
+    fn is_identity(self) -> bool {
+        self == Self::IDENTITY
+    }
+
+    /// Inverse transform: maps canvas coordinates back into the child's
+    /// stored coordinates. Used to bake a child's displayed geometry into
+    /// a new parent (or out of its old one) without it jumping.
+    pub(crate) fn inverse(self) -> Self {
+        Self {
+            scale_x: 1.0 / self.scale_x,
+            scale_y: 1.0 / self.scale_y,
+            offset_x: -self.offset_x / self.scale_x,
+            offset_y: -self.offset_y / self.scale_y,
+        }
+    }
+
+    /// A drag delta measured in canvas coordinates, expressed in the
+    /// child's stored coordinates (sign included: under a flipped parent,
+    /// dragging right on canvas moves the stored rect left).
+    pub(crate) fn canvas_delta_to_child(self, delta: Vec2) -> Vec2 {
+        Vec2::new(delta.x / self.scale_x, delta.y / self.scale_y)
+    }
+
+    /// The stored-rect handle that corresponds to a canvas-space handle:
+    /// a flipped parent mirrors which stored edge the canvas edge is.
+    pub(crate) fn child_handle(self, handle: DragHandle) -> DragHandle {
+        use DragHandle::*;
+        let flip_x = self.scale_x < 0.0;
+        let flip_y = self.scale_y < 0.0;
+        match handle {
+            MoveInside => MoveInside,
+            TopLeft => match (flip_x, flip_y) {
+                (false, false) => TopLeft,
+                (true, false) => TopRight,
+                (false, true) => BottomLeft,
+                (true, true) => BottomRight,
+            },
+            Top => {
+                if flip_y {
+                    Bottom
+                } else {
+                    Top
+                }
+            }
+            TopRight => match (flip_x, flip_y) {
+                (false, false) => TopRight,
+                (true, false) => TopLeft,
+                (false, true) => BottomRight,
+                (true, true) => BottomLeft,
+            },
+            Left => {
+                if flip_x {
+                    Right
+                } else {
+                    Left
+                }
+            }
+            Right => {
+                if flip_x {
+                    Left
+                } else {
+                    Right
+                }
+            }
+            BottomLeft => match (flip_x, flip_y) {
+                (false, false) => BottomLeft,
+                (true, false) => BottomRight,
+                (false, true) => TopLeft,
+                (true, true) => TopRight,
+            },
+            Bottom => {
+                if flip_y {
+                    Top
+                } else {
+                    Bottom
+                }
+            }
+            BottomRight => match (flip_x, flip_y) {
+                (false, false) => BottomRight,
+                (true, false) => BottomLeft,
+                (false, true) => TopRight,
+                (true, true) => TopLeft,
+            },
+        }
+    }
+
+    /// `outer(inner(child))`, O(1) regardless of nesting depth.
+    fn compose(outer: Self, inner: Self) -> Self {
+        Self {
+            scale_x: outer.scale_x * inner.scale_x,
+            scale_y: outer.scale_y * inner.scale_y,
+            offset_x: outer.offset_x + outer.scale_x * inner.offset_x,
+            offset_y: outer.offset_y + outer.scale_y * inner.offset_y,
+        }
+    }
+
+    /// Maps a rect `[left, top, right, bottom]` through the transform,
+    /// normalizing corner order for mirrored axes.
+    pub(crate) fn map_rect(self, rect: [f32; 4]) -> [f32; 4] {
+        let x0 = self.offset_x + self.scale_x * rect[0];
+        let x1 = self.offset_x + self.scale_x * rect[2];
+        let y0 = self.offset_y + self.scale_y * rect[1];
+        let y1 = self.offset_y + self.scale_y * rect[3];
+        [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)]
+    }
+
+    pub(crate) fn apply_to_layer(self, layer: &mut ObsLayer) {
+        if self.is_identity() {
+            return;
+        }
+        let rect = self.map_rect([
+            layer.x,
+            layer.y,
+            layer.x + layer.width,
+            layer.y + layer.height,
+        ]);
+        layer.x = rect[0];
+        layer.y = rect[1];
+        layer.width = rect[2] - rect[0];
+        layer.height = rect[3] - rect[1];
+        if self.scale_x < 0.0 {
+            layer.flip_h = !layer.flip_h;
+        }
+        if self.scale_y < 0.0 {
+            layer.flip_v = !layer.flip_v;
+        }
+    }
+}
+
+/// Transform + clip rect (in the header's own scene coordinates) for one
+/// Group/NestedScene header, or `None` when the header must not move or
+/// clip its children at all:
+///
+/// - Identity headers (offset 0, size == source size, no flip) are the
+///   default every in-app Group/NestedScene is created with, and children
+///   already carry absolute canvas coordinates. Returning `None` keeps
+///   those scenes rendering exactly as before this transform existed,
+///   including children deliberately placed outside the header's default
+///   1920x1080 box on a larger canvas.
+/// - Degenerate headers (non-finite or non-positive size/source size) also
+///   fall back to no transform instead of collapsing children to a point.
+///
+/// A non-identity header maps child coordinates through its rect: dragging
+/// the header offsets every child by the same delta, and resizing any
+/// side/corner handle scales child offsets/sizes by
+/// `header_size / header_source_size` on the affected axis only, anchored
+/// at the header's origin edge. The clip rect is the header rect itself, so
+/// children stay inside the parent's resize box.
+fn parent_header_transform(header: &ObsLayer) -> Option<(ParentTransform, [f32; 4])> {
+    let finite = [
+        header.x,
+        header.y,
+        header.width,
+        header.height,
+        header.source_width,
+        header.source_height,
+    ]
+    .iter()
+    .all(|v| v.is_finite());
+    if !finite
+        || header.width <= 0.0
+        || header.height <= 0.0
+        || header.source_width <= 0.0
+        || header.source_height <= 0.0
+    {
+        return None;
+    }
+    if !header.flip_h
+        && !header.flip_v
+        && header.x == 0.0
+        && header.y == 0.0
+        && header.width == header.source_width
+        && header.height == header.source_height
+    {
+        return None;
+    }
+    // Bound the scale so a corrupt or extreme header rect cannot produce
+    // absurd child geometry for the composer or the bridge sync.
+    let scale = |size: f32, source: f32, flip: bool| {
+        let magnitude = (size / source).clamp(1.0 / 64.0, 64.0);
+        if flip { -magnitude } else { magnitude }
+    };
+    let scale_x = scale(header.width, header.source_width, header.flip_h);
+    let scale_y = scale(header.height, header.source_height, header.flip_v);
+    let transform = ParentTransform {
+        scale_x,
+        scale_y,
+        // Mirrored axes anchor at the far edge: child 0 lands on the
+        // header's right/bottom edge, child source_size on its left/top.
+        offset_x: if header.flip_h {
+            header.x + header.width
+        } else {
+            header.x
+        },
+        offset_y: if header.flip_v {
+            header.y + header.height
+        } else {
+            header.y
+        },
+    };
+    let clip = [
+        header.x,
+        header.y,
+        header.x + header.width,
+        header.y + header.height,
+    ];
+    Some((transform, clip))
+}
+
+/// The transform `layer`'s Group header applies to it within its own
+/// scene, or `None` for an ungrouped layer, a missing/identity header
+/// (children already carry canvas coordinates), or a degenerate header —
+/// exactly the cases where `flatten_scene_layers` leaves the layer's
+/// stored geometry untouched.
+pub fn layer_parent_transform(layers: &[ObsLayer], layer: &ObsLayer) -> Option<ParentTransform> {
+    let gid = layer.group_id.as_deref()?;
+    let header = layers
+        .iter()
+        .find(|l| l.id == gid && l.kind == LayerKind::Group)?;
+    parent_header_transform(header).map(|(transform, _clip)| transform)
+}
+
+/// `layer`'s rect in canvas coordinates as actually drawn: its stored
+/// rect mapped through its Group header's transform. For a Group or
+/// NestedScene header this is the header's own rect (plus its own group
+/// transform when the header itself is grouped). Identity/ungrouped
+/// layers return their stored rect unchanged.
+pub fn displayed_layer_rect(layers: &[ObsLayer], layer: &ObsLayer) -> Rect {
+    let raw = [layer.x, layer.y, layer.x + layer.width, layer.y + layer.height];
+    let rect = match layer_parent_transform(layers, layer) {
+        Some(transform) => transform.map_rect(raw),
+        None => raw,
+    };
+    Rect::from_min_max(Pos2::new(rect[0], rect[1]), Pos2::new(rect[2], rect[3]))
+}
+
+/// Rewrites `layer`'s stored geometry so its displayed canvas rect stays
+/// exactly where it is when its parent changes from `old_header` to
+/// `new_header` (`None` = ungrouped): bake the old header's transform
+/// into the layer, then apply the inverse of the new header's. Without
+/// this, assigning/ungrouping a child of a moved/resized/flipped group
+/// makes it jump back to its raw coordinates. Identity headers are
+/// no-ops, matching `flatten_scene_layers`.
+pub fn reparent_layer_geometry(
+    layer: &mut ObsLayer,
+    old_header: Option<&ObsLayer>,
+    new_header: Option<&ObsLayer>,
+) {
+    if let Some(transform) = old_header.and_then(parent_header_transform) {
+        transform.0.apply_to_layer(layer);
+    }
+    if let Some(transform) = new_header.and_then(parent_header_transform) {
+        transform.0.inverse().apply_to_layer(layer);
+    }
+}
+
+/// Assigns `layers[pos]` to group `new_gid` (or ungroups it with `None`),
+/// baking the old/new parent transforms into its stored geometry so it
+/// does not jump on canvas. Does not reorder; callers run
+/// `normalize_group_layer_positions` as before. Returns false (changing
+/// nothing) for a Group layer or a missing target group.
+pub fn assign_layer_to_group(
+    layers: &mut [ObsLayer],
+    pos: usize,
+    new_gid: Option<String>,
+) -> bool {
+    let Some(layer) = layers.get(pos) else {
+        return false;
+    };
+    if layer.kind == LayerKind::Group || layer.group_id == new_gid {
+        return layer.kind != LayerKind::Group;
+    }
+    let header_of = |gid: &Option<String>| {
+        gid.as_deref().and_then(|gid| {
+            layers
+                .iter()
+                .find(|l| l.id == gid && l.kind == LayerKind::Group)
+                .cloned()
+        })
+    };
+    if new_gid.is_some() && header_of(&new_gid).is_none() {
+        return false;
+    }
+    let old_header = header_of(&layers[pos].group_id.clone());
+    let new_header = header_of(&new_gid);
+    reparent_layer_geometry(
+        &mut layers[pos],
+        old_header.as_ref(),
+        new_header.as_ref(),
+    );
+    layers[pos].group_id = new_gid;
+    true
+}
+
+/// Ungroups every child of group `gid`, baking the header's transform
+/// into each child so none of them jump when the header goes away.
+/// The header itself is left in place for the caller to remove.
+pub fn ungroup_layers(layers: &mut [ObsLayer], gid: &str) {
+    let Some(header) = layers
+        .iter()
+        .find(|l| l.id == gid && l.kind == LayerKind::Group)
+        .cloned()
+    else {
+        return;
+    };
+    for layer in layers.iter_mut() {
+        if layer.group_id.as_deref() == Some(gid) {
+            reparent_layer_geometry(layer, Some(&header), None);
+            layer.group_id = None;
+        }
+    }
+}
+
+fn intersect_clip(a: Option<[f32; 4]>, b: Option<[f32; 4]>) -> Option<[f32; 4]> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some([
+            a[0].max(b[0]),
+            a[1].max(b[1]),
+            a[2].min(b[2]),
+            a[3].min(b[3]),
+        ]),
+        (Some(a), None) => Some(a),
+        (None, b) => b,
+    }
+}
+
 /// Flattens a scene's layers for rendering and MediaSDK sync:
-/// expands NestedScene references (cycle-safe, max depth 4), applies parent Group visibility
-/// and lock flags onto member layers, and omits non-renderable Group headers.
+/// expands NestedScene references (cycle-safe, max depth 4), applies parent
+/// Group visibility onto member layers, omits non-renderable Group headers,
+/// and applies each non-identity Group/NestedScene header's transform to
+/// its children (drag offsets them, per-side/corner resize scales them),
+/// recording the intersected parent clip rect on each flattened child for
+/// the local preview composer. Identity headers change nothing, so scenes
+/// that never moved/resized a parent render exactly as before.
 pub fn flatten_scene_layers(scenes: &[ObsScene], scene_idx: usize) -> Vec<ObsLayer> {
+    #[allow(clippy::too_many_arguments)]
     fn visit(
         scenes: &[ObsScene],
         scene_idx: usize,
         parent_visible: bool,
+        transform: ParentTransform,
+        clip: Option<[f32; 4]>,
         id_prefix: &str,
         visited: &mut HashSet<String>,
         depth: usize,
@@ -1842,23 +2216,35 @@ pub fn flatten_scene_layers(scenes: &[ObsScene], scene_idx: usize) -> Vec<ObsLay
         if !visited.insert(scene.id.clone()) {
             return;
         }
-        let mut group_visibility: std::collections::HashMap<&str, bool> =
+        let mut groups: std::collections::HashMap<&str, &ObsLayer> =
             std::collections::HashMap::new();
         for layer in &scene.layers {
             if layer.kind == LayerKind::Group {
-                group_visibility.insert(layer.id.as_str(), layer.visible);
+                groups.insert(layer.id.as_str(), layer);
             }
         }
         for layer in &scene.layers {
             if layer.kind == LayerKind::Group {
                 continue;
             }
-            let group_vis = layer
+            let group = layer
                 .group_id
                 .as_deref()
-                .and_then(|gid| group_visibility.get(gid).copied())
-                .unwrap_or(true);
+                .and_then(|gid| groups.get(gid).copied());
+            let group_vis = group.map_or(true, |g| g.visible);
             let effective_vis = parent_visible && group_vis && layer.visible;
+            // The group header lives in this scene's coordinates; its clip
+            // rect must be mapped through the outer transform into canvas
+            // coordinates before intersecting with the outer clip.
+            let (effective_transform, effective_clip) = match group
+                .and_then(parent_header_transform)
+            {
+                Some((group_transform, group_clip)) => (
+                    ParentTransform::compose(transform, group_transform),
+                    intersect_clip(clip, Some(transform.map_rect(group_clip))),
+                ),
+                None => (transform, clip),
+            };
             if layer.kind == LayerKind::NestedScene {
                 if let Some(target_idx) = scenes.iter().position(|s| s.id == layer.nested_scene_id)
                 {
@@ -1867,10 +2253,23 @@ pub fn flatten_scene_layers(scenes: &[ObsScene], scene_idx: usize) -> Vec<ObsLay
                     } else {
                         format!("{id_prefix}{}_", layer.id)
                     };
+                    let (nested_transform, nested_clip) =
+                        match parent_header_transform(layer) {
+                            Some((header_transform, header_clip)) => (
+                                ParentTransform::compose(effective_transform, header_transform),
+                                intersect_clip(
+                                    effective_clip,
+                                    Some(effective_transform.map_rect(header_clip)),
+                                ),
+                            ),
+                            None => (effective_transform, effective_clip),
+                        };
                     visit(
                         scenes,
                         target_idx,
                         effective_vis,
+                        nested_transform,
+                        nested_clip,
                         &nested_prefix,
                         visited,
                         depth + 1,
@@ -1884,6 +2283,10 @@ pub fn flatten_scene_layers(scenes: &[ObsScene], scene_idx: usize) -> Vec<ObsLay
                 resolved.id = format!("{id_prefix}{}", resolved.id);
             }
             resolved.visible = effective_vis;
+            effective_transform.apply_to_layer(&mut resolved);
+            // Always overwrite: a stale clip on a saved layer must never
+            // leak into rendering; only the composed parent clip counts.
+            resolved.parent_clip = effective_clip;
             if resolved.kind == LayerKind::ImageSlideshow
                 && let Some(p) = resolved
                     .slideshow_paths
@@ -1899,7 +2302,17 @@ pub fn flatten_scene_layers(scenes: &[ObsScene], scene_idx: usize) -> Vec<ObsLay
 
     let mut out = Vec::new();
     let mut visited = HashSet::new();
-    visit(scenes, scene_idx, true, "", &mut visited, 0, &mut out);
+    visit(
+        scenes,
+        scene_idx,
+        true,
+        ParentTransform::IDENTITY,
+        None,
+        "",
+        &mut visited,
+        0,
+        &mut out,
+    );
     out
 }
 
@@ -2180,6 +2593,9 @@ pub fn nudge_layer(layer: &mut ObsLayer, dir_x: i32, dir_y: i32, fast: bool) {
 
 pub fn duplicate_layer(src: &ObsLayer, new_id: String) -> ObsLayer {
     let mut copy = src.clone();
+    // A flattened render copy carries a parent clip; a duplicated profile
+    // layer must not inherit that transient clip.
+    copy.parent_clip = None;
     copy.id = new_id;
     copy.name = format!("{} Copy", layer_display_name(&src.name));
     copy.x += 20.0;
@@ -2955,5 +3371,414 @@ mod tests {
             (120.0, 105.0, 880.0, 495.0)
         );
         assert!(cam.ratio_locked);
+    }
+
+    fn parent_test_layer(id: &str, kind: LayerKind, x: f32, y: f32, w: f32, h: f32) -> ObsLayer {
+        ObsLayer {
+            id: id.into(),
+            kind,
+            x,
+            y,
+            width: w,
+            height: h,
+            source_width: 1920.0,
+            source_height: 1080.0,
+            ..ObsLayer::default()
+        }
+    }
+
+    fn geom(layer: &ObsLayer) -> (f32, f32, f32, f32) {
+        (layer.x, layer.y, layer.width, layer.height)
+    }
+
+    #[test]
+    fn identity_group_and_nested_headers_leave_children_exactly_as_before() {
+        // Default in-app headers: 0,0 with size == source size. Children
+        // keep absolute canvas coordinates, get no clip, and a child placed
+        // outside the default 1920x1080 box (larger canvas) is not cut.
+        let group = parent_test_layer("grp", LayerKind::Group, 0.0, 0.0, 1920.0, 1080.0);
+        let mut grouped = parent_test_layer("grouped", LayerKind::Image, 2100.0, 1200.0, 300.0, 200.0);
+        grouped.group_id = Some("grp".into());
+        let mut nested = parent_test_layer("nest", LayerKind::NestedScene, 0.0, 0.0, 1920.0, 1080.0);
+        nested.nested_scene_id = "sub".into();
+        let sub_child = parent_test_layer("sub_child", LayerKind::Image, 2100.0, 1200.0, 300.0, 200.0);
+        let scenes = vec![
+            ObsScene {
+                id: "main".into(),
+                name: "Main".into(),
+                layers: vec![grouped, group, nested],
+            },
+            ObsScene {
+                id: "sub".into(),
+                name: "Sub".into(),
+                layers: vec![sub_child],
+            },
+        ];
+        let flat = flatten_scene_layers(&scenes, 0);
+        assert_eq!(flat.len(), 2);
+        for layer in &flat {
+            assert_eq!(geom(layer), (2100.0, 1200.0, 300.0, 200.0), "{}", layer.id);
+            assert_eq!(layer.parent_clip, None, "{}", layer.id);
+        }
+    }
+
+    #[test]
+    fn dragging_a_group_header_offsets_every_child_by_the_same_delta() {
+        let group = parent_test_layer("grp", LayerKind::Group, 100.0, 50.0, 1920.0, 1080.0);
+        let mut child = parent_test_layer("child", LayerKind::Image, 200.0, 150.0, 400.0, 300.0);
+        child.group_id = Some("grp".into());
+        let outside = parent_test_layer("outside", LayerKind::Image, 200.0, 150.0, 400.0, 300.0);
+        let scenes = vec![ObsScene {
+            id: "main".into(),
+            name: "Main".into(),
+            layers: vec![outside, child, group],
+        }];
+        let flat = flatten_scene_layers(&scenes, 0);
+        assert_eq!(geom(&flat[0]), (200.0, 150.0, 400.0, 300.0));
+        assert_eq!(flat[0].parent_clip, None);
+        assert_eq!(geom(&flat[1]), (300.0, 200.0, 400.0, 300.0));
+        assert_eq!(flat[1].parent_clip, Some([100.0, 50.0, 2020.0, 1130.0]));
+    }
+
+    #[test]
+    fn displayed_rect_and_reparent_bake_keep_group_children_from_jumping() {
+        // Header moved to (100, 50) and resized to half size, flipped
+        // horizontally: child stored (480, 270, 960x540) is drawn at
+        // x' = 100 + 960 - 0.5*(480+960) = 340, y' = 50 + 0.5*270 = 185,
+        // 480x270, with its flip toggled by the parent.
+        let mut group = parent_test_layer("grp", LayerKind::Group, 100.0, 50.0, 960.0, 540.0);
+        group.flip_h = true;
+        let other = parent_test_layer("other", LayerKind::Group, 0.0, 0.0, 1920.0, 1080.0);
+        let mut child = parent_test_layer("child", LayerKind::Image, 480.0, 270.0, 960.0, 540.0);
+        child.group_id = Some("grp".into());
+        let mut layers = vec![child, group, other];
+
+        // The editor's displayed rect matches the flattened render rect.
+        let shown = displayed_layer_rect(&layers, &layers[0]);
+        assert_eq!(
+            (shown.left(), shown.top(), shown.width(), shown.height()),
+            (340.0, 185.0, 480.0, 270.0)
+        );
+        let scenes = vec![ObsScene {
+            id: "main".into(),
+            name: "Main".into(),
+            layers: layers.clone(),
+        }];
+        assert_eq!(geom(&flatten_scene_layers(&scenes, 0)[0]), (340.0, 185.0, 480.0, 270.0));
+
+        // Ungroup: geometry bakes the header transform (flip included),
+        // so the child stays exactly where it was drawn.
+        assert!(assign_layer_to_group(&mut layers, 0, None));
+        assert_eq!(layers[0].group_id, None);
+        assert_eq!(geom(&layers[0]), (340.0, 185.0, 480.0, 270.0));
+        assert!(layers[0].flip_h);
+
+        // Assign back into the same moved/flipped group: inverse bake
+        // restores the original stored geometry and flip.
+        assert!(assign_layer_to_group(&mut layers, 0, Some("grp".into())));
+        assert_eq!(geom(&layers[0]), (480.0, 270.0, 960.0, 540.0));
+        assert!(!layers[0].flip_h);
+        assert_eq!(
+            displayed_layer_rect(&layers, &layers[0]).min,
+            Pos2::new(340.0, 185.0)
+        );
+
+        // Assign to an identity group and ungroup_layers both bake too.
+        assert!(assign_layer_to_group(&mut layers, 0, Some("other".into())));
+        assert_eq!(geom(&layers[0]), (340.0, 185.0, 480.0, 270.0));
+        assert!(assign_layer_to_group(&mut layers, 0, Some("grp".into())));
+        ungroup_layers(&mut layers, "grp");
+        assert_eq!(layers[0].group_id, None);
+        assert_eq!(geom(&layers[0]), (340.0, 185.0, 480.0, 270.0));
+
+        // Identity group membership is a geometry no-op, and assigning a
+        // header or into a missing group changes nothing.
+        assert!(assign_layer_to_group(&mut layers, 0, Some("other".into())));
+        assert_eq!(geom(&layers[0]), (340.0, 185.0, 480.0, 270.0));
+        assert!(!assign_layer_to_group(&mut layers, 1, None));
+        assert!(!assign_layer_to_group(&mut layers, 0, Some("missing".into())));
+        assert_eq!(layers[0].group_id.as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn leaving_a_group_by_move_or_tree_drop_bakes_the_header_transform() {
+        let group = parent_test_layer("grp", LayerKind::Group, 100.0, 50.0, 960.0, 540.0);
+        let mut child = parent_test_layer("child", LayerKind::Image, 480.0, 270.0, 960.0, 540.0);
+        child.group_id = Some("grp".into());
+        // Drawn at (340, 185) sized 480x270 under the half-size header.
+        let mut layers = vec![child.clone(), group.clone()];
+        assert!(move_layer_down(&mut layers, 0));
+        let moved = layers.iter().find(|l| l.id == "child").unwrap();
+        assert_eq!(moved.group_id, None);
+        assert_eq!(geom(moved), (340.0, 185.0, 480.0, 270.0));
+
+        // Tree drop out of the group bakes; dropping back in inverts.
+        let rows = vec![
+            SourceTreeRow {
+                id: "grp".into(),
+                kind: LayerKind::Group,
+                group_id: None,
+                group_collapsed: false,
+            },
+            SourceTreeRow {
+                id: "child".into(),
+                kind: LayerKind::Image,
+                group_id: Some("grp".into()),
+                group_collapsed: false,
+            },
+        ];
+        let mut layers = vec![child, group];
+        assert!(apply_source_tree_drop(
+            &mut layers,
+            &rows,
+            "child",
+            SourceTreeDrop::AtSlot {
+                slot: 0,
+                group_id: None
+            }
+        ));
+        let moved = layers.iter().find(|l| l.id == "child").unwrap();
+        assert_eq!(moved.group_id, None);
+        assert_eq!(geom(moved), (340.0, 185.0, 480.0, 270.0));
+        assert!(apply_source_tree_drop(
+            &mut layers,
+            &rows,
+            "child",
+            SourceTreeDrop::IntoGroup("grp".into())
+        ));
+        let moved = layers.iter().find(|l| l.id == "child").unwrap();
+        assert_eq!(moved.group_id.as_deref(), Some("grp"));
+        assert_eq!(geom(moved), (480.0, 270.0, 960.0, 540.0));
+    }
+
+    #[test]
+    fn resizing_a_group_header_by_each_handle_scales_children_on_that_axis() {
+        // Start from the identity header rect and drag one handle at a time
+        // through the real per-side/corner resize math, then flatten.
+        let child = {
+            let mut c = parent_test_layer("child", LayerKind::Image, 480.0, 270.0, 960.0, 540.0);
+            c.group_id = Some("grp".into());
+            c
+        };
+        for (handle, delta, expected_child, expected_clip) in [
+            // Bottom edge up: only height halves; x/width untouched.
+            (
+                DragHandle::Bottom,
+                Vec2::new(0.0, -540.0),
+                (480.0, 135.0, 960.0, 270.0),
+                [0.0, 0.0, 1920.0, 540.0],
+            ),
+            // Right edge left: only width halves.
+            (
+                DragHandle::Right,
+                Vec2::new(-960.0, 0.0),
+                (240.0, 270.0, 480.0, 540.0),
+                [0.0, 0.0, 960.0, 1080.0],
+            ),
+            // Left edge right: header origin moves to 960 and width halves,
+            // so the child compresses into the right half.
+            (
+                DragHandle::Left,
+                Vec2::new(960.0, 0.0),
+                (1200.0, 270.0, 480.0, 540.0),
+                [960.0, 0.0, 1920.0, 1080.0],
+            ),
+            // Top edge down: origin moves to 540, height halves.
+            (
+                DragHandle::Top,
+                Vec2::new(0.0, 540.0),
+                (480.0, 675.0, 960.0, 270.0),
+                [0.0, 540.0, 1920.0, 1080.0],
+            ),
+            // Corner: both axes scale, opposite corner anchored.
+            (
+                DragHandle::BottomRight,
+                Vec2::new(-960.0, -540.0),
+                (240.0, 135.0, 480.0, 270.0),
+                [0.0, 0.0, 960.0, 540.0],
+            ),
+            (
+                DragHandle::TopLeft,
+                Vec2::new(960.0, 540.0),
+                (1200.0, 675.0, 480.0, 270.0),
+                [960.0, 540.0, 1920.0, 1080.0],
+            ),
+        ] {
+            let rect = resize_rect_by_handle(
+                Rect::from_min_size(Pos2::ZERO, Vec2::new(1920.0, 1080.0)),
+                handle,
+                delta,
+                Vec2::splat(32.0),
+                false,
+            );
+            let group = parent_test_layer(
+                "grp",
+                LayerKind::Group,
+                rect.min.x,
+                rect.min.y,
+                rect.width(),
+                rect.height(),
+            );
+            let scenes = vec![ObsScene {
+                id: "main".into(),
+                name: "Main".into(),
+                layers: vec![child.clone(), group],
+            }];
+            let flat = flatten_scene_layers(&scenes, 0);
+            assert_eq!(geom(&flat[0]), expected_child, "{handle:?}");
+            assert_eq!(flat[0].parent_clip, Some(expected_clip), "{handle:?}");
+            // The transformed child stays inside the parent resize box.
+            let clip = flat[0].parent_clip.unwrap();
+            assert!(flat[0].x >= clip[0] && flat[0].y >= clip[1], "{handle:?}");
+            assert!(
+                flat[0].x + flat[0].width <= clip[2]
+                    && flat[0].y + flat[0].height <= clip[3],
+                "{handle:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_scene_header_drag_and_resize_transform_and_clip_children() {
+        // Header dragged to (100, 50) and resized to half size: children
+        // scale by 0.5 around the header origin and clip to its box, even
+        // a child that overhangs the nested scene's own canvas edge.
+        let mut nested = parent_test_layer("nest", LayerKind::NestedScene, 100.0, 50.0, 960.0, 540.0);
+        nested.nested_scene_id = "sub".into();
+        let child = parent_test_layer("child", LayerKind::Image, 480.0, 270.0, 960.0, 540.0);
+        let overhang = parent_test_layer("over", LayerKind::Image, 1800.0, 900.0, 400.0, 300.0);
+        let scenes = vec![
+            ObsScene {
+                id: "main".into(),
+                name: "Main".into(),
+                layers: vec![nested],
+            },
+            ObsScene {
+                id: "sub".into(),
+                name: "Sub".into(),
+                layers: vec![child, overhang],
+            },
+        ];
+        let flat = flatten_scene_layers(&scenes, 0);
+        assert_eq!(flat[0].id, "nest_child");
+        assert_eq!(geom(&flat[0]), (340.0, 185.0, 480.0, 270.0));
+        assert_eq!(flat[0].parent_clip, Some([100.0, 50.0, 1060.0, 590.0]));
+        assert_eq!(geom(&flat[1]), (1000.0, 500.0, 200.0, 150.0));
+        // Geometry extends past the clip; the composer cuts painting there.
+        assert_eq!(flat[1].parent_clip, Some([100.0, 50.0, 1060.0, 590.0]));
+    }
+
+    #[test]
+    fn group_inside_nested_scene_composes_transforms_and_intersects_clips() {
+        let mut nested = parent_test_layer("nest", LayerKind::NestedScene, 100.0, 0.0, 960.0, 1080.0);
+        nested.nested_scene_id = "sub".into();
+        let group = parent_test_layer("grp", LayerKind::Group, 0.0, 100.0, 1920.0, 540.0);
+        let mut child = parent_test_layer("child", LayerKind::Image, 480.0, 270.0, 960.0, 540.0);
+        child.group_id = Some("grp".into());
+        let scenes = vec![
+            ObsScene {
+                id: "main".into(),
+                name: "Main".into(),
+                layers: vec![nested],
+            },
+            ObsScene {
+                id: "sub".into(),
+                name: "Sub".into(),
+                layers: vec![child, group],
+            },
+        ];
+        let flat = flatten_scene_layers(&scenes, 0);
+        // Group: y' = 100 + 0.5*y, x unchanged. Nested: x' = 100 + 0.5*x.
+        assert_eq!(geom(&flat[0]), (340.0, 235.0, 480.0, 270.0));
+        // Clip: nested box [100,0,1060,1080] intersect group box mapped
+        // through the nested transform ([100,100,1060,640]).
+        assert_eq!(flat[0].parent_clip, Some([100.0, 100.0, 1060.0, 640.0]));
+    }
+
+    #[test]
+    fn nested_scene_inside_a_group_inherits_the_group_transform() {
+        let group = parent_test_layer("grp", LayerKind::Group, 200.0, 0.0, 960.0, 1080.0);
+        let mut nested = parent_test_layer("nest", LayerKind::NestedScene, 0.0, 0.0, 1920.0, 1080.0);
+        nested.nested_scene_id = "sub".into();
+        nested.group_id = Some("grp".into());
+        let child = parent_test_layer("child", LayerKind::Image, 480.0, 270.0, 960.0, 540.0);
+        let scenes = vec![
+            ObsScene {
+                id: "main".into(),
+                name: "Main".into(),
+                layers: vec![nested, group],
+            },
+            ObsScene {
+                id: "sub".into(),
+                name: "Sub".into(),
+                layers: vec![child],
+            },
+        ];
+        let flat = flatten_scene_layers(&scenes, 0);
+        assert_eq!(geom(&flat[0]), (440.0, 270.0, 480.0, 540.0));
+        assert_eq!(flat[0].parent_clip, Some([200.0, 0.0, 1160.0, 1080.0]));
+    }
+
+    #[test]
+    fn flipped_parent_mirrors_children_and_toggles_child_flip() {
+        let mut group = parent_test_layer("grp", LayerKind::Group, 0.0, 0.0, 1920.0, 1080.0);
+        group.flip_h = true;
+        let mut child = parent_test_layer("child", LayerKind::Image, 100.0, 100.0, 400.0, 300.0);
+        child.group_id = Some("grp".into());
+        let scenes = vec![ObsScene {
+            id: "main".into(),
+            name: "Main".into(),
+            layers: vec![child, group],
+        }];
+        let flat = flatten_scene_layers(&scenes, 0);
+        assert_eq!(geom(&flat[0]), (1420.0, 100.0, 400.0, 300.0));
+        assert!(flat[0].flip_h);
+        assert!(!flat[0].flip_v);
+        assert_eq!(flat[0].parent_clip, Some([0.0, 0.0, 1920.0, 1080.0]));
+    }
+
+    #[test]
+    fn degenerate_parent_header_falls_back_to_no_transform() {
+        for (w, h, sw, sh) in [
+            (0.0, 1080.0, 1920.0, 1080.0),
+            (960.0, -10.0, 1920.0, 1080.0),
+            (960.0, 540.0, 0.0, 1080.0),
+            (f32::NAN, 540.0, 1920.0, 1080.0),
+            (960.0, 540.0, 1920.0, f32::INFINITY),
+        ] {
+            let mut group = parent_test_layer("grp", LayerKind::Group, 100.0, 50.0, w, h);
+            group.source_width = sw;
+            group.source_height = sh;
+            let mut child = parent_test_layer("child", LayerKind::Image, 200.0, 150.0, 400.0, 300.0);
+            child.group_id = Some("grp".into());
+            let scenes = vec![ObsScene {
+                id: "main".into(),
+                name: "Main".into(),
+                layers: vec![child, group],
+            }];
+            let flat = flatten_scene_layers(&scenes, 0);
+            assert_eq!(geom(&flat[0]), (200.0, 150.0, 400.0, 300.0), "{w} {h} {sw} {sh}");
+            assert_eq!(flat[0].parent_clip, None, "{w} {h} {sw} {sh}");
+        }
+    }
+
+    #[test]
+    fn parent_clip_is_transient_and_never_serialized_or_bridged() {
+        let mut layer = parent_test_layer("child", LayerKind::Image, 0.0, 0.0, 400.0, 300.0);
+        layer.parent_clip = Some([0.0, 0.0, 100.0, 100.0]);
+        let value = serde_json::to_value(&layer).expect("serialize layer");
+        // Flattened copies are not saved, but even if one were, the clip is
+        // the only extra field and older builds ignore unknown fields.
+        let restored: ObsLayer = serde_json::from_value(value).expect("restore layer");
+        assert_eq!(restored.parent_clip, Some([0.0, 0.0, 100.0, 100.0]));
+        let mut saved = layer.clone();
+        saved.parent_clip = None;
+        let value = serde_json::to_value(&saved).expect("serialize saved layer");
+        assert!(value.get("parent_clip").is_none());
+        let bridge = layer.to_bridge_json();
+        assert!(bridge.get("parentClip").is_none());
+        assert!(bridge.get("parent_clip").is_none());
+        // Duplicating a flattened copy must not inherit the clip.
+        assert_eq!(duplicate_layer(&layer, "copy".into()).parent_clip, None);
     }
 }

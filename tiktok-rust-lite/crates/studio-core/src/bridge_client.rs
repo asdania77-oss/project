@@ -1337,6 +1337,8 @@ mod tests {
         assert_ne!(s1, s2);
     }
 
+    // Windows named pipes / driver install: cannot run on other OSes.
+    #[cfg(target_os = "windows")]
     #[test]
     fn bridge_client_roundtrips_rpc_and_handles_unexpected_child_crash_without_deadlock() {
         let node_script = r#"
@@ -1663,6 +1665,8 @@ mod tests {
             SingleInstanceLock::try_acquire(&root).expect("lock must be re-acquirable after drop");
     }
 
+    // Windows named pipes / driver install: cannot run on other OSes.
+    #[cfg(target_os = "windows")]
     #[test]
     fn cold_boot_retry_recovers_after_initial_pipe_timeout_and_skips_retry_when_not_installed() {
         assert!(COLD_BOOT_CONNECT_TIMEOUT >= Duration::from_secs(30));

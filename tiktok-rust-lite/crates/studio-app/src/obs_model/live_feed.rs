@@ -830,6 +830,12 @@ impl LiveFeedState {
     }
 
     pub fn ingest_im_events(&mut self, data: &Value, host_uid: &str) -> usize {
+        self.ingest_im_events_emit(data, host_uid, true)
+    }
+
+    /// `emit=false` for demo/sample/test data: it must never reach the sisi
+    /// server, events.jsonl, or live-status as if it were a real viewer.
+    pub fn ingest_im_events_emit(&mut self, data: &Value, host_uid: &str, emit: bool) -> usize {
         if let Some(v) = data["viewerCount"].as_u64() {
             self.viewer_count = v;
         }
@@ -849,7 +855,7 @@ impl LiveFeedState {
             return 0;
         };
         let mut added = 0usize;
-        self.wuwu_emit = true;
+        self.wuwu_emit = emit;
 
         for ev in events {
             let kind_str = ev["kind"].as_str().unwrap_or("");
@@ -1276,7 +1282,9 @@ impl LiveFeedState {
             }
         }
         self.wuwu_emit = false;
-        wuwu_write_status(self);
+        if emit {
+            wuwu_write_status(self);
+        }
         added
     }
 
@@ -1300,7 +1308,7 @@ impl LiveFeedState {
                 { "kind": "gift", "msgId": "d4", "userId": "13", "username": "Nadia", "giftId": "5655", "giftName": "Rose", "count": 15, "diamonds": 15, "isCombo": true, "repeatEnd": true, "groupId": "g1", "badgeLevel": 15 }
             ]
         });
-        let _ = self.ingest_im_events(&sample, "");
+        let _ = self.ingest_im_events_emit(&sample, "", false);
         self.push_host_chat("hayyzeed", "", "Makasih gift & follow-nya guys!");
     }
 }

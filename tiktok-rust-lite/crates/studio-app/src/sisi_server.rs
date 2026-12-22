@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -39,7 +39,7 @@ const MAX_CLIENTS: usize = 8;
 struct Hub {
     next_seq: u64,
     ring: VecDeque<Value>,
-    clients: Vec<Sender<Value>>,
+    clients: Vec<SyncSender<Value>>,
     status: Value,
     started_ms: u64,
 }
@@ -79,7 +79,11 @@ pub fn publish_event(mut event: Value) -> u64 {
     while hub.ring.len() > RING_CAPACITY {
         hub.ring.pop_front();
     }
-    hub.clients.retain(|tx| tx.send(event.clone()).is_ok());
+    // Drop slow/dead clients instead of letting their queue grow forever.
+    hub.clients.retain(|tx| match tx.try_send(event.clone()) {
+        Ok(()) => true,
+        Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => false,
+    });
     seq
 }
 
@@ -106,7 +110,7 @@ fn subscribe() -> Option<(u64, Vec<Value>, Receiver<Value>)> {
     if hub.clients.len() >= MAX_CLIENTS {
         return None;
     }
-    let (tx, rx) = channel();
+    let (tx, rx) = sync_channel(256);
     hub.clients.push(tx);
     let replay: Vec<Value> = hub.ring.iter().cloned().collect();
     Some((hub.next_seq, replay, rx))
@@ -179,9 +183,20 @@ pub fn start() {
 }
 
 fn serve(token: String) {
-    let Ok(listener) = TcpListener::bind(("127.0.0.1", SISI_SERVER_PORT)) else {
-        return;
-    };
+    let mut listener = None;
+    for attempt in 0..5 {
+        match TcpListener::bind(("127.0.0.1", SISI_SERVER_PORT)) {
+            Ok(l) => {
+                listener = Some(l);
+                break;
+            }
+            Err(err) => {
+                eprintln!("[sisi-server] bind 127.0.0.1:{SISI_SERVER_PORT} attempt {} failed: {err}", attempt + 1);
+                std::thread::sleep(Duration::from_millis(400));
+            }
+        }
+    }
+    let Some(listener) = listener else { return };
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         let token = token.clone();
@@ -201,7 +216,8 @@ fn query_param(query: &str, key: &str) -> Option<String> {
 
 fn authorized(headers: &str, query: &str, token: &str) -> bool {
     if token.is_empty() {
-        return true;
+        // No token could be created (e.g. USERPROFILE missing): fail closed.
+        return false;
     }
     if query_param(query, "token").as_deref() == Some(token) {
         return true;
@@ -227,6 +243,7 @@ fn respond_json(stream: &mut TcpStream, status: &str, body: &Value) {
 fn handle_client(stream: TcpStream, token: &str) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let Ok(mut reader) = stream.try_clone().map(BufReader::new) else {
         return;
     };

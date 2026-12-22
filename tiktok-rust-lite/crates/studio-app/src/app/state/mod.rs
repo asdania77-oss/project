@@ -6,6 +6,7 @@ mod actions;
 mod sync;
 mod workers;
 
+pub(in crate::app) use sync::layer_shown_in_scene;
 pub(in crate::app) use workers::*;
 
 /// Default capture rate for newly added Browser Sources (halves software rasterizer
@@ -207,6 +208,11 @@ pub(in crate::app) enum WorkerMsg {
         path: String,
         width: u32,
         height: u32,
+        seq: u64,
+    },
+    /// Custom-CSS web render failed/timed out: fall back to native.
+    AlertCardFailed {
+        layer_id: String,
         seq: u64,
     },
     ObsSceneFilePicked(String),
@@ -1146,6 +1152,11 @@ pub struct StudioLiteApp {
     pub(in crate::app) content_guard_critical_secs: u64,
     pub(in crate::app) last_content_guard_tick: Instant,
     pub(in crate::app) live_feed_settings_open: bool,
+    /// Server Sisi + Pengaman panel visibility. Hidden by default on
+    /// every launch (host order 2026-12-22): the main screen shows the
+    /// full live chat; the panel only appears via its own toggle
+    /// button. Server/guard logic runs in the background regardless.
+    pub(in crate::app) sisi_server_panel_open: bool,
     pub(in crate::app) feed_style: crate::obs_model::LiveFeedStyle,
     pub(in crate::app) feed_css_editor: Option<docks::FeedCssEditor>,
     pub(in crate::app) live_feed_popped_out: bool,
@@ -1176,6 +1187,10 @@ pub struct StudioLiteApp {
     pub(in crate::app) alert_render_seqs: HashMap<String, u64>,
     pub(in crate::app) alert_pending_web_jobs: HashMap<String, PendingAlertWebRender>,
     pub(in crate::app) alert_web_debounce_until: Option<Instant>,
+    /// Last custom-CSS web render failure per layer. While recent, the
+    /// native renderer is the single path (fallback) instead of retrying
+    /// the web render on every alert tick.
+    pub(in crate::app) alert_web_failed_at: HashMap<String, Instant>,
     // Standalone Engine Status & Direct TikTok CDN Updater
     pub(in crate::app) engine_version: Option<String>,
     pub(in crate::app) engine_standalone: bool,
@@ -1561,6 +1576,7 @@ impl StudioLiteApp {
             content_guard_critical_secs: content_guard::DEFAULT_STATIC_CRITICAL_SECS,
             last_content_guard_tick: Instant::now(),
             live_feed_settings_open: auto_open_live_feed_gear,
+            sisi_server_panel_open: false,
             feed_style,
             feed_css_editor: None,
             live_feed_popped_out: false,
@@ -1591,6 +1607,7 @@ impl StudioLiteApp {
             alert_render_seqs: HashMap::new(),
             alert_pending_web_jobs: HashMap::new(),
             alert_web_debounce_until: None,
+            alert_web_failed_at: HashMap::new(),
             live_report: live_report::LiveReportTracker::new(),
             engine_version: staged_runtime_version(&project_root),
             engine_standalone: is_standalone_runtime_ready(&project_root),

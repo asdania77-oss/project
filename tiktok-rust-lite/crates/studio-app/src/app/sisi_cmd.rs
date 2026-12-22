@@ -72,10 +72,12 @@ impl StudioLiteApp {
         if file.seek(SeekFrom::Start(self.sisi_cmd_offset)).is_err() {
             return;
         }
-        let mut buf = String::new();
-        if file.read_to_string(&mut buf).is_err() {
+        let mut raw = Vec::new();
+        if file.read_to_end(&mut raw).is_err() {
             return;
         }
+        // One invalid UTF-8 byte must not wedge the command channel forever.
+        let buf = String::from_utf8_lossy(&raw).into_owned();
         // Only consume complete lines; a partial last line waits for the
         // writer to finish it.
         let Some(last_nl) = buf.rfind('\n') else {

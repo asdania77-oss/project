@@ -8,28 +8,31 @@ use crate::obs_model::{
     DragHandle, FeedCssPreset, GameTag, HardwareCatalog, HotkeyAction, HotkeyBinding, HotkeyMap,
     LayerKind, LinkHealth, LiveFeedFilter, LiveFeedItem, LiveFeedKind, LiveFeedState, NoiseSuppressionMethod,
     MAX_TEXT_SCROLL_SPEED, MIN_TEXT_SCROLL_SPEED, ObsAudioChannel, ObsCollectionFile, ObsLayer,
-    ObsProfile, ObsScene, RuntimeCadence, RuntimePowerInput, SceneExportFormat, SceneExportOptions,
+    ObsProfile, ObsScene, ParentTransform, RuntimeCadence, RuntimePowerInput, SceneExportFormat,
+    SceneExportOptions,
     SceneExportSummary, SceneTransitionKind, SnapGuides, SourceCandidate, SourceTreeDrop,
     SourceTreeRow, StreamSyncAction, StreamSyncMonitor, SyncedLayerInfo, TextMotion,
     TransitionComposite, TransitionLayerDraw, UndoHistory, VisualFilterConfig, VisualFilterKind,
     app_target_from_audio_payload, app_target_from_source_payload, apply_browser_auto_fit_bounds,
     apply_drag_step, apply_runtime_layer_resize, apply_source_tree_drop, apply_synced_layer_sizes,
-    boost_use_blocker, browser_auto_fit_enabled, browser_frame_latest_path,
+    assign_layer_to_group, boost_use_blocker, browser_auto_fit_enabled, browser_frame_latest_path,
     build_create_room_params, can_move_layer_down, can_move_layer_up, canvas_to_screen_rect,
     compile_feed_theme_css, compute_runtime_cadence, compute_transition_composite,
     compute_zoomed_stage_rect, decode_base64_bytes, default_browser_source_dimensions,
     default_initial_audio_channels, detect_alert_sound_kind, discover_obs_scene_collections,
-    duplicate_layer, effective_preview_target_size, egui_key_to_token, filter_game_tags,
-    flatten_scene_layers, format_boost_duration, format_boost_expiry, format_compact_count,
-    go_live_blocker, handle_positions, hit_test_handles, is_live_stream_genuinely_stressed,
-    layer_display_name, linear_gain_to_db_label, linear_peak_to_db, link_health, match_game_tag,
+    displayed_layer_rect, duplicate_layer, effective_preview_target_size, egui_key_to_token,
+    filter_game_tags, flatten_scene_layers, format_boost_duration, format_boost_expiry,
+    format_compact_count, go_live_blocker, handle_positions, hit_test_handles,
+    is_live_stream_genuinely_stressed, layer_display_name, layer_parent_transform,
+    linear_gain_to_db_label, linear_peak_to_db, link_health, match_game_tag,
     migrate_audio_defaults, monitor_device_looks_virtual, move_item, move_layer_down,
     next_audio_filter_id, next_unique_audio_filter_name,
     move_layer_up, normalize_group_layer_positions, nudge_layer, parse_boost_cards,
     parse_game_tags, parse_hardware_catalog, parse_json_i64, parse_json_id,
-    parse_scene_collection_with_assets, parse_synced_layers,
+    parse_scene_collection_with_assets, parse_synced_layers, reparent_layer_geometry,
     reset_layer_crop_preserving_visual_position, resolve_audio_channel_device_label,
     resolve_monitor_device_label, resolve_streamlabs_manifest_name, summarize_scene_export,
+    ungroup_layers,
 };
 use crate::obs_widgets::{
     AddSourceChoice, AudioMenuAction, OBS_BLUE_ACCENT, OBS_BLUE_SELECTED, audio_dots_menu_items,
@@ -269,11 +272,16 @@ impl eframe::App for StudioLiteApp {
                 || self.engine_check_inflight
                 || self.engine_download_inflight,
         });
-        let capture_source_visible = [self.profile.active_scene_idx, self.program_scene_idx_safe()]
+        let mut capture_scene_idxs = vec![self.profile.active_scene_idx];
+        let program_idx = self.program_scene_idx_safe();
+        if self.studio_mode && program_idx != self.profile.active_scene_idx {
+            capture_scene_idxs.push(program_idx);
+        }
+        let capture_source_count = capture_scene_idxs
             .into_iter()
             .filter_map(|idx| self.profile.scenes.get(idx))
             .flat_map(|scene| &scene.layers)
-            .any(|layer| {
+            .filter(|layer| {
                 layer.visible
                     && matches!(
                         layer.kind,
@@ -282,10 +290,11 @@ impl eframe::App for StudioLiteApp {
                             | LayerKind::Game
                             | LayerKind::Camera
                     )
-            });
-        crate::obs_model::limit_capture_preview_load(
+            })
+            .count();
+        crate::obs_model::limit_capture_preview_load_counted(
             &mut cadence,
-            capture_source_visible,
+            capture_source_count,
             self.preview_worker.memory_constrained()
                 || (self.is_live && Instant::now() < self.preview_load_until),
         );

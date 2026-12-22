@@ -22,6 +22,17 @@ fn preview_recovers_after_a_poisoned_frame_lock() {
     assert!(fresh.current(9, 0).0.is_some());
 }
 
+#[test]
+fn snapshot_failure_backoff_doubles_to_a_cap() {
+    let ms = |failures| snapshot_failure_backoff(failures).as_millis();
+    assert_eq!(ms(1), 250);
+    assert_eq!(ms(2), 500);
+    assert_eq!(ms(3), 1000);
+    assert_eq!(ms(4), 2000);
+    assert_eq!(ms(5), 4000);
+    assert_eq!(ms(50), 4000);
+}
+
 #[cfg(windows)]
 mod surface;
 #[cfg(windows)]
@@ -36,6 +47,14 @@ pub(in crate::app) struct ActiveCanvasDrag {
     pub(in crate::app) raw_layer: ObsLayer,
     pub(in crate::app) hit_uv: Rect,
     pub(in crate::app) cropping: bool,
+    /// Group header transform in effect when the drag started, for a
+    /// child of a moved/resized/flipped group. Canvas deltas/handles are
+    /// converted through it so the selection box tracks the cursor.
+    pub(in crate::app) parent_transform: Option<ParentTransform>,
+    /// Dragging a Group/NestedScene header (or a transformed group
+    /// child) cannot be pushed as a single-layer transform — the bridge
+    /// only has the flattened children — so drag-end runs a scene sync.
+    pub(in crate::app) needs_scene_sync: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -107,14 +126,30 @@ struct SnapshotTarget {
     size: (u32, u32),
 }
 
+/// Retry delay after `failures` consecutive failed snapshot fallbacks:
+/// 250 ms doubling to a 4 s cap. A snapshot that keeps failing (e.g. a
+/// Mobile Cast source whose phone dropped, so the SDK has no canvas to
+/// read back) must not turn into a back-to-back SDK snapshot + disk I/O
+/// loop at the fixed 125/250 ms throttle for the whole session.
+fn snapshot_failure_backoff(failures: u32) -> Duration {
+    let shift = failures.saturating_sub(1).min(4);
+    Duration::from_millis(250u64 << shift)
+}
+
 // SDK snapshots can take seconds on a busy GPU. Keep one readback in flight,
 // never a queue of them, and leave GDI, browser overlays and the other pane free.
 struct SnapshotWorker {
     requests: mpsc::SyncSender<(Arc<BridgeClient>, SnapshotTarget)>,
-    results: mpsc::Receiver<Option<ColorImage>>,
+    /// (frame, bridge `retryAfterMs` hint on failure)
+    results: mpsc::Receiver<(Option<ColorImage>, Option<Duration>)>,
     pending: Option<SnapshotTarget>,
     showing: Option<SnapshotTarget>,
     last_request: Option<Instant>,
+    /// Consecutive failures for `backoff_target`; reset on success or when
+    /// the target changes (scene switch gets an immediate retry).
+    failures: u32,
+    backoff_target: Option<SnapshotTarget>,
+    retry_after: Option<Instant>,
 }
 
 impl SnapshotWorker {
@@ -127,21 +162,29 @@ impl SnapshotWorker {
                 set_current_thread_below_normal();
                 while let Ok((client, target)) = rx.recv() {
                     let (w, h) = target.size;
-                    let image = client
+                    let snap = client
                         .call(
                             "mediasdk.capturePreviewFrame",
                             json!({ "maxWidth": w, "maxHeight": h, "jpegQuality": 92 }),
                             Duration::from_millis(2200),
                         )
-                        .ok()
-                        .filter(|snap| snap["ok"] == true)
-                        .and_then(|snap| {
-                            load_image_file_to_color_image(
-                                Path::new(snap["path"].as_str()?),
-                                Some(target.size),
-                            )
-                        });
-                    if tx.send(image).is_err() {
+                        .ok();
+                    // The bridge backs off failed snapshots itself and says
+                    // when to retry (`retryAfterMs`); honor it instead of
+                    // hammering at the fixed throttle and collecting
+                    // `snapshot_backoff` replies.
+                    let retry_hint = snap.as_ref().and_then(|snap| {
+                        snap["retryAfterMs"]
+                            .as_u64()
+                            .map(|ms| Duration::from_millis(ms.min(10_000)))
+                    });
+                    let image = snap.filter(|snap| snap["ok"] == true).and_then(|snap| {
+                        load_image_file_to_color_image(
+                            Path::new(snap["path"].as_str()?),
+                            Some(target.size),
+                        )
+                    });
+                    if tx.send((image, retry_hint)).is_err() {
                         break;
                     }
                 }
@@ -152,6 +195,9 @@ impl SnapshotWorker {
             pending: None,
             showing: None,
             last_request: None,
+            failures: 0,
+            backoff_target: None,
+            retry_after: None,
         }
     }
 
@@ -159,12 +205,23 @@ impl SnapshotWorker {
         if self.showing != target {
             self.showing = None;
         }
-        let image = self.results.try_recv().ok()?;
+        let (image, retry_hint) = self.results.try_recv().ok()?;
         if self.pending.take() != target {
             return None;
         }
         if image.is_some() {
             self.showing = target;
+            self.failures = 0;
+            self.backoff_target = None;
+            self.retry_after = None;
+        } else if target.is_some() {
+            // The fallback snapshot failed (bridge error, no frame, decode
+            // failure): back off before retrying the same target, honoring
+            // the bridge's own `retryAfterMs` when it asks for longer.
+            self.failures = self.failures.saturating_add(1);
+            self.backoff_target = target;
+            let delay = snapshot_failure_backoff(self.failures).max(retry_hint.unwrap_or_default());
+            self.retry_after = Some(Instant::now() + delay);
         }
         image
     }
@@ -185,6 +242,17 @@ impl SnapshotWorker {
             .is_some_and(|last| last.elapsed() < min_interval)
         {
             return;
+        }
+        // Failure backoff applies only to the target that failed; a new
+        // target (scene switch, resize) retries immediately and clears it.
+        if self.backoff_target == Some(target) {
+            if self.retry_after.is_some_and(|at| Instant::now() < at) {
+                return;
+            }
+        } else if self.backoff_target.is_some() {
+            self.failures = 0;
+            self.backoff_target = None;
+            self.retry_after = None;
         }
         if self.pending.is_none() && self.requests.try_send((client.clone(), target)).is_ok() {
             self.last_request = Some(Instant::now());
@@ -442,6 +510,8 @@ fn recycle_frame(old: Option<(u64, Frame)>) {
 struct PreviewOutput {
     preview: Option<(u64, u64)>,
     program: Option<(u64, u64)>,
+    changed_streak: u32,
+    publish_tick: u64,
 }
 
 impl PreviewOutput {
@@ -453,7 +523,20 @@ impl PreviewOutput {
         program_gen: Option<u64>,
     ) -> bool {
         studio_core::diagnostic_log::render_phase(studio_core::diagnostic_log::Phase::Publish);
-        let hash = preview_frame_fingerprint(&image);
+        // Adaptive fingerprint: while frames keep changing (moving display
+        // overlay), a full-frame CRC32 every publish is a wasted pass over
+        // ~2 MB. After 3 changed frames, CRC only every 10th publish to
+        // re-arm static detection; skipped frames get a unique hash so
+        // they always upload. Static detection itself is unchanged.
+        self.publish_tick = self.publish_tick.wrapping_add(1);
+        let hash = if self.changed_streak >= 3 && self.publish_tick % 10 != 0 {
+            ((image.size[0] as u64) << 48)
+                | ((image.size[1] as u64) << 32)
+                | (1u64 << 47)
+                | (self.publish_tick & 0xffff_ffff)
+        } else {
+            preview_frame_fingerprint(&image)
+        };
         // Content safeguard: sampled program-frame hash for static/loop
         // detection (bottom overlay band excluded inside the helper).
         crate::app::content_guard::record_frame_hash(
@@ -462,10 +545,12 @@ impl PreviewOutput {
         let preview = preview_gen.filter(|&g| self.preview != Some((g, hash)));
         let program = program_gen.filter(|&g| self.program != Some((g, hash)));
         if preview.is_none() && program.is_none() {
+            self.changed_streak = 0;
             // Unchanged screen: keep the buffer for the next frame.
             recycle_frame_buffer(image.pixels);
             return false;
         }
+        self.changed_streak = self.changed_streak.saturating_add(1);
         let image = Arc::new(image);
         let mut pending = lock_or_recover(frames);
         // The panes share immutable pixels, not texture handles: transitions

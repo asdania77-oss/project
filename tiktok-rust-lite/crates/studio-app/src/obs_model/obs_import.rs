@@ -2646,8 +2646,50 @@ fn parse_obs_root_value(
                         ..ObsLayer::default()
                     };
                     apply_obs_item_transform(&mut group_layer, item, canvas_w, canvas_h);
-                    let gx = group_layer.x;
-                    let gy = group_layer.y;
+                    // OBS group children carry coordinates relative to the
+                    // group item, whose pos/scale/flip transform places them
+                    // on the canvas. Bake that whole transform into each
+                    // child (below) and reset the header to the identity
+                    // rect in-app groups are created with: group children in
+                    // this app carry absolute canvas coordinates, and
+                    // `flatten_scene_layers` applies a non-identity header
+                    // transform on top of them, so leaving the OBS transform
+                    // on the header would move/scale children twice. The
+                    // scale is also baked, which the old offset-only import
+                    // dropped entirely.
+                    let (gx, gy, gw, gh) = (
+                        group_layer.x,
+                        group_layer.y,
+                        group_layer.width,
+                        group_layer.height,
+                    );
+                    let eff_w = (canvas_w - group_layer.crop_left - group_layer.crop_right)
+                        .max(1.0);
+                    let eff_h = (canvas_h - group_layer.crop_top - group_layer.crop_bottom)
+                        .max(1.0);
+                    let gsx = if gw.is_finite() && gw > 0.0 {
+                        gw / eff_w
+                    } else {
+                        1.0
+                    };
+                    let gsy = if gh.is_finite() && gh > 0.0 {
+                        gh / eff_h
+                    } else {
+                        1.0
+                    };
+                    let (gflip_h, gflip_v) = (group_layer.flip_h, group_layer.flip_v);
+                    group_layer.x = 0.0;
+                    group_layer.y = 0.0;
+                    group_layer.width = canvas_w;
+                    group_layer.height = canvas_h;
+                    group_layer.source_width = canvas_w;
+                    group_layer.source_height = canvas_h;
+                    group_layer.crop_left = 0.0;
+                    group_layer.crop_top = 0.0;
+                    group_layer.crop_right = 0.0;
+                    group_layer.crop_bottom = 0.0;
+                    group_layer.flip_h = false;
+                    group_layer.flip_v = false;
 
                     if let Some(sub_items) = src
                         .get("settings")
@@ -2676,8 +2718,24 @@ fn parse_obs_root_value(
                             ) {
                                 Ok(mut child) => {
                                     child.group_id = Some(group_id.clone());
-                                    child.x += gx;
-                                    child.y += gy;
+                                    child.x = if gflip_h {
+                                        gx + gw - (child.x + child.width) * gsx
+                                    } else {
+                                        gx + child.x * gsx
+                                    };
+                                    child.y = if gflip_v {
+                                        gy + gh - (child.y + child.height) * gsy
+                                    } else {
+                                        gy + child.y * gsy
+                                    };
+                                    child.width *= gsx;
+                                    child.height *= gsy;
+                                    if gflip_h {
+                                        child.flip_h = !child.flip_h;
+                                    }
+                                    if gflip_v {
+                                        child.flip_v = !child.flip_v;
+                                    }
                                     layers.push(child);
                                     imported_sources += 1;
                                 }
@@ -2905,6 +2963,78 @@ mod tests {
         assert_eq!(nested.source_key, report.scenes[0].id);
         assert_eq!(nested.width, 960.0);
         assert_eq!(nested.height, 540.0);
+    }
+
+    #[test]
+    fn obs_group_transform_is_baked_into_children_and_header_reset_to_identity() {
+        // Group item at (100, 50) scaled 0.5; its color child sits at
+        // (200, 100) with size 400x300 in group coordinates. The imported
+        // child must carry the baked absolute geometry (200, 100, 200x150)
+        // and the header the identity rect, so flattening does not apply
+        // the group transform a second time.
+        let obs_json = r#"{
+            "name": "Grouped",
+            "current_scene": "Main",
+            "scene_order": [{ "name": "Main" }],
+            "sources": [
+                {
+                    "id": "scene",
+                    "name": "Main",
+                    "settings": {
+                        "items": [
+                            { "name": "Folder", "visible": true, "pos": {"x": 100, "y": 50}, "scale": {"x": 0.5, "y": 0.5}, "align": 5 }
+                        ]
+                    }
+                },
+                {
+                    "id": "group",
+                    "name": "Folder",
+                    "settings": {
+                        "items": [
+                            { "name": "BG", "visible": true, "pos": {"x": 200, "y": 100}, "scale": {"x": 1, "y": 1}, "align": 5 }
+                        ]
+                    }
+                },
+                { "id": "color_source_v3", "name": "BG", "settings": { "color": 4280295456, "width": 400, "height": 300 } }
+            ]
+        }"#;
+        let mut seq = 0u64;
+        let mut make_id = |prefix: &str| {
+            seq += 1;
+            format!("{prefix}_{seq}")
+        };
+        let report =
+            parse_obs_scene_collection(obs_json, 1920.0, 1080.0, &test_catalog(), &mut make_id)
+                .expect("valid OBS collection with group");
+        let layers = &report.scenes[0].layers;
+        assert_eq!(layers.len(), 2);
+        let child = &layers[0];
+        assert_eq!(child.kind, LayerKind::Color);
+        assert_eq!(
+            (child.x, child.y, child.width, child.height),
+            (200.0, 100.0, 200.0, 150.0)
+        );
+        let header = &layers[1];
+        assert_eq!(header.kind, LayerKind::Group);
+        assert_eq!(child.group_id.as_deref(), Some(header.id.as_str()));
+        assert_eq!(
+            (
+                header.x,
+                header.y,
+                header.width,
+                header.height,
+                header.source_width,
+                header.source_height
+            ),
+            (0.0, 0.0, 1920.0, 1080.0, 1920.0, 1080.0)
+        );
+        let flat = flatten_scene_layers(&report.scenes, 0);
+        assert_eq!(flat.len(), 1);
+        assert_eq!(
+            (flat[0].x, flat[0].y, flat[0].width, flat[0].height),
+            (200.0, 100.0, 200.0, 150.0)
+        );
+        assert_eq!(flat[0].parent_clip, None);
     }
 
     #[test]

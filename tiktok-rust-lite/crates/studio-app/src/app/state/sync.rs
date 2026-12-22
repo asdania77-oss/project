@@ -15,6 +15,105 @@ fn preview_tick(last: Instant, now: Instant, interval: Duration) -> Option<Insta
     })
 }
 
+/// Whether a layer is actually shown inside its scene: its own visibility
+/// plus its group's (mirrors `flatten_scene_layers` group handling).
+pub(in crate::app) fn layer_shown_in_scene(scene: &ObsScene, layer: &ObsLayer) -> bool {
+    layer.visible
+        && layer.group_id.as_ref().is_none_or(|group| {
+            scene
+                .layers
+                .iter()
+                .find(|l| l.id == *group && l.kind == LayerKind::Group)
+                .is_none_or(|g| g.visible)
+        })
+}
+
+/// Scene indices whose contents can reach the screen right now: the
+/// Preview (active) scene, the Program scene, and — transitively, depth
+/// capped like `flatten_scene_layers` — scenes nested into either through
+/// a shown NestedScene layer. Periodic/event work that only matters
+/// on-screen (slideshow advance, Gift Goal / Top 3 / interaction overlay
+/// renders) is restricted to these scenes; everything else catches up
+/// from its stale state the next time it becomes visible.
+pub(in crate::app) fn visible_scene_idxs(
+    scenes: &[ObsScene],
+    preview_idx: usize,
+    program_idx: usize,
+) -> HashSet<usize> {
+    let mut visible: HashSet<usize> = HashSet::new();
+    let mut frontier: Vec<usize> = Vec::new();
+    for idx in [preview_idx, program_idx] {
+        if idx < scenes.len() && visible.insert(idx) {
+            frontier.push(idx);
+        }
+    }
+    // Breadth-first over nested scenes; `visible` doubles as the cycle guard.
+    for _ in 0..4 {
+        let mut next = Vec::new();
+        for idx in frontier.drain(..) {
+            for layer in &scenes[idx].layers {
+                if layer.kind != LayerKind::NestedScene
+                    || !layer_shown_in_scene(&scenes[idx], layer)
+                {
+                    continue;
+                }
+                if let Some(nested) = scenes.iter().position(|s| s.id == layer.nested_scene_id)
+                    && visible.insert(nested)
+                {
+                    next.push(nested);
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        frontier = next;
+    }
+    visible
+}
+
+#[test]
+fn visible_scene_idxs_cover_preview_program_and_shown_nested_only() {
+    let scene = |id: &str, layers: Vec<ObsLayer>| ObsScene {
+        id: id.into(),
+        name: id.into(),
+        layers,
+    };
+    let nested = |target: &str, visible: bool| ObsLayer {
+        kind: LayerKind::NestedScene,
+        nested_scene_id: target.into(),
+        visible,
+        ..ObsLayer::default()
+    };
+    let scenes = vec![
+        scene("preview", vec![nested("inner", true)]),
+        scene("program", vec![nested("hidden_inner", false)]),
+        scene("inner", vec![nested("deep", true)]),
+        scene("deep", vec![]),
+        scene("hidden_inner", vec![]),
+        scene("offscreen", vec![]),
+    ];
+    let visible = visible_scene_idxs(&scenes, 0, 1);
+    assert_eq!(visible, HashSet::from([0, 1, 2, 3]));
+    // Same scene on both buses, out-of-range indices tolerated.
+    assert_eq!(visible_scene_idxs(&scenes, 5, 5), HashSet::from([5]));
+    assert!(visible_scene_idxs(&scenes, 99, 99).is_empty());
+    // A layer in a hidden group is not shown.
+    let group = ObsLayer {
+        id: "g".into(),
+        kind: LayerKind::Group,
+        visible: false,
+        ..ObsLayer::default()
+    };
+    let child = ObsLayer {
+        group_id: Some("g".into()),
+        visible: true,
+        ..ObsLayer::default()
+    };
+    let grouped = scene("grouped", vec![group, child]);
+    assert!(!layer_shown_in_scene(&grouped, &grouped.layers[1]));
+}
+
 /// Maps a screen-space cursor position into source coordinates for
 /// cursor-follow zoom. `bounds` is the captured area in physical screen
 /// pixels `(left, top, width, height)` — a display rect or a window client
@@ -417,7 +516,29 @@ impl StudioLiteApp {
         });
     }
 
-    pub(in crate::app) fn push_single_layer_transform(&self, layer: &ObsLayer) {
+    pub(in crate::app) fn push_single_layer_transform(&mut self, layer: &ObsLayer) {
+        // A Group/NestedScene header has no bridge layer of its own, a
+        // child of a moved/resized group is on the bridge at its
+        // flattened (transformed) geometry, and a child of a scene
+        // nested into Program carries a prefixed bridge id. Pushing the
+        // raw stored geometry for any of those would move the live layer
+        // to the wrong place (or nowhere), so mark the scene dirty and
+        // let the flattened scene sync carry the change instead (the
+        // 250 ms auto-sync outside Studio Mode, Transition inside it;
+        // canvas drag-end triggers the sync immediately).
+        let program_idx = self.program_scene_idx_safe();
+        let nested_into_program =
+            visible_scene_idxs(&self.profile.scenes, program_idx, program_idx);
+        let needs_scene_sync = matches!(layer.kind, LayerKind::Group | LayerKind::NestedScene)
+            || self.profile.scenes.iter().enumerate().any(|(idx, scene)| {
+                scene.layers.iter().any(|l| l.id == layer.id)
+                    && (layer_parent_transform(&scene.layers, layer).is_some()
+                        || (idx != program_idx && nested_into_program.contains(&idx)))
+            });
+        if needs_scene_sync {
+            self.scene_dirty = true;
+            return;
+        }
         let Some(client) = self.bridge.clone() else {
             return;
         };
@@ -510,6 +631,15 @@ impl StudioLiteApp {
         });
     }
 
+    /// Scenes currently reaching Preview/Program (see `visible_scene_idxs`).
+    pub(in crate::app) fn visible_scene_idxs_now(&self) -> HashSet<usize> {
+        visible_scene_idxs(
+            &self.profile.scenes,
+            self.profile.active_scene_idx,
+            self.program_scene_idx_safe(),
+        )
+    }
+
     pub(in crate::app) fn tick_live_preview_and_audio_meters(
         &mut self,
         ctx: &egui::Context,
@@ -531,10 +661,23 @@ impl StudioLiteApp {
         if self.last_slideshow_tick.elapsed() >= Duration::from_secs(1) {
             self.last_slideshow_tick = Instant::now();
             let mut advanced = false;
-            for scene in &mut self.profile.scenes {
-                for layer in &mut scene.layers {
+            // Only Preview/Program (plus scenes nested into them) tick. The
+            // index derives from the wall-clock bucket, so a scene that
+            // becomes visible later lands on the correct slide within 1 s
+            // instead of needing catch-up ticks while off-screen.
+            let visible_scenes = self.visible_scene_idxs_now();
+            for (scene_idx, scene) in self.profile.scenes.iter_mut().enumerate() {
+                if !visible_scenes.contains(&scene_idx) {
+                    continue;
+                }
+                let shown: Vec<bool> = scene
+                    .layers
+                    .iter()
+                    .map(|layer| layer_shown_in_scene(scene, layer))
+                    .collect();
+                for (layer, shown) in scene.layers.iter_mut().zip(shown) {
                     if layer.kind == LayerKind::ImageSlideshow
-                        && layer.visible
+                        && shown
                         && layer.slideshow_paths.len() > 1
                     {
                         let interval = layer.slideshow_interval_sec.max(1.0);
@@ -1344,10 +1487,21 @@ if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }
         }
 
         let scene_count = report.scenes.len();
+        // Generated assets (text incl. animated motion, color) in the other
+        // layout need the same regeneration as the main layout's.
+        let other_generated_ids: Vec<String> = report
+            .other_layout
+            .iter()
+            .flat_map(|layout| &layout.scenes)
+            .flat_map(|scene| &scene.layers)
+            .filter(|layer| matches!(layer.kind, LayerKind::Color | LayerKind::Text))
+            .map(|layer| layer.id.clone())
+            .collect();
         let restored_other_count = if let Some(other) = report.other_layout {
             let count = other.scenes.len();
             if replace_scenes || self.profile.other_layout.is_none() {
                 self.profile.other_layout = Some(other);
+                generated_ids.extend(other_generated_ids);
                 count
             } else {
                 0

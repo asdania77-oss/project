@@ -118,13 +118,21 @@ fn unique_source_name(scenes: &[ObsScene], base: &str) -> String {
     name
 }
 
-fn source_copy(src: &ObsLayer, name: String, visible: bool) -> ObsLayer {
+fn source_copy(
+    src: &ObsLayer,
+    src_header: Option<&ObsLayer>,
+    name: String,
+    visible: bool,
+) -> ObsLayer {
     let mut copy = duplicate_layer(src, next_unique_id("layer"));
     copy.name = name;
     copy.group_id = None;
     copy.visible = visible;
     copy.x = src.x;
     copy.y = src.y;
+    // The copy is ungrouped: bake the source's group transform so it
+    // lands where the source is actually drawn, not at raw coordinates.
+    reparent_layer_geometry(&mut copy, src_header, None);
     copy
 }
 
@@ -677,14 +685,25 @@ impl StudioLiteApp {
             self.add_source_name = unique_source_name(&self.profile.scenes, base);
         }
         if confirm_add && let Some(id) = &self.copy_source_id {
-            if let Some(src) = self
-                .profile
-                .scenes
-                .iter()
-                .flat_map(|s| &s.layers)
-                .find(|l| &l.id == id && l.kind == self.add_source_kind)
-            {
-                let copy = source_copy(src, self.add_source_name.clone(), self.add_visible);
+            if let Some((src, src_header)) = self.profile.scenes.iter().find_map(|scene| {
+                let src = scene
+                    .layers
+                    .iter()
+                    .find(|l| &l.id == id && l.kind == self.add_source_kind)?;
+                let header = src.group_id.as_deref().and_then(|gid| {
+                    scene
+                        .layers
+                        .iter()
+                        .find(|l| l.id == gid && l.kind == LayerKind::Group)
+                });
+                Some((src, header))
+            }) {
+                let copy = source_copy(
+                    src,
+                    src_header,
+                    self.add_source_name.clone(),
+                    self.add_visible,
+                );
                 let key = copy.id.clone();
                 if matches!(copy.kind, LayerKind::Color | LayerKind::Text) {
                     created_generated_id = Some(key.clone());
@@ -1030,7 +1049,7 @@ impl StudioLiteApp {
                             layer.source_width = w as f32;
                             layer.source_height = h as f32;
                             layer.camera_fps = hz;
-                            layer.ratio_locked = true;
+                            layer.ratio_locked = false;
                         }
                         if let Some(channel) = self.catalog.source_audio_channel(
                             &layer,
@@ -1584,10 +1603,26 @@ fn copy_is_independent_hidden_and_not_bound_to_previous_group() {
         name: "Main".into(),
         layers: vec![original.clone()],
     }];
-    let copy = source_copy(&original, unique_source_name(&scenes, "Display"), false);
+    let copy = source_copy(&original, None, unique_source_name(&scenes, "Display"), false);
     assert_ne!(copy.id, original.id);
     assert!(!copy.visible && original.visible);
     assert_eq!(copy.group_id, None);
     assert_eq!(copy.name, "Display 2");
     assert_eq!(copy.x, original.x);
+    // A source inside a moved group is drawn offset by the header; the
+    // ungrouped copy must land at that displayed position, not raw.
+    let header = ObsLayer {
+        id: "old".into(),
+        kind: LayerKind::Group,
+        x: 100.0,
+        y: 50.0,
+        ..Default::default()
+    };
+    let grouped = ObsLayer {
+        x: 200.0,
+        y: 150.0,
+        ..original.clone()
+    };
+    let copy = source_copy(&grouped, Some(&header), "Display 3".into(), false);
+    assert_eq!((copy.x, copy.y), (300.0, 200.0));
 }

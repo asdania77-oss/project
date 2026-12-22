@@ -465,6 +465,7 @@ function isImageBackedLayerKind(kind) {
 function buildSceneLayerSignature(layer) {
   const normKind = String((layer && layer.kind) || 'monitor').trim().toLowerCase();
   const payload = layer && layer.payload && typeof layer.payload === 'object' ? layer.payload : null;
+  const animatedText = Boolean(layer && layer.animatedText === true);
   const restartOnActive = Boolean(
     layer &&
       (layer.mediaRestartOnActive === true ||
@@ -479,11 +480,14 @@ function buildSceneLayerSignature(layer) {
       ? `ar:${payload && payload.assetRev !== undefined && payload.assetRev !== null ? String(payload.assetRev) : ''}`
       : undefined,
     mediaPath: (layer && layer.mediaPath) || '',
-    mediaLoop: !layer || layer.mediaLoop !== false,
-    mediaHardDecode: !layer || layer.mediaHardDecode !== false,
-    mediaRestartOnActive: restartOnActive,
+    // Animated text always loops muted in software decode (see
+    // buildFavCreateParam); normalize here too so unrelated media
+    // settings on the layer never recreate (restart) the animation.
+    mediaLoop: animatedText ? true : !layer || layer.mediaLoop !== false,
+    mediaHardDecode: animatedText ? false : !layer || layer.mediaHardDecode !== false,
+    mediaRestartOnActive: animatedText ? false : restartOnActive,
     mediaAudio:
-      normKind === 'media'
+      normKind === 'media' && !animatedText
         ? [layer.mediaVolume ?? 1, Boolean(layer.mediaMuted), Number(payload?.monitorType) || 1]
         : undefined,
     showCursor: !layer || layer.showCursor !== false,
@@ -1289,7 +1293,7 @@ function createAlertCardRenderer(options = {}) {
       }
       if (typeof win.webContents.setFrameRate === 'function') {
         try {
-          win.webContents.setFrameRate(60);
+          win.webContents.setFrameRate(30);
         } catch {}
       }
       if (typeof win.webContents.setWindowOpenHandler === 'function') {

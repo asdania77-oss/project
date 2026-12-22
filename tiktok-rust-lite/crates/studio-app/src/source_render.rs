@@ -1537,6 +1537,84 @@ impl WishStyle {
     }
 }
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
+
+/// A downloaded Viewer Wishes icon plus the URL it came from. The URL keys
+/// the thumbnail cache below, so a refresh (throttled to 150 ms while gifts
+/// stream in) never re-decodes or re-thumbnails an icon that did not change.
+/// `None` URL means "no stable identity": thumbnail without caching.
+pub type WishIcon<'a> = (Option<&'a str>, &'a RgbaImage);
+
+#[derive(PartialEq, Eq, Hash)]
+enum WishIconCacheKey {
+    /// Local icon file, invalidated when the file's size or mtime changes.
+    Local(PathBuf, u64, Option<SystemTime>),
+    /// Downloaded icon, invalidated only when its URL changes.
+    Remote(String),
+}
+
+/// Decoded + thumbnailed (64 px) wish icons. At most a handful of layers x
+/// 6 rows are live at once; the cap only guards against unbounded growth
+/// when the host keeps swapping icon files/URLs.
+static WISH_ICON_CACHE: OnceLock<Mutex<HashMap<WishIconCacheKey, Arc<RgbaImage>>>> =
+    OnceLock::new();
+const WISH_ICON_CACHE_CAP: usize = 96;
+
+fn wish_icon_cache_get(key: &WishIconCacheKey) -> Option<Arc<RgbaImage>> {
+    let cache = WISH_ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    guard.get(key).cloned()
+}
+
+fn wish_icon_cache_put(key: WishIconCacheKey, icon: Arc<RgbaImage>) {
+    let cache = WISH_ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.len() >= WISH_ICON_CACHE_CAP && !guard.contains_key(&key) {
+        guard.clear();
+    }
+    guard.insert(key, icon);
+}
+
+/// Decode + thumbnail a local wish icon file, reusing the cached result
+/// until the file itself changes (size/mtime). Error strings match the
+/// previous uncached path.
+fn cached_local_wish_icon(file: &Path, index: usize) -> Result<Arc<RgbaImage>, String> {
+    let meta = std::fs::metadata(file).ok();
+    let key = WishIconCacheKey::Local(
+        file.to_path_buf(),
+        meta.as_ref().map_or(0, |m| m.len()),
+        meta.and_then(|m| m.modified().ok()),
+    );
+    if let Some(icon) = wish_icon_cache_get(&key) {
+        return Ok(icon);
+    }
+    let (w, h) = image::image_dimensions(file).map_err(|e| format!("Icon {}: {e}", index + 1))?;
+    if w.max(h) > 4096 {
+        return Err("Icon must be at most 4096 pixels per side".into());
+    }
+    let icon = Arc::new(
+        image::open(file)
+            .map_err(|e| e.to_string())?
+            .thumbnail(64, 64)
+            .into_rgba8(),
+    );
+    wish_icon_cache_put(key, Arc::clone(&icon));
+    Ok(icon)
+}
+
+/// Thumbnail a downloaded wish icon, cached by its URL.
+fn cached_remote_wish_icon(url: &str, icon: &RgbaImage) -> Arc<RgbaImage> {
+    let key = WishIconCacheKey::Remote(url.to_owned());
+    if let Some(cached) = wish_icon_cache_get(&key) {
+        return cached;
+    }
+    let thumb = Arc::new(image::imageops::thumbnail(icon, 64, 64));
+    wish_icon_cache_put(key, Arc::clone(&thumb));
+    thumb
+}
+
 /// Transparent gift bar with the default card style.
 #[cfg(test)]
 pub fn render_wishes(
@@ -1547,12 +1625,16 @@ pub fn render_wishes(
     icons: &[Option<&RgbaImage>],
     horizontal: bool,
 ) -> Result<(), String> {
+    let keyed: Vec<Option<WishIcon>> = icons
+        .iter()
+        .map(|icon| icon.map(|img| (None, img)))
+        .collect();
     render_wishes_styled(
         path,
         rows,
         points,
         labels,
-        icons,
+        &keyed,
         horizontal,
         &WishStyle::default(),
     )
@@ -1564,7 +1646,7 @@ pub fn render_wishes_styled(
     rows: &[crate::obs_model::ViewerWish],
     points: &[u64; 6],
     labels: &[&str; 6],
-    icons: &[Option<&RgbaImage>],
+    icons: &[Option<WishIcon>],
     horizontal: bool,
     style: &WishStyle,
 ) -> Result<(), String> {
@@ -1590,28 +1672,26 @@ pub fn render_wishes_styled(
             style.border,
             None,
         );
+        // Icons come from the decode/thumbnail cache: a score refresh only
+        // re-decodes when the icon file or its URL actually changed.
         let local = if row.icon.trim().is_empty() {
             None
         } else {
-            let file = Path::new(row.icon.trim());
-            let (w, h) =
-                image::image_dimensions(file).map_err(|e| format!("Icon {}: {e}", i + 1))?;
-            if w.max(h) > 4096 {
-                return Err("Icon must be at most 4096 pixels per side".into());
-            }
-            Some(
-                image::open(file)
-                    .map_err(|e| e.to_string())?
-                    .thumbnail(64, 64)
-                    .into_rgba8(),
-            )
+            Some(cached_local_wish_icon(Path::new(row.icon.trim()), i)?)
         };
-        let icon = local.as_ref().or(icons[i]);
+        let remote = icons
+            .get(i)
+            .copied()
+            .flatten()
+            .map(|(url, icon)| match url {
+                Some(url) => cached_remote_wish_icon(url, icon),
+                None => Arc::new(image::imageops::thumbnail(icon, 64, 64)),
+            });
+        let icon = local.as_ref().or(remote.as_ref());
         if let Some(icon) = icon {
-            let small = image::imageops::thumbnail(icon, 64, 64);
             image::imageops::overlay(
                 &mut img,
-                &small,
+                icon.as_ref(),
                 i64::from(
                     x + if !horizontal {
                         8
@@ -2323,6 +2403,39 @@ mod tests {
         assert_eq!(style.border, WishStyle::default().border);
         assert_eq!(style.radius, 36.0);
         assert_eq!(style.border_px, 2.0);
+    }
+
+    #[test]
+    fn wish_icon_cache_reuses_decode_until_icon_or_url_changes() {
+        let dir = std::env::temp_dir().join(format!("ttl_wish_icon_cache_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("icon.png");
+        RgbaImage::from_pixel(128, 128, Rgba([240, 60, 20, 255]))
+            .save(&file)
+            .unwrap();
+        let first = cached_local_wish_icon(&file, 0).unwrap();
+        let again = cached_local_wish_icon(&file, 0).unwrap();
+        assert!(Arc::ptr_eq(&first, &again), "unchanged file must hit cache");
+        assert_eq!(first.dimensions(), (64, 64));
+        // Replacing the file (different size/content) invalidates the entry.
+        RgbaImage::from_pixel(32, 96, Rgba([20, 60, 240, 255]))
+            .save(&file)
+            .unwrap();
+        let replaced = cached_local_wish_icon(&file, 0).unwrap();
+        assert!(!Arc::ptr_eq(&first, &replaced));
+        assert_eq!(replaced.get_pixel(0, 0).0, [20, 60, 240, 255]);
+        // Downloaded icons are keyed by URL only.
+        let red = RgbaImage::from_pixel(200, 200, Rgba([240, 60, 20, 255]));
+        let blue = RgbaImage::from_pixel(200, 200, Rgba([20, 60, 240, 255]));
+        let url = "https://example.invalid/gift-cache-test.png";
+        let a = cached_remote_wish_icon(url, &red);
+        let b = cached_remote_wish_icon(url, &blue);
+        assert!(Arc::ptr_eq(&a, &b), "same URL must hit cache");
+        let c = cached_remote_wish_icon("https://example.invalid/other.png", &blue);
+        assert!(!Arc::ptr_eq(&a, &c));
+        assert_eq!(c.get_pixel(0, 0).0, [20, 60, 240, 255]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(target_os = "windows")]

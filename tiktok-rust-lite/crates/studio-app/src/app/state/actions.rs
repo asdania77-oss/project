@@ -1024,10 +1024,20 @@ impl StudioLiteApp {
 
     pub(in crate::app) fn render_generated_asset(&mut self, layer_id: &str, resize: bool) -> bool {
         let gen_dir = self.generated_assets_dir();
+        // Search every layout, not just the active one: an animated text
+        // (or color) layer living in `other_layout` must still regenerate
+        // when its motion/style is edited or its collection is imported,
+        // instead of silently keeping the stale PNG.
         let Some(layer) = self
             .profile
             .scenes
             .iter_mut()
+            .chain(
+                self.profile
+                    .other_layout
+                    .iter_mut()
+                    .flat_map(|layout| layout.scenes.iter_mut()),
+            )
             .flat_map(|scene| &mut scene.layers)
             .find(|l| l.id == layer_id)
         else {
@@ -1304,7 +1314,15 @@ impl StudioLiteApp {
             return;
         }
         let Some(client) = self.bridge.clone() else {
-            self.alert_pending_web_jobs.clear();
+            // Bridge dropped after queueing: these jobs will never render,
+            // so fall back to native instead of leaving a blank card whose
+            // render key is already recorded.
+            for (lid, job) in std::mem::take(&mut self.alert_pending_web_jobs) {
+                if self.alert_render_seqs.get(&lid).copied() == Some(job.seq) {
+                    self.alert_web_failed_at.insert(lid.clone(), Instant::now());
+                    self.alert_last_rendered_key.remove(&lid);
+                }
+            }
             return;
         };
         let now = Instant::now();
@@ -1332,15 +1350,27 @@ impl StudioLiteApp {
             let tx = self.tx.clone();
             let ctx = self.egui_ctx.clone();
             thread::spawn(move || {
+                // Single-path custom CSS: the native card was skipped, so a
+                // web failure/timeout must report back for native fallback
+                // instead of silently leaving a blank alert.
+                let failed = |tx: &mpsc::Sender<WorkerMsg>, ctx: &egui::Context| {
+                    let _ = tx.send(WorkerMsg::AlertCardFailed {
+                        layer_id: job.layer_id.clone(),
+                        seq: job.seq,
+                    });
+                    ctx.request_repaint();
+                };
                 let Ok(resp) = client.call(
                     "mediasdk.renderAlertCard",
                     job.params,
                     Duration::from_secs(4),
                 ) else {
+                    failed(&tx, &ctx);
                     return;
                 };
                 if resp.get("ok").and_then(Value::as_bool) == Some(false) || !job.out_path.is_file()
                 {
+                    failed(&tx, &ctx);
                     return;
                 }
                 let width = resp
@@ -1367,6 +1397,19 @@ impl StudioLiteApp {
         }
     }
 
+    /// Custom-CSS web render failed/timed out. The native card was skipped
+    /// (single path), so record the failure — suppressing the web path for
+    /// a while — and clear the render key so the next alert tick renders
+    /// the native fallback for the still-displayed alert.
+    pub(in crate::app) fn handle_alert_card_failed(&mut self, layer_id: String, seq: u64) {
+        if self.alert_render_seqs.get(&layer_id).copied() != Some(seq) {
+            return;
+        }
+        self.alert_web_failed_at
+            .insert(layer_id.clone(), Instant::now());
+        self.alert_last_rendered_key.remove(&layer_id);
+    }
+
     pub(in crate::app) fn handle_alert_card_rendered(
         &mut self,
         layer_id: String,
@@ -1380,6 +1423,7 @@ impl StudioLiteApp {
         {
             return;
         }
+        self.alert_web_failed_at.remove(&layer_id);
         let preview = self.profile.active_scene_idx;
         let program = self.program_scene_idx_safe();
         let active_on_layer = [program, preview].into_iter().any(|idx| {
@@ -1555,55 +1599,69 @@ impl StudioLiteApp {
                             .get(canon)
                             .or_else(|| self.avatar_raw_images.get(&it.avatar_url))
                     };
-                    let compiled_theme = compile_feed_theme_css(alert_css, light_card);
-                    let res = render_alert_box_png(
-                        &out_path,
-                        &AlertCardSpec {
+                    // Single path with custom CSS: the web render is the
+                    // card, native is only the fallback if it fails/times
+                    // out (see `handle_alert_card_failed`). A recent web
+                    // failure keeps native as the path for a while instead
+                    // of retrying the web render every alert.
+                    let web_css = can_render_web_css
+                        && !self
+                            .alert_web_failed_at
+                            .get(&layer_id)
+                            .is_some_and(|at| at.elapsed() < Duration::from_secs(30));
+                    if web_css {
+                        let av_data_url = av_img
+                            .and_then(crate::source_render::encode_rgba_png_data_url)
+                            .unwrap_or_default();
+                        let bg_data_url = self
+                            .alert_bg_cached_image
+                            .as_ref()
+                            .map_or("", |(_, _, url)| url.as_str());
+                        let web_slot = u8::from(layer.image_path.ends_with("_web_0.png"));
+                        let web_path = gen_dir.join(format!("alert_{key}_web_{web_slot}.png"));
+                        let params = build_render_alert_card_params(&AlertWebRenderInput {
+                            out_path: &web_path,
                             kind: alert_kind,
                             username: &it.username,
                             body_text: &body_text,
                             count: it.count,
                             diamonds: it.diamonds,
                             light_card,
-                            avatar: av_img,
-                            theme: Some(&compiled_theme),
+                            custom_css: alert_css,
+                            avatar_data_url: &av_data_url,
+                            bg_image_data_url: bg_data_url,
                             bg_override_rgba,
-                            bg_image: self
-                                .alert_bg_cached_image
-                                .as_ref()
-                                .and_then(|(_, im, _)| im.as_ref()),
-                        },
-                    );
-                    if res.is_ok() {
-                        if can_render_web_css {
-                            let av_data_url = av_img
-                                .and_then(crate::source_render::encode_rgba_png_data_url)
-                                .unwrap_or_default();
-                            let bg_data_url = self
-                                .alert_bg_cached_image
-                                .as_ref()
-                                .map_or("", |(_, _, url)| url.as_str());
-                            let web_slot = u8::from(layer.image_path.ends_with("_web_0.png"));
-                            let web_path = gen_dir.join(format!("alert_{key}_web_{web_slot}.png"));
-                            let params = build_render_alert_card_params(&AlertWebRenderInput {
-                                out_path: &web_path,
+                        });
+                        pending_web_specs.push((layer_id.clone(), web_path, params));
+                        // Clear any stale card while the web render runs;
+                        // this is a transparent placeholder, not a native
+                        // card render.
+                        render_transparent_alert_png(&out_path)
+                    } else {
+                        let compiled_theme = compile_feed_theme_css(alert_css, light_card);
+                        let res = render_alert_box_png(
+                            &out_path,
+                            &AlertCardSpec {
                                 kind: alert_kind,
                                 username: &it.username,
                                 body_text: &body_text,
                                 count: it.count,
                                 diamonds: it.diamonds,
                                 light_card,
-                                custom_css: alert_css,
-                                avatar_data_url: &av_data_url,
-                                bg_image_data_url: bg_data_url,
+                                avatar: av_img,
+                                theme: Some(&compiled_theme),
                                 bg_override_rgba,
-                            });
-                            pending_web_specs.push((layer_id.clone(), web_path, params));
-                        } else {
+                                bg_image: self
+                                    .alert_bg_cached_image
+                                    .as_ref()
+                                    .and_then(|(_, im, _)| im.as_ref()),
+                            },
+                        );
+                        if res.is_ok() {
                             cancelled_web_layers.push(layer_id.clone());
                         }
+                        res
                     }
-                    res
                 }
                 None => {
                     cancelled_web_layers.push(layer_id.clone());
@@ -1987,6 +2045,9 @@ impl StudioLiteApp {
                 };
                 let layers = &mut self.active_scene_mut().layers;
                 if layers[pos].kind != LayerKind::Group {
+                    // The new header is identity, so bake any old group's
+                    // transform first or the layer would jump.
+                    assign_layer_to_group(layers, pos, None);
                     layers[pos].group_id = Some(grp_id);
                     layers.insert(pos + 1, grp);
                     crate::obs_model::normalize_group_layer_positions(layers);
@@ -2007,7 +2068,7 @@ impl StudioLiteApp {
                     {
                         g.group_collapsed = false;
                     }
-                    layers[pos].group_id = next_gid;
+                    assign_layer_to_group(layers, pos, next_gid);
                     crate::obs_model::normalize_group_layer_positions(layers);
                     self.mark_scene_dirty();
                 }
@@ -2020,7 +2081,7 @@ impl StudioLiteApp {
                 {
                     let gid = layers[pos].id.clone();
                     layers[pos].group_collapsed = false;
-                    layers[child_idx].group_id = Some(gid);
+                    assign_layer_to_group(layers, child_idx, Some(gid));
                     crate::obs_model::normalize_group_layer_positions(layers);
                     self.mark_scene_dirty();
                 }
@@ -2029,12 +2090,10 @@ impl StudioLiteApp {
                 let layers = &mut self.active_scene_mut().layers;
                 if layers[pos].kind == LayerKind::Group {
                     let gid = layers[pos].id.clone();
+                    // Bake the header transform into children before the
+                    // header goes away so they stay where they were drawn.
+                    ungroup_layers(layers, &gid);
                     layers.remove(pos);
-                    for l in layers.iter_mut() {
-                        if l.group_id.as_deref() == Some(gid.as_str()) {
-                            l.group_id = None;
-                        }
-                    }
                     self.selected_layer_id = layers.last().map(|l| l.id.clone());
                     self.mark_scene_dirty();
                 }
@@ -2099,6 +2158,9 @@ impl StudioLiteApp {
                 }
             }
             LayerAction::Remove => {
+                // Removing a Group header ungroups its children; bake the
+                // header transform into them first so they do not jump.
+                ungroup_layers(&mut self.active_scene_mut().layers, id);
                 self.active_scene_mut().layers.remove(pos);
                 self.browser_frame_memo.remove(id);
                 self.wish_session.rounds.remove(id);

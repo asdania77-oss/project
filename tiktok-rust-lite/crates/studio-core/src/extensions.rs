@@ -150,6 +150,18 @@ struct PackManifest {
 
 fn check_no_blocked_files(files: &[PathBuf], root: &Path) -> Result<(), String> {
     for file in files {
+        // Win32 strips trailing dots/spaces: "payload.exe." lands as
+        // payload.exe, so reject any such component outright.
+        if file.components().any(|c| {
+            c.as_os_str()
+                .to_str()
+                .is_some_and(|s| s.ends_with('.') || s.ends_with(' '))
+        }) {
+            let rel = file.strip_prefix(root).unwrap_or(file).display();
+            return Err(format!(
+                "Extension pack entry '{rel}' ends with a dot or space and was rejected."
+            ));
+        }
         let ext = file
             .extension()
             .and_then(|e| e.to_str())

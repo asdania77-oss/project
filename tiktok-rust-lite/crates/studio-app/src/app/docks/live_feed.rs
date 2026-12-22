@@ -631,9 +631,10 @@ pub(in crate::app) struct FeedCssEditor {
 impl FeedCssEditor {
     fn new(settings: &crate::obs_model::LiveFeedSettings) -> Self {
         let mut sample = LiveFeedState::default();
-        sample.ingest_im_events(
+        sample.ingest_im_events_emit(
             &json!({"events":[{"kind":"join", "username":"Lucifer", "userId":"1"}]}),
             "",
+            false,
         );
         Self {
             css: settings.feed_css.clone(),
@@ -941,10 +942,24 @@ impl StudioLiteApp {
         }
         let goal_text = goal_overlay_text(collected, target);
         let top_text = self.gift_goal.top_gifters_overlay_text();
+        // Render only overlays that can reach Preview/Program (incl. nested
+        // scenes). Off-screen copies keep their stale text as the dirty
+        // marker, so the next sync after their scene becomes visible —
+        // gift event, panel frame past the throttle, or a forced sync —
+        // renders them then instead of paying a PNG render per gift here.
+        let visible_scenes = self.visible_scene_idxs_now();
         let mut changed_ids: Vec<String> = Vec::new();
-        for scene in &mut self.profile.scenes {
-            for layer in &mut scene.layers {
-                if layer.kind != LayerKind::Text {
+        for (scene_idx, scene) in self.profile.scenes.iter_mut().enumerate() {
+            if !visible_scenes.contains(&scene_idx) {
+                continue;
+            }
+            let shown: Vec<bool> = scene
+                .layers
+                .iter()
+                .map(|layer| crate::app::state::layer_shown_in_scene(scene, layer))
+                .collect();
+            for (layer, shown) in scene.layers.iter_mut().zip(shown) {
+                if layer.kind != LayerKind::Text || !shown {
                     continue;
                 }
                 let desired = if layer.name == GIFT_GOAL_OVERLAY_NAME {
@@ -1240,10 +1255,24 @@ impl StudioLiteApp {
     /// when real data changes (new comment/gift, elapsed minute).
     fn sync_interaction_overlay(&mut self) {
         let desired = self.interaction_overlay_text_now();
+        // Same narrowing as the gift overlays: only Preview/Program (incl.
+        // nested) copies render. This runs on the 1 Hz content-guard tick,
+        // so an off-screen copy whose scene becomes visible re-renders
+        // within a second via its stale text.
+        let visible_scenes = self.visible_scene_idxs_now();
         let mut changed_ids: Vec<String> = Vec::new();
-        for scene in &mut self.profile.scenes {
-            for layer in &mut scene.layers {
-                if layer.kind == LayerKind::Text
+        for (scene_idx, scene) in self.profile.scenes.iter_mut().enumerate() {
+            if !visible_scenes.contains(&scene_idx) {
+                continue;
+            }
+            let shown: Vec<bool> = scene
+                .layers
+                .iter()
+                .map(|layer| crate::app::state::layer_shown_in_scene(scene, layer))
+                .collect();
+            for (layer, shown) in scene.layers.iter_mut().zip(shown) {
+                if shown
+                    && layer.kind == LayerKind::Text
                     && layer.name == content_guard::INTERACTION_OVERLAY_NAME
                     && layer.text_content != desired
                 {
@@ -1830,7 +1859,32 @@ impl StudioLiteApp {
             }
 
             self.ui_gift_goal_panel(ui);
-            self.ui_sisi_server_panel(ui);
+
+            // Server Sisi + Pengaman panel: hidden by default so this
+            // area shows the full live chat (host order 2026-12-22).
+            // Only its own toggle button shows/hides it; the local
+            // server (127.0.0.1:8767) and the anti-suspend/content
+            // guards keep running in the background either way.
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if feed_header_action_pill(
+                    ui,
+                    None,
+                    Some("Server Sisi + Pengaman"),
+                    self.sisi_server_panel_open,
+                    false,
+                    "Tampilkan/sembunyikan panel Server Sisi + Pengaman \
+                     Anti-Suspend (server lokal & pengaman tetap jalan \
+                     di latar belakang walau panel sembunyi)",
+                )
+                .clicked()
+                {
+                    self.sisi_server_panel_open = !self.sisi_server_panel_open;
+                }
+            });
+            if self.sisi_server_panel_open {
+                self.ui_sisi_server_panel(ui);
+            }
 
             ui.add_space(6.0);
 

@@ -100,12 +100,15 @@ impl StudioLiteApp {
         let mobile_firewall_snap = self.mobile_cast_firewall.clone();
         let mobile_firewall_busy = self.mobile_cast_firewall_inflight;
         let mobile_firewall_msg = self.mobile_cast_firewall_msg.clone();
-        let groups_snap: Vec<(String, String)> = self
+        // Full header clones, not just id/name: assigning a layer to a
+        // moved/resized group must bake the old/new parent transforms
+        // into its geometry so it does not jump on canvas.
+        let groups_snap: Vec<ObsLayer> = self
             .active_scene()
             .layers
             .iter()
             .filter(|l| l.kind == LayerKind::Group && l.id != edit_id)
-            .map(|l| (l.id.clone(), l.name.clone()))
+            .cloned()
             .collect();
         show_studio_modal(
             ctx,
@@ -1281,31 +1284,40 @@ impl StudioLiteApp {
                         .and_then(|gid| {
                             groups_snap
                                 .iter()
-                                .find(|(id, _)| id == gid)
-                                .map(|(_, n)| n.as_str())
+                                .find(|g| g.id == gid)
+                                .map(|g| g.name.as_str())
                         })
                         .unwrap_or("None");
                     egui::ComboBox::from_label("Group")
                         .selected_text(cur_grp)
                         .width(240.0)
                         .show_ui(ui, |ui| {
+                            // Bake old/new parent transforms so the layer
+                            // stays where it is drawn when its group changes.
+                            let old_header = layer.group_id.as_deref().and_then(|gid| {
+                                groups_snap.iter().find(|g| g.id == gid)
+                            });
                             if ui
                                 .selectable_label(layer.group_id.is_none(), "None")
                                 .clicked()
+                                && layer.group_id.is_some()
                             {
+                                reparent_layer_geometry(layer, old_header, None);
                                 layer.group_id = None;
                                 group_changed = true;
                                 trigger_full_sync = true;
                             }
-                            for (gid, gname) in &groups_snap {
+                            for header in &groups_snap {
                                 if ui
                                     .selectable_label(
-                                        layer.group_id.as_deref() == Some(gid.as_str()),
-                                        gname,
+                                        layer.group_id.as_deref() == Some(header.id.as_str()),
+                                        &header.name,
                                     )
                                     .clicked()
+                                    && layer.group_id.as_deref() != Some(header.id.as_str())
                                 {
-                                    layer.group_id = Some(gid.clone());
+                                    reparent_layer_geometry(layer, old_header, Some(header));
+                                    layer.group_id = Some(header.id.clone());
                                     group_changed = true;
                                     trigger_full_sync = true;
                                 }

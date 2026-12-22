@@ -151,6 +151,16 @@ module.exports = function createSceneRpcHandlers(ctx) {
       combinedWindows: [...liveGameList, ...liveWindowList, ...(nativeWindows || [])] };
   }
 
+  // Preview snapshot guard (Mobile Cast / camera / media fallback):
+  // coalesce concurrent identical requests, serve a <90ms cached frame
+  // instead of re-snapshotting, and back off exponentially on failure
+  // (250ms -> 4s) so a broken snapshot path is not retried at the
+  // caller's full preview rate. Success resets the backoff at once.
+  let previewSnapInFlight = null;
+  let previewSnapFailStreak = 0;
+  let previewSnapRetryAt = 0;
+  let previewSnapCache = null;
+
   return {
   'mediasdk.probeWindows': async ({ waitingWindows, nativeWindows }) => {
     const { combinedWindows } = await windowLists(nativeWindows);
@@ -1362,28 +1372,62 @@ module.exports = function createSceneRpcHandlers(ctx) {
     const outW = Math.max(16, Math.round(canvasW * fitScale));
     const outH = Math.max(16, Math.round(canvasH * fitScale));
 
-    const snap = await takeMediaSdkSnapshot({
-      targetType: 2, // TARGET_CANVAS
-      targetId: String(state.activeCanvasId),
-      outputFilePath: previewPath,
-      format: 1, // IMAGE_FORMAT_JPEG
-      outputWidth: outW,
-      outputHeight: outH,
-      jpegQuality,
-      timeoutMs: 1800,
-    });
-
-    if (snap && snap.ok) {
+    const snapKey = `${state.activeCanvasId}:${outW}x${outH}q${jpegQuality}`;
+    const nowMs = Date.now();
+    if (
+      previewSnapCache &&
+      previewSnapCache.key === snapKey &&
+      nowMs - previewSnapCache.at < 90
+    ) {
+      return previewSnapCache.result;
+    }
+    if (previewSnapInFlight && previewSnapInFlight.key === snapKey) {
+      return previewSnapInFlight.promise;
+    }
+    if (nowMs < previewSnapRetryAt) {
       return {
-        ok: true,
-        path: snap.path,
-        width: snap.width || outW,
-        height: snap.height || outH,
-        method: snap.method,
+        ok: false,
+        reason: 'snapshot_backoff',
+        retryAfterMs: previewSnapRetryAt - nowMs,
       };
     }
-
-    return { ok: false, reason: (snap && snap.reason) || 'snapshot_unavailable' };
+    const snapPromise = (async () => {
+      const snap = await takeMediaSdkSnapshot({
+        targetType: 2, // TARGET_CANVAS
+        targetId: String(state.activeCanvasId),
+        outputFilePath: previewPath,
+        format: 1, // IMAGE_FORMAT_JPEG
+        outputWidth: outW,
+        outputHeight: outH,
+        jpegQuality,
+        timeoutMs: 1800,
+      });
+      if (snap && snap.ok) {
+        previewSnapFailStreak = 0;
+        previewSnapRetryAt = 0;
+        const result = {
+          ok: true,
+          path: snap.path,
+          width: snap.width || outW,
+          height: snap.height || outH,
+          method: snap.method,
+        };
+        previewSnapCache = { key: snapKey, at: Date.now(), result };
+        return result;
+      }
+      previewSnapFailStreak += 1;
+      previewSnapRetryAt =
+        Date.now() + Math.min(4000, 250 * 2 ** (previewSnapFailStreak - 1));
+      return { ok: false, reason: (snap && snap.reason) || 'snapshot_unavailable' };
+    })();
+    previewSnapInFlight = { key: snapKey, promise: snapPromise };
+    try {
+      return await snapPromise;
+    } finally {
+      if (previewSnapInFlight && previewSnapInFlight.promise === snapPromise) {
+        previewSnapInFlight = null;
+      }
+    }
   },
 
   // Verify that MediaSDK_Server.exe compositor renders real non-black pixels on the active canvas

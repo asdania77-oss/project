@@ -107,6 +107,7 @@ const {
   buildCameraCreateParam,
   shouldRestartMediaOnActive,
   buildFavCreateParam,
+  isAnimatedTextLayer,
   buildRecordStreamConfig,
   buildCanvasTransitionFilterPayload,
   shouldUseMediaSdkSceneTransition,
@@ -146,6 +147,18 @@ function debugBridgeStartup(context) {
     // Startup diagnostics must never prevent the bridge from launching.
   }
 }
+// Crash handlers must actually be installed (this module was dead code).
+require('./runtime/process_errors.js')(
+  process,
+  (stage, err) => {
+    try {
+      const raw = err && err.message ? err.message : String(err || 'unknown');
+      process.stderr.write(`[bridge:fatal] ${stage}: ${redactInlineUrls(raw).slice(0, 400)}\n`);
+    } catch { /* reporting must never throw */ }
+  },
+  async () => { try { app.quit(); } catch { /* already exiting */ } },
+  process.exit,
+);
 const BROWSER_SOURCE_PARTITION = 'persist:browser-sources';
 const BROWSER_PREVIEW_MIN_INTERVAL_MS = 100; // ~10 fps max disk writes for preview _latest.png
 
@@ -969,6 +982,8 @@ async function reconcileVisualAudioMonitors() {
   const channelEntries = state.audioChannelMap ? Array.from(state.audioChannelMap.values()) : [];
   for (const entry of state.visualLayerMap.values()) {
     if (!entry || (entry.kind !== 'mobile_cast' && entry.kind !== 'media')) continue;
+    // Animated text is silent; never push audio settings onto its GIF.
+    if (entry.layer && isAnimatedTextLayer(entry.layer)) continue;
     const audioId = entry.sourceId || entry.visualId;
     if (!audioId) continue;
     const payload = (entry.layer && entry.layer.payload) || {};
@@ -1027,7 +1042,11 @@ async function syncMediaSdkRenderDevice(deviceId, { force = false } = {}) {
     await callMediaSdk('ls_audio.SetRenderDeviceID', { deviceId: id }, 3000);
     state.lastRenderDeviceId = id;
     for (const entry of state.visualLayerMap.values()) {
-      if (entry && (entry.kind === 'mobile_cast' || entry.kind === 'media')) {
+      if (
+        entry &&
+        (entry.kind === 'mobile_cast' || entry.kind === 'media') &&
+        !(entry.layer && isAnimatedTextLayer(entry.layer))
+      ) {
         const audioId = entry.sourceId || entry.visualId;
         if (audioId) {
           await applyMonitorDeviceToVisualAudio(audioId, id);
@@ -2199,31 +2218,83 @@ async function createVisualForLayer(layer, canvasW, canvasH, fps, liveSources = 
     if (!filePath || !fs.statSync(filePath, { throwIfNoEntry: false })?.isFile()) {
       throw new Error('Media file not found. Choose a local file in Properties.');
     }
+    const animatedText = isAnimatedTextLayer(layer);
     // The decoder uses file pixels, not the saved canvas size. Set scale before
     // attachment as well as on subsequent transforms, including the first frame.
-    const { materialParam } = await callMediaSdk('ls_config.GetMediaFileInfo', { filePath });
+    // Animated text is a generated GIF: GetMediaFileInfo may reject it or
+    // report no video size, and that must not kill the layer - fall back
+    // to the editor-declared source size (the GIF frame size).
+    let materialParam = null;
+    try {
+      ({ materialParam } = await callMediaSdk('ls_config.GetMediaFileInfo', { filePath }));
+    } catch (infoErr) {
+      if (!animatedText) throw infoErr;
+      debugBridgeCatch('media.animatedTextFileInfo', infoErr);
+    }
     const size = materialParam?.size;
     const hasVideo = size?.x > 0 && size?.y > 0;
     if (hasVideo) createParam.materialParam.size = size;
+    else if (animatedText) {
+      createParam.materialParam.size = {
+        x: Math.max(16, Math.round(Number(layer.sourceWidth) || 512)),
+        y: Math.max(16, Math.round(Number(layer.sourceHeight) || 512)),
+      };
+    }
     if (materialParam?.angle) createParam.materialParam.angle = materialParam.angle;
     const media = {
       backend: 'ls_fav',
       effectiveType: 4,
       method: 'media',
       matchedLive: true,
-      audioOnly: !hasVideo,
+      audioOnly: animatedText ? false : !hasVideo,
       sourceWidth: hasVideo ? size.x : Number(layer.sourceWidth) || canvasW,
       sourceHeight: hasVideo ? size.y : Number(layer.sourceHeight) || canvasH,
     };
     const uniAttr = buildVisualUniAttrForEntry(media, layer, canvasW, canvasH, fps);
-    const { visualId, sourceId } = await callMediaSdk('ls_fav.Create', {
-      visualUniAttr: uniAttr,
-      createParam,
-    });
-    if (!visualId || visualId === '0') {
-      throw new Error('MediaSDK could not decode this file. Check the format or turn off Hardware Decoding.');
+    let favRes = null;
+    try {
+      favRes = await callMediaSdk('ls_fav.Create', {
+        visualUniAttr: uniAttr,
+        createParam,
+      });
+    } catch (favErr) {
+      if (!animatedText) throw favErr;
+      debugBridgeCatch('media.animatedTextFavCreate', favErr);
     }
-    if (state.lastRenderDeviceId) {
+    const visualId = favRes && favRes.visualId;
+    const sourceId = favRes && favRes.sourceId;
+    if (!visualId || visualId === '0') {
+      if (!animatedText) {
+        throw new Error('MediaSDK could not decode this file. Check the format or turn off Hardware Decoding.');
+      }
+      // ls_fav could not decode the text GIF on this install: the image
+      // source loops animated GIFs natively (materialParam.loop), so
+      // every motion still animates in LIVE output instead of vanishing.
+      const imageUniAttr = buildVisualUniAttrFromLayer(layer, canvasW, canvasH, fps, 5);
+      const imgRes = await callMediaSdk('ls_image.Create', {
+        visualUniAttr: imageUniAttr,
+        createParam: {
+          materialParam: {
+            path: filePath,
+            size: createParam.materialParam.size,
+            loop: true,
+          },
+        },
+      });
+      if (!imgRes?.visualId || imgRes.visualId === '0') {
+        throw new Error('MediaSDK could not decode this animated text. Try Static or another animation.');
+      }
+      return {
+        ...media,
+        backend: 'ls_image',
+        effectiveType: 5,
+        method: 'animated_text_image',
+        visualId: imgRes.visualId,
+        sourceId: imgRes.sourceId || undefined,
+        uniAttr: imageUniAttr,
+      };
+    }
+    if (state.lastRenderDeviceId && !animatedText) {
       await applyMonitorDeviceToVisualAudio(sourceId || visualId, state.lastRenderDeviceId);
     }
     return { ...media, visualId, sourceId: sourceId || undefined, uniAttr };

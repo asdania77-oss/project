@@ -430,7 +430,7 @@ fn transform(ui: &mut egui::Ui, layer: &mut ObsLayer) -> bool {
 fn group_picker(
     ui: &mut egui::Ui,
     layer: &mut ObsLayer,
-    groups: &[(String, String)],
+    groups: &[ObsLayer],
     c: &mut Changes,
 ) {
     if layer.kind != LayerKind::Group && !groups.is_empty() {
@@ -441,27 +441,40 @@ fn group_picker(
             .and_then(|gid| {
                 groups
                     .iter()
-                    .find(|(id, _)| id == gid)
-                    .map(|(_, n)| n.as_str())
+                    .find(|g| g.id == gid)
+                    .map(|g| g.name.as_str())
             })
             .unwrap_or("None");
         egui::ComboBox::from_label("Group")
             .selected_text(cur_grp)
             .width(240.0)
             .show_ui(ui, |ui| {
+                // Bake old/new parent transforms so the layer stays where
+                // it is drawn when its group changes.
+                let old_header = layer
+                    .group_id
+                    .as_deref()
+                    .and_then(|gid| groups.iter().find(|g| g.id == gid));
                 if ui
                     .selectable_label(layer.group_id.is_none(), "None")
                     .clicked()
+                    && layer.group_id.is_some()
                 {
+                    reparent_layer_geometry(layer, old_header, None);
                     layer.group_id = None;
                     c.group = true;
                 }
-                for (gid, gname) in groups {
+                for header in groups {
                     if ui
-                        .selectable_label(layer.group_id.as_deref() == Some(gid.as_str()), gname)
+                        .selectable_label(
+                            layer.group_id.as_deref() == Some(header.id.as_str()),
+                            &header.name,
+                        )
                         .clicked()
+                        && layer.group_id.as_deref() != Some(header.id.as_str())
                     {
-                        layer.group_id = Some(gid.clone());
+                        reparent_layer_geometry(layer, old_header, Some(header));
+                        layer.group_id = Some(header.id.clone());
                         c.group = true;
                     }
                 }
@@ -472,7 +485,7 @@ fn group_picker(
 pub(super) struct Dialog<'a> {
     pub layer: &'a mut ObsLayer,
     pub feed: &'a mut LiveFeedSettings,
-    pub groups: &'a [(String, String)],
+    pub groups: &'a [ObsLayer],
     pub texture: Option<egui::TextureId>,
     pub pending: bool,
 }

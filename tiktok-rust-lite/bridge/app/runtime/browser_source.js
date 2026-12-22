@@ -1075,6 +1075,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
       // auto-crop needs a full-resolution PNG; selection never writes a file.
       let autoFit = Boolean(payload?.autoFitBounds);
       let previewDirty = false;
+      let lastAutoFitHash = '';
       rec.setAutoFit = (enabled) => {
         if (autoFit === enabled) return;
         autoFit = enabled;
@@ -1144,9 +1145,18 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
               sz.width === bw && sz.height === bh
                 ? image
                 : image.resize({ width: bw, height: bh });
-            const pngBuf = frame.toPNG();
+            // Cache check before the PNG encode: an unchanged animated
+            // overlay frame (or the 2s auto-fit refresh of a static one)
+            // must not re-encode + rewrite the preview file.
+            const frameHash = crypto
+              .createHash('sha1')
+              .update(frame.toBitmap())
+              .digest('hex');
             previewDirty = false;
-            writePreviewLatest(pngBuf);
+            if (frameHash !== lastAutoFitHash) {
+              lastAutoFitHash = frameHash;
+              writePreviewLatest(frame.toPNG());
+            }
           }
         } catch (err) {
           if (rec.captureTimer) logDebug(`browser bounds sample err=${String(err)}`);
@@ -1154,22 +1164,45 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
           sampling = false;
         }
       };
+      // Adaptive bounds sampling: many browser overlays must not all
+      // capturePage on the same 250 ms beat. Each source staggers its
+      // start and backs off (up to 4x) while its bounds stay unchanged;
+      // any bounds change snaps back to the base interval.
+      let boundsStableStreak = 0;
+      const sampleBoundsAdaptive = async () => {
+        const before = previousBounds;
+        await sampleBounds();
+        boundsStableStreak =
+          previousBounds && previousBounds === before ? boundsStableStreak + 1 : 0;
+        if (!rec.captureTimer) return;
+        const base = resolveBrowserSampleIntervalMs(state.editorSampleMs, autoFit);
+        if (base <= 0) return;
+        const factor = boundsStableStreak >= 8 ? 4 : boundsStableStreak >= 4 ? 2 : 1;
+        rec.captureTimer = setTimeout(sampleBoundsAdaptive, base * factor);
+        if (typeof rec.captureTimer?.unref === 'function') rec.captureTimer.unref();
+      };
       rec.updateSampling = () => {
-        if (rec.captureTimer) clearInterval(rec.captureTimer);
+        if (rec.captureTimer) clearTimeout(rec.captureTimer);
         rec.captureTimer = null;
         rec.boundsImage = null;
+        boundsStableStreak = 0;
         // Unfocused editors only need auto-crop previews, not sibling hit tests.
         if (state.editorAutoFitOnly && !autoFit) return;
         const interval = resolveBrowserSampleIntervalMs(state.editorSampleMs, autoFit);
         if (interval > 0) {
-          rec.captureTimer = setInterval(sampleBounds, interval);
+          let hash = 0;
+          for (const ch of String(clientId)) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+          rec.captureTimer = setTimeout(sampleBoundsAdaptive, interval + (hash % interval));
           if (typeof rec.captureTimer?.unref === 'function') {
             rec.captureTimer.unref();
           }
         }
       };
       rec.updateSampling();
-      const minIntervalMs = Math.floor(1000 / bfps);
+      // Compatibility paint path only: every frame is a full PNG encode
+      // + file write + SDK source swap, so cap it at 30 fps even if the
+      // layer asks for 60. The native capture path keeps bfps as-is.
+      const minIntervalMs = Math.floor(1000 / Math.min(bfps, 30));
       const flushFrame = () => {
         if (checkShuttingDown() || rec.paintInflight || state.browserWindows.get(clientId) !== rec) {
           return;
@@ -1194,8 +1227,16 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
           rec.pendingImage = null;
           rec.lastPaintAt = Date.now();
           const frame = sz.width === bw && sz.height === bh ? image : image.resize({ width: bw, height: bh });
+          // Dedupe on the raw bitmap hash BEFORE the expensive PNG encode:
+          // a static overlay then costs one native hash, not encode+IO+SDK.
+          const bitmapHash = crypto
+            .createHash('sha1')
+            .update(frame.toBitmap())
+            .digest('hex');
+          if (bitmapHash === rec.lastBitmapHash) return;
           const png = frame.toPNG();
           if (!png.length || rec.lastPng?.equals(png)) return;
+          rec.lastBitmapHash = bitmapHash;
           rec.paintCount += 1;
           if (rec.paintCount <= 5 || rec.paintCount % 100 === 0) {
             logDebug(`${tag} #${rec.paintCount} ${sz.width}x${sz.height} bytes=${png.length}`);
@@ -1679,16 +1720,37 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
       });
 
       if (!native) {
-        const minIntervalMs = Math.max(16, Math.round(1000 / reqFps));
+        // Compatibility paint path: full-frame PNG encode per frame, so
+        // cap at 30 fps (native capture keeps reqFps) and skip the
+        // encode entirely while a 64px thumbnail says the picture is
+        // static, with a 1s heartbeat so tiny changes still land.
+        const minIntervalMs = Math.max(33, Math.round(1000 / Math.min(reqFps, 30)));
         let lastFlushAt = 0;
+        let lastCamThumbHash = '';
+        let lastCamSentAt = 0;
         const flushCamFrame = () => {
           if (checkShuttingDown() || rec.paintInflight || !rec.pendingImage || state.browserWindows.get(clientId) !== rec) {
             return;
           }
           const img = rec.pendingImage;
           rec.pendingImage = null;
-          rec.paintInflight = true;
           lastFlushAt = Date.now();
+          try {
+            const thumb = img.resize({ width: 64, height: 36, quality: 'good' });
+            const thumbHash = crypto
+              .createHash('sha1')
+              .update(thumb.toBitmap())
+              .digest('hex');
+            if (thumbHash === lastCamThumbHash && lastFlushAt - lastCamSentAt < 1000) {
+              if (rec.pendingImage) flushCamFrame();
+              return;
+            }
+            lastCamThumbHash = thumbHash;
+          } catch {
+            // Thumbnail probe is best-effort; fall through to encode.
+          }
+          rec.paintInflight = true;
+          lastCamSentAt = lastFlushAt;
           const png = img.toPNG();
           const targetSlot = rec.slot === 0 ? slot0 : slot1;
           rec.slot = rec.slot === 0 ? 1 : 0;
