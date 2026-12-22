@@ -413,6 +413,10 @@ fn decode_gif_animation(path: &str) -> Option<GifAnimation> {
 
 #[derive(Default)]
 pub struct PreviewImageCache {
+    /// Set by the preview worker per job: Ready and untouched. Capture
+    /// layers then throttle hard (see win32 capture); editing/live jobs
+    /// always clear it, so quality and responsiveness are unchanged.
+    pub idle_offline: bool,
     originals: HashMap<String, CachedImage<OriginalInfo>>,
     resized: HashMap<ResizedImageKey, CachedImage>,
     access_order: u64,
@@ -1650,7 +1654,14 @@ pub fn compose_local_obs_preview(
                     if image_cache
                         .displays
                         .as_ref()
-                        .is_none_or(|(time, _)| time.elapsed() >= Duration::from_secs(2))
+                        .is_none_or(|(time, _)| {
+                            time.elapsed()
+                                >= Duration::from_secs(if image_cache.idle_offline {
+                                    10
+                                } else {
+                                    2
+                                })
+                        })
                     {
                         image_cache.displays =
                             Some((Instant::now(), win32_gdi::desktop_displays()));
@@ -1730,6 +1741,7 @@ pub fn compose_local_obs_preview(
                         eff_crop,
                         fast_scale,
                         layer.show_cursor,
+                        image_cache.idle_offline,
                         |bgra| {
                             blit_bgra_onto_canvas(
                                 &mut pixels,

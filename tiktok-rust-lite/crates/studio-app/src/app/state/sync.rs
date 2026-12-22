@@ -932,6 +932,7 @@ impl StudioLiteApp {
                 layers,
                 program,
                 output_active,
+                idle_offline: cadence.idle_offline,
                 awaiting_scene: self.mediasdk_ready
                     && (self.sync_inflight.load(Ordering::SeqCst) || self.scene_dirty),
                 allow_mediasdk_snapshot: cadence.allow_mediasdk_snapshot,

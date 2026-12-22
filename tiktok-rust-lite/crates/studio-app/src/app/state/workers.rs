@@ -100,6 +100,9 @@ pub(in crate::app) struct PreviewJob {
     pub(in crate::app) layers: Vec<ObsLayer>,
     pub(in crate::app) program: ProgramPreview,
     pub(in crate::app) output_active: bool,
+    /// Ready and untouched (see RuntimeCadence::idle_offline): capture
+    /// preview work throttles hard; never set while live/recording.
+    pub(in crate::app) idle_offline: bool,
     pub(in crate::app) awaiting_scene: bool,
     pub(in crate::app) allow_mediasdk_snapshot: bool,
     pub(in crate::app) fast_scale: bool,
@@ -226,7 +229,13 @@ impl SnapshotWorker {
         image
     }
 
-    fn request(&mut self, client: &Arc<BridgeClient>, target: SnapshotTarget, output_active: bool) {
+    fn request(
+        &mut self,
+        client: &Arc<BridgeClient>,
+        target: SnapshotTarget,
+        output_active: bool,
+        idle_offline: bool,
+    ) {
         // Only the JPEG fallback incurs an SDK snapshot plus disk I/O and a JPEG
         // decode. Throttle it in every mode, not just while LIVE: offline, a
         // capture layer that GDI cannot read (black PrintWindow) otherwise turns
@@ -234,6 +243,10 @@ impl SnapshotWorker {
         // answers, competing with the cursor and the captured app.
         let min_interval = if output_active {
             Duration::from_millis(125)
+        } else if idle_offline {
+            // Untouched Ready: the JPEG fallback (SDK snapshot + disk +
+            // decode) must not run 4x/s for a preview nobody is touching.
+            Duration::from_millis(1000)
         } else {
             Duration::from_millis(250)
         };
@@ -449,7 +462,7 @@ impl PreviewJob {
             }
             let worker = snapshots.get_or_insert_with(SnapshotWorker::spawn);
             let image = worker.poll(Some(target));
-            worker.request(client, target, self.output_active);
+            worker.request(client, target, self.output_active, self.idle_offline);
             // Keep native video between captures, including transient readback failures.
             if needs_canvas || worker.showing.is_some() {
                 return image;
@@ -847,9 +860,14 @@ pub(in crate::app) fn spawn_preview_worker(
                     let gen_changed = current_preview_gen.load(Ordering::Acquire)
                         != steady.job.preview_gen
                         || current_program_gen.load(Ordering::Acquire) != steady.job.program_gen;
+                    // A slow idle cadence (1 FPS) refreshes the steady job
+                    // only once a second; expiring it at the 1s stale cap
+                    // would tear down and rebuild the surface read every
+                    // tick. Allow two cadence periods before it is stale.
+                    let stale_after = STEADY_JOB_MAX_STALE.max(steady.job.cadence_interval * 2);
                     if paused.load(Ordering::Acquire)
                         || gen_changed
-                        || steady.refreshed_at.elapsed() > STEADY_JOB_MAX_STALE
+                        || steady.refreshed_at.elapsed() > stale_after
                     {
                         steady_job = None;
                         steady_active.store(false, Ordering::Release);
@@ -951,9 +969,10 @@ pub(in crate::app) fn spawn_preview_worker(
                             != steady.job.preview_gen
                             || current_program_gen.load(Ordering::Acquire)
                                 != steady.job.program_gen;
+                        let stale_after = STEADY_JOB_MAX_STALE.max(steady.job.cadence_interval * 2);
                         if paused.load(Ordering::Acquire)
                             || gen_changed
-                            || steady.refreshed_at.elapsed() > STEADY_JOB_MAX_STALE
+                            || steady.refreshed_at.elapsed() > stale_after
                         {
                             steady_job = None;
                             steady_active.store(false, Ordering::Release);
@@ -1029,6 +1048,7 @@ pub(in crate::app) fn spawn_preview_worker(
                 let mut sent_any = false;
                 let single = matches!(job.program, ProgramPreview::Single);
                 let shared = matches!(job.program, ProgramPreview::Shared);
+                cache.idle_offline = job.idle_offline;
                 if !keep_clock
                     && let Some(image) = job.compose_on_air(
                         &mut cache,
@@ -1193,6 +1213,7 @@ fn empty_preview_keeps_program_moving_in_both_orientations() {
                 layers: Vec::new(),
                 program: ProgramPreview::Separate(vec![layer]),
                 output_active: false,
+                idle_offline: false,
                 awaiting_scene: false,
                 allow_mediasdk_snapshot: true,
                 fast_scale: true,
@@ -1254,6 +1275,7 @@ fn critical_pressure_only_downscales_the_editor_and_preserves_a_smaller_eco_targ
             layers: Vec::new(),
             program: ProgramPreview::OnAirOnly,
             output_active: false,
+            idle_offline: false,
             awaiting_scene: false,
             allow_mediasdk_snapshot: true,
             fast_scale: false,
@@ -1327,6 +1349,7 @@ fn unavailable_capture_does_not_freeze_or_discard_other_sources() {
             layers,
             program: ProgramPreview::Single,
             output_active: false,
+            idle_offline: false,
             awaiting_scene: false,
             allow_mediasdk_snapshot: true,
             fast_scale: true,
@@ -1531,6 +1554,7 @@ fn program_never_simulates_a_live_overlay_when_sdk_is_missing() {
         }],
         program: ProgramPreview::Single,
         output_active: true,
+        idle_offline: false,
         awaiting_scene: false,
         allow_mediasdk_snapshot: true,
         fast_scale: true,
@@ -1575,6 +1599,7 @@ fn live_surface_fast_path_stays_active_during_scene_sync_inflight() {
         layers: Vec::new(),
         program: ProgramPreview::Single,
         output_active: true,
+        idle_offline: false,
         awaiting_scene: true,
         allow_mediasdk_snapshot: true,
         fast_scale: true,
@@ -1662,6 +1687,7 @@ fn future_capture_is_interruptible_and_latest_job_can_run_early() {
         layers: vec![],
         program: ProgramPreview::Single,
         output_active: false,
+        idle_offline: false,
         awaiting_scene: false,
         allow_mediasdk_snapshot: false,
         fast_scale: false,

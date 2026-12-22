@@ -310,11 +310,16 @@ impl eframe::App for StudioLiteApp {
                 || self.boost_consume_inflight.load(Ordering::SeqCst)
                 || self.engine_check_inflight
                 || self.engine_download_inflight,
+            // scene_dirty/sync only count as interaction briefly: if a
+            // sync stalls (bridge busy, SDK not ready) they would
+            // otherwise pin the editor at editing cadence forever and
+            // idle capture preview would never drop to its 1 FPS tick
+            // (measured 26% CPU idle with one capture overlay).
             interacting: self.active_drag.is_some()
-                || self.scene_dirty
                 || self.active_transition.is_some()
-                || self.sync_inflight.load(Ordering::SeqCst)
-                || ctx.input(|i| i.pointer.any_down() || !i.keys_down.is_empty()),
+                || ctx.input(|i| i.pointer.any_down() || !i.keys_down.is_empty())
+                || ((self.scene_dirty || self.sync_inflight.load(Ordering::SeqCst))
+                    && self.last_scene_sync.elapsed() < Duration::from_secs(2)),
         });
         let mut capture_scene_idxs = vec![self.profile.active_scene_idx];
         let program_idx = self.program_scene_idx_safe();

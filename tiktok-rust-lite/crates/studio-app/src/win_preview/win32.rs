@@ -2439,6 +2439,7 @@ pub(super) mod win32_gdi {
         crop: (f32, f32, f32, f32),
         fast_scale: bool,
         show_cursor: bool,
+        idle_offline: bool,
         on_bgra: F,
     ) -> bool
     where
@@ -2503,10 +2504,15 @@ pub(super) mod win32_gdi {
                 // "occluded" just takes the PrintWindow path briefly, and a
                 // stale "unoccluded" self-corrects on the next check.
                 let entry = window_cache.entry_mut(hwnd_val);
+                // Idle offline: windows are not being rearranged by the
+                // user, so the Z-order walk answer stays valid far longer.
+                let occlusion_ttl = if idle_offline {
+                    Duration::from_millis(2000)
+                } else {
+                    Duration::from_millis(250)
+                };
                 let unoccluded = match entry.occlusion {
-                    Some((checked_at, value))
-                        if now.duration_since(checked_at) < Duration::from_millis(250) =>
-                    {
+                    Some((checked_at, value)) if now.duration_since(checked_at) < occlusion_ttl => {
                         value
                     }
                     _ => {
@@ -2566,7 +2572,16 @@ pub(super) mod win32_gdi {
                 // the single most expensive preview step: 5 FPS while
                 // content moves, 2 FPS once it proves static. The
                 // resized/cropped scaled frame is reused in between.
-                if entry.static_streak >= 3 {
+                if idle_offline {
+                    // Untouched Ready: compose already ticks at 1 FPS;
+                    // a proven-static window only re-prints every other
+                    // tick and reuses its scaled frame in between.
+                    if entry.static_streak >= 3 {
+                        Duration::from_millis(2000)
+                    } else {
+                        Duration::from_millis(1000)
+                    }
+                } else if entry.static_streak >= 3 {
                     Duration::from_millis(500)
                 } else {
                     Duration::from_millis(200)
