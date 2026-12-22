@@ -3671,10 +3671,17 @@ app.whenReady().then(async () => {
     }, 2000).unref();
   }
 
-  // Lightweight 1s dynamic visual size watcher so games/windows that resize after launch
+  // Lightweight dynamic visual size watcher so games/windows that resize after launch
   // (e.g. Minecraft 854x480 -> 1920x1009 maximize or F11 fullscreen) immediately recalculate
   // MediaSDK SetVisualUniAttr scale & client clip instead of zooming into the top-left corner.
+  // On air it checks every second; merely Ready, every other tick is
+  // enough (a resize is still picked up within 2s, before going live).
+  let dynamicVisualWatchTick = 0;
   setInterval(() => {
+    dynamicVisualWatchTick += 1;
+    if (!state.isStreaming && !state.isRecording && dynamicVisualWatchTick % 2 === 0) {
+      return;
+    }
     checkAllDynamicVisualsForSizeChanges({ forceRefresh: false }).catch((err) =>
       debugBridgeCatch('dynamicVisualWatcher', err)
     );

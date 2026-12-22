@@ -1118,6 +1118,7 @@ pub struct StudioLiteApp {
     pub(in crate::app) history: UndoHistory<SceneSnapshot>,
     pub(in crate::app) history_baseline: SceneSnapshot,
     pub(in crate::app) history_hold_until: Instant,
+    pub(in crate::app) last_history_check: Option<Instant>,
     pub(in crate::app) snap_guides: SnapGuides,
     pub(in crate::app) source_row_drag: Option<String>,
 
@@ -1541,6 +1542,7 @@ impl StudioLiteApp {
             history: UndoHistory::new(UNDO_STEPS),
             history_baseline,
             history_hold_until: Instant::now(),
+            last_history_check: None,
             snap_guides: SnapGuides::default(),
             source_row_drag: None,
             diagnostics: diagnostics::LiveDiagnostics::new(

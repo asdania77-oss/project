@@ -629,7 +629,13 @@ impl StudioLiteApp {
         {
             return;
         }
-        let interval = Duration::from_secs(2);
+        // Window-owner probe: 2s on air (a closed capture window must be
+        // noticed fast), 5s while merely Ready.
+        let interval = if self.is_live || self.is_recording {
+            Duration::from_secs(2)
+        } else {
+            Duration::from_secs(5)
+        };
         let remaining = interval.saturating_sub(self.last_window_check.elapsed());
         if !remaining.is_zero() {
             ctx.request_repaint_after(remaining);
@@ -708,7 +714,12 @@ impl StudioLiteApp {
             // instead of needing catch-up ticks while off-screen.
             let visible_scenes = self.visible_scene_idxs_now();
             for (scene_idx, scene) in self.profile.scenes.iter_mut().enumerate() {
-                if !visible_scenes.contains(&scene_idx) {
+                if !visible_scenes.contains(&scene_idx)
+                    || !scene
+                        .layers
+                        .iter()
+                        .any(|layer| layer.kind == LayerKind::ImageSlideshow)
+                {
                     continue;
                 }
                 let shown: Vec<bool> = scene

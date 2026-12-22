@@ -1173,6 +1173,7 @@ mod tests {
             under_load: false,
             low_power_preview: false,
             live_feed_popped_out: false,
+            interacting: false,
         };
 
         let portrait = compute_runtime_cadence(RuntimePowerInput {
@@ -1185,15 +1186,25 @@ mod tests {
             (portrait.preview_interval_ms, portrait.max_preview_dim),
             (Some(33), 720)
         );
-        // Keep the editor preview at a stable 30 FPS without oversampling the encoder.
+        // Offline and untouched (Ready, not live, nobody editing): the
+        // preview + repaint clock idles at 4 FPS instead of 30, so CPU
+        // sits near zero. Interaction restores editing cadence at once.
         let normal = compute_runtime_cadence(base);
-        assert_eq!(normal.preview_interval_ms, Some(33));
-        assert_eq!(normal.max_preview_dim, 1280);
-        assert_eq!(normal.peaks_interval_ms, Some(100));
+        assert_eq!(normal.preview_interval_ms, Some(250));
+        assert_eq!(normal.repaint_interval_ms, Some(250));
+        assert_eq!(normal.max_preview_dim, 854);
+        assert_eq!(normal.peaks_interval_ms, Some(500));
         assert!(normal.allow_mediasdk_snapshot);
         assert!(!normal.drop_preview_buffers);
+        let editing = compute_runtime_cadence(RuntimePowerInput {
+            interacting: true,
+            ..base
+        });
+        assert_eq!(editing.preview_interval_ms, Some(67));
+        assert_eq!(editing.peaks_interval_ms, Some(100));
+        assert_eq!(editing.max_preview_dim, 1280);
         for (focused, is_live, is_recording, under_load, interval, cap) in [
-            (false, false, false, false, 33, 1280),
+            (false, false, false, false, 500, 854),
             (true, true, false, false, 33, 1280),
             (true, false, true, false, 33, 1280),
             (true, true, false, true, 50, 1280),
@@ -1287,7 +1298,9 @@ mod tests {
         assert_eq!(popped_out_live.max_preview_dim, 1280);
         assert!(!popped_out_live.fast_preview_scale);
         {
-            let cadence = normal;
+            // Full-detail target sizing applies while editing; idle
+            // offline caps at 854 (asserted on `normal` above).
+            let cadence = editing;
             assert!(!cadence.fast_preview_scale);
             for (size, expected) in [
                 ((1080, 608), (1080, 608)),
@@ -1393,7 +1406,7 @@ mod tests {
             fullscreen_game_foreground: true,
             ..base
         });
-        assert_eq!(game_focused.preview_interval_ms, Some(33));
+        assert_eq!(game_focused.preview_interval_ms, Some(250)); // focused but offline idle
         assert!(game_focused.allow_mediasdk_snapshot);
 
         // Minimize stops polling but keeps the last good frame for restore.

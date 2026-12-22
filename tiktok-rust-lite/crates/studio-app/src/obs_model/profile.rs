@@ -449,6 +449,12 @@ pub struct RuntimePowerInput {
     pub low_power_preview: bool,
     /// True when the detached Live Feed pop-out window is currently open.
     pub live_feed_popped_out: bool,
+    /// True while the user is actively editing (dragging, scene dirty,
+    /// transition running, pointer/key held). Offline idle without this
+    /// signal must stay near-zero CPU: the editor preview and the whole
+    /// egui repaint clock drop to a slow tick instead of running 30 FPS
+    /// forever just because the window is focused.
+    pub interacting: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -546,10 +552,21 @@ pub fn compute_runtime_cadence(input: RuntimePowerInput) -> RuntimeCadence {
     let active_ui = input.focused || input.live_feed_popped_out;
 
     let saving = input.low_power_preview && (input.is_live || input.is_recording);
+    // Offline and untouched: nothing on air, nobody editing. Running the
+    // editor preview + full UI repaint at 30 FPS here cost double-digit
+    // CPU on the user's laptop while merely Ready. Drop to a slow tick;
+    // any input, drag, scene change or going live restores full cadence
+    // on the very next frame, and live chat push wakes the UI directly.
+    let idle_offline = !input.is_live
+        && !input.is_recording
+        && !input.busy_or_polling
+        && !input.interacting;
     let preview_interval_ms = if !preview_active {
         None
     } else if input.eco_mode {
         Some(if active_ui { 200 } else { 600 })
+    } else if idle_offline {
+        Some(if active_ui { 250 } else { 500 })
     } else if saving {
         // Keep time between frames consistent across orientations. Cut pixels
         // before sacrificing motion, leaving the SDK encoder on its own clock.
@@ -570,13 +587,21 @@ pub fn compute_runtime_cadence(input: RuntimePowerInput) -> RuntimeCadence {
             33
         })
     } else if !active_ui {
-        Some(if input.under_load { 100 } else { 33 })
+        // Offline but interacting via pop-out / second monitor.
+        Some(100)
     } else {
-        Some(33)
+        // Offline editing: 15 FPS preview is plenty; the selection box
+        // itself tracks input-rate egui repaints, and drag content is
+        // already capped at 10 FPS in the preview tick.
+        Some(67)
     };
 
     let peaks_interval_ms = if !input.has_audio_channels {
         None
+    } else if idle_offline {
+        // Nobody is watching the meter bounce at 10 Hz while Ready;
+        // it still updates twice a second and instantly on interaction.
+        Some(500)
     } else if input.eco_mode {
         Some(if active_ui { 250 } else { 500 })
     } else if saving && !active_ui {
@@ -625,6 +650,10 @@ pub fn compute_runtime_cadence(input: RuntimePowerInput) -> RuntimeCadence {
             (true, true) | (false, false) => 640,
             (false, true) => 480,
         })
+    } else if idle_offline {
+        // Smaller idle compose; full detail returns the moment the
+        // user interacts or goes live.
+        max_preview_dim.min(854)
     } else {
         max_preview_dim
     };
@@ -638,7 +667,7 @@ pub fn compute_runtime_cadence(input: RuntimePowerInput) -> RuntimeCadence {
         drop_preview_buffers,
         preview_paused_by_eco,
         allow_mediasdk_snapshot,
-        fast_preview_scale: input.eco_mode || !active_ui,
+        fast_preview_scale: input.eco_mode || !active_ui || idle_offline,
         max_preview_dim,
     }
 }
@@ -1876,6 +1905,7 @@ mod tests {
             under_load: false,
             low_power_preview: false,
             live_feed_popped_out: false,
+            interacting: false,
         };
 
         // Tab-switch / Win+Shift+S / second monitor with Eco mode OFF: keeps preview buffers alive.
@@ -1935,6 +1965,7 @@ mod tests {
             under_load: false,
             low_power_preview: false,
             live_feed_popped_out: false,
+            interacting: true, // editing cadence; idle offline is slower still
         };
         let mut cadence = compute_runtime_cadence(input);
         limit_capture_preview_load(&mut cadence, true, false);
@@ -1957,8 +1988,19 @@ mod tests {
 
         let mut cadence = compute_runtime_cadence(input);
         limit_capture_preview_load(&mut cadence, false, false);
-        assert_eq!(cadence.preview_interval_ms, Some(33));
+        assert_eq!(cadence.preview_interval_ms, Some(67));
         assert_eq!(cadence.max_preview_dim, 1280);
+
+        // Idle offline (not interacting) stays at the slow tick even
+        // with capture overlays stacked up.
+        let idle = RuntimePowerInput {
+            interacting: false,
+            ..input
+        };
+        let mut cadence = compute_runtime_cadence(idle);
+        limit_capture_preview_load_counted(&mut cadence, 6, false);
+        assert_eq!(cadence.preview_interval_ms, Some(250));
+        assert_eq!(cadence.repaint_interval_ms, Some(250));
     }
 
     #[test]

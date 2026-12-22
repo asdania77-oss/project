@@ -1823,7 +1823,10 @@ impl StudioLiteApp {
                         self.avatar_failed.remove(&store_key);
                         // Store strictly one entry per canonical URL (zero duplicate RgbaImage
                         // clones or rotating-token leaks) and never evict visible avatars.
-                        const MAX_AVATAR_TEXTURES: usize = 512;
+                        // 64x64 avatars: 256 entries pin at most ~4 MiB of
+                        // texture plus the same again as raw pixels, and the
+                        // LRU below never evicts a visible avatar.
+                        const MAX_AVATAR_TEXTURES: usize = 256;
                         if !self.avatar_textures.contains_key(&store_key)
                             && self.avatar_textures.len() >= MAX_AVATAR_TEXTURES
                         {

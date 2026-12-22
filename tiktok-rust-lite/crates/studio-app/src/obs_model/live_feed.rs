@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 pub const MAX_LIVE_FEED_ITEMS: usize = 300;
 pub const MAX_LIKED_USER_CACHE: usize = 300;
-pub const MAX_KNOWN_USER_AVATARS: usize = 1024;
+pub const MAX_KNOWN_USER_AVATARS: usize = 512;
 pub const MAX_AVATAR_TEXTURES: usize = 128;
 pub const MAX_AVATAR_FAILED: usize = 256;
 pub const MAX_AVATAR_PENDING: usize = 128;

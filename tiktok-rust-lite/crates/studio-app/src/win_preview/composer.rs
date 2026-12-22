@@ -226,18 +226,18 @@ type FileSignature = (Option<SystemTime>, u64);
 pub type CachedAlphaBounds = (u32, u32, u32, u32, u32, u32);
 
 const MAX_PREVIEW_SIDE: u32 = 3840;
-// Byte caps halved from 96/48/24 MiB: with only a display overlay on
-// scene the process still sat near 300 MB, and these three caches
-// alone could pin ~168 MiB. Entry caps stay generous for overlay
-// stabilization (wishes/slideshow/gift/alert icons share this cache;
-// evicting an in-use original forces a re-decode and a visible
-// flicker) — the byte caps bound memory, entries bound churn.
-const MAX_ORIGINAL_BYTES: usize = 24 * 1024 * 1024;
-const MAX_RESIZED_BYTES: usize = 12 * 1024 * 1024;
+// Byte caps trimmed again (16/8/4 MiB): capture/compose already work
+// at visible size, so decoded originals only back image/browser/alert
+// layers. Entry caps stay generous for overlay stabilization
+// (wishes/slideshow/gift/alert icons share this cache; evicting an
+// in-use original forces a re-decode and a visible flicker) — the
+// byte caps bound memory, entries bound churn.
+const MAX_ORIGINAL_BYTES: usize = 16 * 1024 * 1024;
+const MAX_RESIZED_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ORIGINAL_ENTRIES: usize = 32;
 const MAX_RESIZED_ENTRIES: usize = 16;
 const MAX_GIF_PREVIEW_FRAMES: usize = 24;
-const MAX_GIF_PREVIEW_BYTES: usize = 6 * 1024 * 1024;
+const MAX_GIF_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
 const MAX_GIF_DECODE_FRAMES: usize = 512;
 // Allow DCI 8K including 16-bit RGBA, but not arbitrary dimensions or file sizes.
 const MAX_DECODE_SIDE: u32 = 8192;

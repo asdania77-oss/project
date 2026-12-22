@@ -257,10 +257,16 @@ impl eframe::App for StudioLiteApp {
             let vp = i.viewport();
             (vp.minimized.unwrap_or(false), vp.focused.unwrap_or(true))
         });
-        if minimized && !self.is_live && !self.is_recording {
+        // The 1ms multimedia timer raises the whole system's timer
+        // resolution; only the live/record pacing needs it. Holding it
+        // while merely Ready kept every sleep/wait in the process (and
+        // Windows itself) waking at 1ms granularity for nothing.
+        if self.is_live || self.is_recording {
+            if self._win_timer_guard.is_none() {
+                self._win_timer_guard = Some(WinMultimediaTimerGuard::acquire_1ms());
+            }
+        } else {
             self._win_timer_guard = None;
-        } else if self._win_timer_guard.is_none() {
-            self._win_timer_guard = Some(WinMultimediaTimerGuard::acquire_1ms());
         }
         let fullscreen_game_foreground = if !focused && !minimized {
             match self.last_fullscreen_probe {
@@ -304,6 +310,11 @@ impl eframe::App for StudioLiteApp {
                 || self.boost_consume_inflight.load(Ordering::SeqCst)
                 || self.engine_check_inflight
                 || self.engine_download_inflight,
+            interacting: self.active_drag.is_some()
+                || self.scene_dirty
+                || self.active_transition.is_some()
+                || self.sync_inflight.load(Ordering::SeqCst)
+                || ctx.input(|i| i.pointer.any_down() || !i.keys_down.is_empty()),
         });
         let mut capture_scene_idxs = vec![self.profile.active_scene_idx];
         let program_idx = self.program_scene_idx_safe();
@@ -358,6 +369,10 @@ impl eframe::App for StudioLiteApp {
             {
                 0_u64
             } else if !focused {
+                1000
+            } else if !self.is_live && !self.is_recording {
+                // Browser hit-test readbacks only feed editor auto-fit;
+                // offline idle does not need them four times a second.
                 1000
             } else if self.profile.low_power_preview && (self.is_live || self.is_recording) {
                 500

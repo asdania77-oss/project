@@ -918,8 +918,12 @@ impl StudioLiteApp {
         self.last_preview_tick = Instant::now() - Duration::from_secs(1);
     }
 
-    /// Turns a finished edit into one undo step. Runs once per frame but waits while the
+    /// Turns a finished edit into one undo step. Waits while the
     /// pointer is held, text is being typed, or a key nudge burst is still going.
+    /// The deep scene comparison behind `history_flush` used to run on
+    /// every repaint (30x/s live, 4x/s idle) even when nothing changed;
+    /// twice a second is plenty to settle an edit into an undo step, and
+    /// undo/redo still flush immediately before acting.
     pub(in crate::app) fn history_tick(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.pointer.any_down())
             || text_input_focused(ctx)
@@ -927,6 +931,14 @@ impl StudioLiteApp {
         {
             return;
         }
+        let now = Instant::now();
+        if self
+            .last_history_check
+            .is_some_and(|at| now.duration_since(at) < Duration::from_millis(500))
+        {
+            return;
+        }
+        self.last_history_check = Some(now);
         self.history_flush();
     }
 
@@ -1226,12 +1238,16 @@ impl StudioLiteApp {
             self.active_alert = Some((next, Instant::now()));
         }
 
+        // This tick runs every repaint while an AlertBox layer exists;
+        // borrow the settings instead of cloning two strings per frame.
+        // Only a changed background path or a non-empty custom CSS (the
+        // rare case) allocates.
         let bg_path = self
             .profile
             .live_feed_settings
             .alert_bg_image_path
             .trim()
-            .to_string();
+            .to_owned();
         if !bg_path.is_empty()
             && self
                 .alert_bg_cached_image
@@ -1256,10 +1272,17 @@ impl StudioLiteApp {
                 .and_then(crate::source_render::encode_rgba_png_data_url)
                 .unwrap_or_default();
             self.alert_bg_cached_image = Some((bg_path.clone(), decoded, bg_data_url));
-        } else if bg_path.is_empty() {
+        } else if bg_path.is_empty() && self.alert_bg_cached_image.is_some() {
             self.alert_bg_cached_image = None;
         }
-        let alert_css = self.profile.live_feed_settings.alert_custom_css.clone();
+        let alert_css_owned;
+        let alert_css: &str =
+            if self.profile.live_feed_settings.alert_custom_css.trim().is_empty() {
+                ""
+            } else {
+                alert_css_owned = self.profile.live_feed_settings.alert_custom_css.clone();
+                &alert_css_owned
+            };
         let bg_override_rgba = self
             .profile
             .live_feed_settings
@@ -1267,9 +1290,9 @@ impl StudioLiteApp {
             .then_some(self.profile.live_feed_settings.alert_bg_rgba);
         let style_sig = format!("{alert_css}|{bg_path}|{bg_override_rgba:?}");
 
-        self.render_scene_alerts(program, &style_sig, &alert_css, bg_override_rgba);
+        self.render_scene_alerts(program, &style_sig, alert_css, bg_override_rgba);
         if preview != program {
-            self.render_scene_alerts(preview, &style_sig, &alert_css, bg_override_rgba);
+            self.render_scene_alerts(preview, &style_sig, alert_css, bg_override_rgba);
         }
         self.dispatch_due_alert_web_renders();
     }
