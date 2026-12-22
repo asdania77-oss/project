@@ -1812,6 +1812,12 @@ pub(super) mod win32_gdi {
         /// tag-only reuse always missed and PrintWindow ran every frame.
         reusable_frame: Vec<u8>,
         reusable_tag: u64,
+        /// Sampled hash of the last printed scaled frame + how many
+        /// prints in a row were identical. A static occluded window
+        /// backs PrintWindow off from 200ms to 500ms instead of forcing
+        /// the target app to repaint 5x/s forever.
+        last_frame_hash: u64,
+        static_streak: u32,
     }
 
     impl WindowCaptureCache {
@@ -1819,7 +1825,7 @@ pub(super) mod win32_gdi {
             if let Some(pos) = self.entries.iter().position(|e| e.hwnd == hwnd) {
                 return &mut self.entries[pos];
             }
-            if self.entries.len() >= 8 {
+            if self.entries.len() >= 4 {
                 let oldest = self
                     .entries
                     .iter()
@@ -1835,6 +1841,8 @@ pub(super) mod win32_gdi {
                 last_print_at: None,
                 reusable_frame: Vec::new(),
                 reusable_tag: 0,
+                last_frame_hash: 0,
+                static_streak: 0,
             });
             self.entries.last_mut().expect("entry just pushed")
         }
@@ -1842,8 +1850,8 @@ pub(super) mod win32_gdi {
 
     impl WindowCaptureCache {
         fn store_reusable_frame(&mut self, hwnd: u64, tag: u64, bgra: &[u8]) {
-            // Bound memory: at most 8 entries x 4 MiB of scaled preview.
-            if bgra.len() > 4 * 1024 * 1024 {
+            // Bound memory: at most 4 entries x 2 MiB of scaled preview.
+            if bgra.len() > 2 * 1024 * 1024 {
                 return;
             }
             let entry = self.entry_mut(hwnd);
@@ -1871,15 +1879,46 @@ pub(super) mod win32_gdi {
     }
 
     fn has_non_black_pixel(bgra: &[u8]) -> bool {
-        let (chunks, rest) = bgra.as_chunks::<8>();
-        chunks
-            .iter()
-            .any(|chunk| u64::from_le_bytes(*chunk) & 0x00ff_ffff_00ff_ffff != 0)
-            || rest
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .any(|px| px[0] | px[1] | px[2] != 0)
+        // Sampled scan: this ran over the whole scaled frame on every
+        // capture. A real frame has non-black pixels everywhere; an
+        // all-black flip-model buffer is uniformly zero, so striding
+        // cannot miss the distinction that matters.
+        let pixels = bgra.len() / 4;
+        if pixels == 0 {
+            return false;
+        }
+        let step = (pixels / 4096).max(1);
+        let mut i = 0;
+        while i < pixels {
+            let px = &bgra[i * 4..i * 4 + 3];
+            if px[0] | px[1] | px[2] != 0 {
+                return true;
+            }
+            i += step;
+        }
+        // Always check the tail pixel the stride may have skipped.
+        let px = &bgra[(pixels - 1) * 4..(pixels - 1) * 4 + 3];
+        px[0] | px[1] | px[2] != 0
+    }
+
+    /// Cheap sampled hash of a scaled BGRA frame for static detection.
+    fn sampled_frame_hash(bgra: &[u8]) -> u64 {
+        let pixels = bgra.len() / 4;
+        let step = (pixels / 1024).max(1);
+        let mut hash = 0xcbf2_9ce4_8422_2325u64 ^ (bgra.len() as u64);
+        let mut i = 0;
+        while i < pixels {
+            let px = u32::from_le_bytes([
+                bgra[i * 4],
+                bgra[i * 4 + 1],
+                bgra[i * 4 + 2],
+                bgra[i * 4 + 3],
+            ]);
+            hash ^= u64::from(px);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            i += step;
+        }
+        hash | 1
     }
 
     #[test]
@@ -1903,7 +1942,7 @@ pub(super) mod win32_gdi {
         for hwnd in 0..16u64 {
             cache.entry_mut(hwnd).occlusion = Some((Instant::now(), true));
         }
-        assert!(cache.entries.len() <= 16);
+        assert!(cache.entries.len() <= 4);
     }
 
     // SAFETY: GdiScratchDib is only accessed while holding PreviewImageCache's Mutex, and Win32 GDI
@@ -2378,6 +2417,17 @@ pub(super) mod win32_gdi {
         unsafe { IsWindow(hwnd as Hwnd) != 0 }
     }
 
+    fn note_printed_frame(cache: &mut WindowCaptureCache, hwnd: u64, bgra: &[u8]) {
+        let hash = sampled_frame_hash(bgra);
+        let entry = cache.entry_mut(hwnd);
+        if entry.last_frame_hash == hash {
+            entry.static_streak = entry.static_streak.saturating_add(1);
+        } else {
+            entry.last_frame_hash = hash;
+            entry.static_streak = 0;
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn capture_hwnd_into<F>(
         full_scratch: &mut GdiScratchDib,
@@ -2490,7 +2540,10 @@ pub(super) mod win32_gdi {
                         let bgra = std::slice::from_raw_parts(dst_bits, dst_len);
                         if has_non_black_pixel(bgra) {
                             scaled_scratch.content_tag = frame_tag;
-                            window_cache.store_reusable_frame(hwnd_val, frame_tag, bgra);
+                            // No reusable-frame copy here: the desktop
+                            // blit is cheap to redo, and copying the
+                            // scaled frame every preview tick was pure
+                            // memory traffic feeding the cursor stutter.
                             on_bgra(bgra);
                             return true;
                         }
@@ -2500,16 +2553,29 @@ pub(super) mod win32_gdi {
 
             // Occluded window: PrintWindow renders the target app at full
             // resolution on demand, which is the most expensive step in the
-            // whole preview. Throttle it to 10 FPS and reuse the last scaled
+            // whole preview. Throttle it (see print_interval) and reuse the last scaled
             // frame in between (the tag proves the shared scratch still holds
             // this window at this size/crop; any overwrite clears it). If no
             // reusable frame exists we fall through and print immediately, so
             // the layer never goes missing. The reused frame can show a
             // software cursor up to 100ms old; the system cursor is unaffected.
+            let print_interval = {
+                let entry = window_cache.entry_mut(hwnd_val);
+                // PrintWindow forces the target app to repaint at its
+                // full original size regardless of crop/resize, so it is
+                // the single most expensive preview step: 5 FPS while
+                // content moves, 2 FPS once it proves static. The
+                // resized/cropped scaled frame is reused in between.
+                if entry.static_streak >= 3 {
+                    Duration::from_millis(500)
+                } else {
+                    Duration::from_millis(200)
+                }
+            };
             let print_due = window_cache
                 .entry_mut(hwnd_val)
                 .last_print_at
-                .is_none_or(|at| now.duration_since(at) >= Duration::from_millis(100));
+                .is_none_or(|at| now.duration_since(at) >= print_interval);
             if !print_due {
                 let entry = window_cache.entry_mut(hwnd_val);
                 if entry.reusable_tag == frame_tag && !entry.reusable_frame.is_empty() {
@@ -2581,6 +2647,7 @@ pub(super) mod win32_gdi {
                     && win_w == dst_w as i32
                     && win_h == dst_h as i32
                 {
+                    note_printed_frame(window_cache, hwnd_val, full_bgra);
                     window_cache.store_reusable_frame(hwnd_val, frame_tag, full_bgra);
                     on_bgra(full_bgra);
                     captured = true;
@@ -2598,6 +2665,7 @@ pub(super) mod win32_gdi {
                         GdiFlush();
                         let bgra = std::slice::from_raw_parts(dst_bits, dst_len);
                         scaled_scratch.content_tag = frame_tag;
+                        note_printed_frame(window_cache, hwnd_val, bgra);
                         window_cache.store_reusable_frame(hwnd_val, frame_tag, bgra);
                         on_bgra(bgra);
                         captured = true;

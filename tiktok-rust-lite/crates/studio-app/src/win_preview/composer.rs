@@ -232,12 +232,12 @@ const MAX_PREVIEW_SIDE: u32 = 3840;
 // stabilization (wishes/slideshow/gift/alert icons share this cache;
 // evicting an in-use original forces a re-decode and a visible
 // flicker) — the byte caps bound memory, entries bound churn.
-const MAX_ORIGINAL_BYTES: usize = 48 * 1024 * 1024;
-const MAX_RESIZED_BYTES: usize = 24 * 1024 * 1024;
-const MAX_ORIGINAL_ENTRIES: usize = 48;
-const MAX_RESIZED_ENTRIES: usize = 32;
+const MAX_ORIGINAL_BYTES: usize = 24 * 1024 * 1024;
+const MAX_RESIZED_BYTES: usize = 12 * 1024 * 1024;
+const MAX_ORIGINAL_ENTRIES: usize = 32;
+const MAX_RESIZED_ENTRIES: usize = 16;
 const MAX_GIF_PREVIEW_FRAMES: usize = 24;
-const MAX_GIF_PREVIEW_BYTES: usize = 12 * 1024 * 1024;
+const MAX_GIF_PREVIEW_BYTES: usize = 6 * 1024 * 1024;
 const MAX_GIF_DECODE_FRAMES: usize = 512;
 // Allow DCI 8K including 16-bit RGBA, but not arbitrary dimensions or file sizes.
 const MAX_DECODE_SIDE: u32 = 8192;
@@ -1446,6 +1446,111 @@ fn parent_clip_intersects_the_layer_rect_in_preview_pixels() {
     );
 }
 
+/// Capture geometry for only the part of a layer that can actually be
+/// seen: the resize box intersected with the canvas and the parent
+/// clip. A cropped/resized overlay must be captured and composed at
+/// its visible size, never at the source's original size — a layer
+/// hanging mostly off-canvas or cut down by its parent used to pay a
+/// full-box capture + scale + blit every preview frame for pixels
+/// that were then clipped away. The returned crop is the layer crop
+/// tightened by the hidden fractions (mirrored under flip), so the
+/// visible content lands exactly where the full-box capture put it.
+struct VisibleCapture {
+    dst_x: i32,
+    dst_y: i32,
+    dst_w: usize,
+    dst_h: usize,
+    crop: (f32, f32, f32, f32),
+}
+
+fn visible_capture_geometry(
+    layer: &ObsLayer,
+    dst_rect: (i32, i32, i32, i32),
+    paint_clip: (i32, i32, i32, i32),
+    out_w: usize,
+    out_h: usize,
+) -> Option<VisibleCapture> {
+    let vis = (
+        paint_clip.0.max(0),
+        paint_clip.1.max(0),
+        paint_clip.2.min(out_w as i32),
+        paint_clip.3.min(out_h as i32),
+    );
+    if vis.2 <= vis.0 || vis.3 <= vis.1 {
+        return None;
+    }
+    let box_w = (dst_rect.2 - dst_rect.0).max(1) as f32;
+    let box_h = (dst_rect.3 - dst_rect.1).max(1) as f32;
+    let fx0 = ((vis.0 - dst_rect.0) as f32 / box_w).clamp(0.0, 1.0);
+    let fx1 = ((vis.2 - dst_rect.0) as f32 / box_w).clamp(0.0, 1.0);
+    let fy0 = ((vis.1 - dst_rect.1) as f32 / box_h).clamp(0.0, 1.0);
+    let fy1 = ((vis.3 - dst_rect.1) as f32 / box_h).clamp(0.0, 1.0);
+    let src_w = layer.source_width.max(1.0);
+    let src_h = layer.source_height.max(1.0);
+    let clip_w = (src_w - layer.crop_left.max(0.0) - layer.crop_right.max(0.0)).max(1.0);
+    let clip_h = (src_h - layer.crop_top.max(0.0) - layer.crop_bottom.max(0.0)).max(1.0);
+    // Hidden fraction on the painted left cuts the source left, or the
+    // source right when flipped (the blit mirrors the captured buffer).
+    let (cut_l, cut_r) = if layer.flip_h {
+        ((1.0 - fx1) * clip_w, fx0 * clip_w)
+    } else {
+        (fx0 * clip_w, (1.0 - fx1) * clip_w)
+    };
+    let (cut_t, cut_b) = if layer.flip_v {
+        ((1.0 - fy1) * clip_h, fy0 * clip_h)
+    } else {
+        (fy0 * clip_h, (1.0 - fy1) * clip_h)
+    };
+    Some(VisibleCapture {
+        dst_x: vis.0,
+        dst_y: vis.1,
+        // 4px floor for capture buffers; painting stays clipped to the
+        // exact visible rect, so the floor can never spill.
+        dst_w: ((vis.2 - vis.0).max(4) as usize).min(out_w.max(4)),
+        dst_h: ((vis.3 - vis.1).max(4) as usize).min(out_h.max(4)),
+        crop: (
+            layer.crop_left.max(0.0) + cut_l,
+            layer.crop_top.max(0.0) + cut_t,
+            layer.crop_right.max(0.0) + cut_r,
+            layer.crop_bottom.max(0.0) + cut_b,
+        ),
+    })
+}
+
+#[test]
+fn visible_capture_uses_resized_cropped_size_not_original() {
+    // Box 398x594 (already cropped+resized), half hanging off the left
+    // edge of a 1280x720 preview: capture only the visible 199px and
+    // tighten the crop by the hidden half of the clipped source.
+    let layer = ObsLayer {
+        kind: LayerKind::Window,
+        x: -199.0,
+        y: 0.0,
+        width: 398.0,
+        height: 594.0,
+        source_width: 798.0,
+        source_height: 594.0,
+        crop_left: 200.0,
+        crop_right: 200.0,
+        ..Default::default()
+    };
+    let vis = visible_capture_geometry(&layer, (-199, 0, 199, 594), (-199, 0, 199, 594), 1280, 720)
+        .unwrap();
+    assert_eq!((vis.dst_x, vis.dst_y, vis.dst_w, vis.dst_h), (0, 0, 199, 594));
+    assert_eq!(vis.crop, (399.0, 0.0, 200.0, 0.0));
+    // Fully visible: geometry and crop are untouched.
+    let vis = visible_capture_geometry(&layer, (10, 20, 408, 614), (10, 20, 408, 614), 1280, 720)
+        .unwrap();
+    assert_eq!((vis.dst_x, vis.dst_y, vis.dst_w, vis.dst_h), (10, 20, 398, 594));
+    assert_eq!(vis.crop, (200.0, 0.0, 200.0, 0.0));
+    // Parent clip cutting the right half mirrors under flip_h.
+    let mut flipped = layer.clone();
+    flipped.flip_h = true;
+    let vis =
+        visible_capture_geometry(&flipped, (0, 0, 398, 594), (0, 0, 199, 594), 1280, 720).unwrap();
+    assert_eq!(vis.crop, (399.0, 0.0, 200.0, 0.0));
+}
+
 pub fn compose_local_obs_preview(
     canvas_w: i32,
     canvas_h: i32,
@@ -1523,11 +1628,20 @@ pub fn compose_local_obs_preview(
         if paint_clip.2 <= paint_clip.0 || paint_clip.3 <= paint_clip.1 {
             continue;
         }
-        // Capture/resize buffers keep a 4px minimum, but painting is clipped
-        // to the exact rect above (see BlitLayer::clip), so the minimum can
-        // never make content spill outside the resize box.
-        let dst_w = ((dst_right - dst_x).max(4) as usize).clamp(4, out_w * 2);
-        let dst_h = ((dst_bottom - dst_y).max(4) as usize).clamp(4, out_h * 2);
+        // Capture/compose only the visible part of the resized+cropped
+        // box (canvas ∩ parent clip), at that visible size — never the
+        // source's original size and never the off-canvas remainder.
+        let Some(vis) = visible_capture_geometry(
+            layer,
+            (dst_x, dst_y, dst_right, dst_bottom),
+            paint_clip,
+            out_w,
+            out_h,
+        ) else {
+            continue;
+        };
+        let (dst_x, dst_y, dst_w, dst_h) = (vis.dst_x, vis.dst_y, vis.dst_w, vis.dst_h);
+        let eff_crop = vis.crop;
 
         match layer.kind {
             LayerKind::Monitor => {
@@ -1541,10 +1655,15 @@ pub fn compose_local_obs_preview(
                         image_cache.displays =
                             Some((Instant::now(), win32_gdi::desktop_displays()));
                     }
+                    let mut monitor_layer = layer.clone();
+                    monitor_layer.crop_left = eff_crop.0;
+                    monitor_layer.crop_top = eff_crop.1;
+                    monitor_layer.crop_right = eff_crop.2;
+                    monitor_layer.crop_bottom = eff_crop.3;
                     let Some(region) = image_cache
                         .displays
                         .as_ref()
-                        .and_then(|(_, displays)| monitor_region(layer, displays))
+                        .and_then(|(_, displays)| monitor_region(&monitor_layer, displays))
                     else {
                         needs_mediasdk_fallback = true;
                         continue;
@@ -1608,12 +1727,7 @@ pub fn compose_local_obs_preview(
                         hwnd,
                         (dst_w as u32, dst_h as u32),
                         (layer.source_width, layer.source_height),
-                        (
-                            layer.crop_left,
-                            layer.crop_top,
-                            layer.crop_right,
-                            layer.crop_bottom,
-                        ),
+                        eff_crop,
                         fast_scale,
                         layer.show_cursor,
                         |bgra| {
@@ -1674,12 +1788,7 @@ pub fn compose_local_obs_preview(
                         dst_w as u32,
                         dst_h as u32,
                         (layer.source_width, layer.source_height),
-                        (
-                            layer.crop_left,
-                            layer.crop_top,
-                            layer.crop_right,
-                            layer.crop_bottom,
-                        ),
+                        eff_crop,
                         fast_scale,
                     )
                 {

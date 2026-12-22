@@ -674,10 +674,11 @@ pub fn limit_capture_preview_load_counted(
 
     // A visible capture source makes every editor frame pay for a desktop/window
     // blit (or PrintWindow), a CPU composite, a fingerprint and a texture upload.
-    // 20 FPS at 960px on the long edge keeps the stage responsive to edits while
-    // leaving CPU/GPU headroom for the cursor, the captured app and the encoder,
-    // whose own cadence and resolution are untouched. Under load (memory pressure
-    // or a stressed LIVE output) drop to 10 FPS / 720px instead of stuttering.
+    // One overlay already made the cursor stutter at 20 FPS/960px on the
+    // user's laptop, so the editor copy runs 15 FPS/854px for one capture
+    // and steps down from there; the encoder cadence/resolution are
+    // untouched. Under load (memory pressure or a stressed LIVE output)
+    // drop further instead of stuttering.
     let base_tier = match capture_source_count {
         0 | 1 => 0,
         2 | 3 => 1,
@@ -689,7 +690,7 @@ pub fn limit_capture_preview_load_counted(
     } else {
         base_tier
     };
-    let minimum_interval_ms = [50, 67, 100, 125, 167][tier.min(4)];
+    let minimum_interval_ms = [67, 100, 125, 167, 200][tier.min(4)];
     let interval_ms = interval_ms.max(minimum_interval_ms);
     cadence.preview_interval_ms = Some(interval_ms);
     cadence.repaint_interval_ms = Some(
@@ -699,7 +700,7 @@ pub fn limit_capture_preview_load_counted(
     );
     cadence.max_preview_dim = cadence
         .max_preview_dim
-        .min([960, 854, 720, 640, 540][tier.min(4)]);
+        .min([854, 720, 640, 540, 480][tier.min(4)]);
     cadence.fast_preview_scale = true;
 }
 
@@ -1937,17 +1938,17 @@ mod tests {
         };
         let mut cadence = compute_runtime_cadence(input);
         limit_capture_preview_load(&mut cadence, true, false);
-        assert_eq!(cadence.preview_interval_ms, Some(50));
-        assert_eq!(cadence.max_preview_dim, 960);
+        assert_eq!(cadence.preview_interval_ms, Some(67));
+        assert_eq!(cadence.max_preview_dim, 854);
         assert!(cadence.fast_preview_scale);
 
         let mut cadence = compute_runtime_cadence(input);
         limit_capture_preview_load(&mut cadence, true, true);
-        assert_eq!(cadence.preview_interval_ms, Some(100));
-        assert_eq!(cadence.max_preview_dim, 720);
+        assert_eq!(cadence.preview_interval_ms, Some(125));
+        assert_eq!(cadence.max_preview_dim, 640);
 
         // Shared budget: more capture overlays step the preview down.
-        for (count, interval, dim) in [(2, 67, 854), (4, 100, 720), (6, 125, 640), (9, 125, 640)] {
+        for (count, interval, dim) in [(2, 100, 720), (4, 125, 640), (6, 167, 540), (9, 167, 540)] {
             let mut cadence = compute_runtime_cadence(input);
             limit_capture_preview_load_counted(&mut cadence, count, false);
             assert_eq!(cadence.preview_interval_ms, Some(interval), "count {count}");

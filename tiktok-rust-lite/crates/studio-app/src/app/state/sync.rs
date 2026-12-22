@@ -761,11 +761,11 @@ impl StudioLiteApp {
             // Dragging used to force a 16ms preview clock, doubling capture +
             // composite + upload work exactly while the user is moving a source,
             // which made the cursor stutter. The selection box itself is drawn
-            // from egui input repaints, so the preview content only needs the
-            // normal cadence (never faster than ~30 FPS, never slower than the
-            // cadence already chosen for Eco / capture load).
+            // from egui input repaints, so while dragging the preview content
+            // drops to 10 FPS: the box tracks the cursor at input rate, the
+            // captured pixels catch up behind it.
             let interval = Duration::from_millis(if is_dragging {
-                preview_ms.max(33)
+                preview_ms.max(100)
             } else {
                 preview_ms
             });

@@ -834,7 +834,12 @@ module.exports = function createSceneRpcHandlers(ctx) {
               matchedLive: created.matchedLive,
               clientCrop: null,
               lastCropFrameKey: '',
-              customUniAttrApplied: false,
+              // createVisualForLayer already passed a uniAttr carrying the
+              // user's crop/resize to Create; GetVisualUniAttr echoes that
+              // composed clip back. Marking it unapplied made refresh parse
+              // the user crop as window insets after a scene switch, double-
+              // cropping the layer (content back at pre-crop scale, clipped).
+              customUniAttrApplied: Boolean(created.uniAttr),
               filterMap: new Map(),
               imageStat:
                 created.backend === 'ls_image' && resolvedImagePath

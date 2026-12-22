@@ -2,9 +2,9 @@
 use eframe::egui::Color32;
 use std::sync::Mutex;
 
-const MAX_POOLED: usize = 4;
+const MAX_POOLED: usize = 2;
 // Retain at most one full HD frame or several smaller preview copies.
-const MAX_PIXELS: usize = 8 * 1024 * 1024 / size_of::<Color32>();
+const MAX_PIXELS: usize = 4 * 1024 * 1024 / size_of::<Color32>();
 struct FramePool(Vec<Vec<Color32>>);
 static POOL: Mutex<FramePool> = Mutex::new(FramePool(Vec::new()));
 

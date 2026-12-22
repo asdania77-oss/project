@@ -87,7 +87,7 @@ function createCaptureGuard({ state, callMediaSdk, readVisualFrame, createReplac
       const id = created?.visualId;
       if (!id || id === oldId) return false;
       candidate = { ...entry, ...created, filterMap: new Map(), clientCrop: null,
-        lastCropFrameKey: '', customUniAttrApplied: false, fallbackInFlight: false, missedTextures: 0 };
+        lastCropFrameKey: '', customUniAttrApplied: Boolean(created.uniAttr), fallbackInFlight: false, missedTextures: 0 };
       if (!current()) return false;
       const failures = await attachVisuals(callMediaSdk, canvasInfo, state.usingLayoutScene, [id]);
       if (failures) throw failures.get(id);

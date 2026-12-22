@@ -8,6 +8,7 @@ const {
   composeLayerTransformWithClientCrop,
   resolveLayerWithLiveSourceSize,
   buildFavCreateParam,
+  resolveVisualClientCropState,
   isGifMediaLayer,
 } = require('../app/protocol/scene_visual.js');
 
@@ -169,4 +170,48 @@ test('gif media forces software decode and mute, keeps loop setting', () => {
   assert.equal(param.audioSetting.volume, 0);
   assert.equal(param.materialParam.loop, false);
   assert.equal(isGifMediaLayer({ mediaPath: 'C:\\media\\clip.mp4' }), false);
+});
+
+test('scene switch recreating a cropped window does not double-crop', () => {
+  // Regression: the visual is recreated on scene switch with a uniAttr
+  // already carrying the user crop (398x594 box, crop 200/200). The
+  // echoed GetVisualUniAttr clip must not be re-parsed as window
+  // insets; only the real Win32 insets (8/63/8/8) are client crop.
+  const visualAttr = {
+    size: { x: 814, y: 657 },
+    transform: { size: { x: 814, y: 657 }, clip: { x: 208, y: 63, z: 208, w: 8 } },
+    prepareClip: { x: 0, y: 0, z: 0, w: 0 },
+  };
+  const win32Crop = {
+    valid: true, frameWidth: 814, frameHeight: 657,
+    clientWidth: 798, clientHeight: 586,
+    insetLeft: 8, insetTop: 63, insetRight: 8, insetBottom: 8,
+  };
+  const resolved = resolveVisualClientCropState({
+    backend: 'ls_window',
+    customUniAttrApplied: true,
+    isVisualReady: true,
+    visualAttr,
+    windowSize: { x: 814, y: 657 },
+    hwnd: '1234',
+    win32Crop,
+    win32Queried: true,
+    fallbackSourceWidth: 798,
+    fallbackSourceHeight: 586,
+  });
+  assert.deepEqual(resolved.clientCrop, win32Crop);
+  assert.equal(resolved.sourceWidth, 798);
+  assert.equal(resolved.sourceHeight, 586);
+  // Content shrinks into the resized box exactly once.
+  const layer = {
+    kind: 'window', x: 10, y: 20, width: 398, height: 586,
+    sourceWidth: 798, sourceHeight: 586,
+    cropLeft: 200, cropRight: 200, cropTop: 0, cropBottom: 0,
+  };
+  const attr = composeLayerTransformWithClientCrop(
+    layer, 1280, 720, 60, 1, resolved.clientCrop
+  );
+  assert.deepEqual(paintedRect(attr), { x: 10, y: 20, w: 398, h: 586 });
+  assert.equal(attr.transform.clip.x, 208);
+  assert.equal(attr.transform.clip.z, 208);
 });
