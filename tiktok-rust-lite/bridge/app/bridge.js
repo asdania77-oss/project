@@ -108,6 +108,7 @@ const {
   shouldRestartMediaOnActive,
   buildFavCreateParam,
   isAnimatedTextLayer,
+  isGifMediaLayer,
   buildRecordStreamConfig,
   buildCanvasTransitionFilterPayload,
   shouldUseMediaSdkSceneTransition,
@@ -1611,11 +1612,12 @@ async function resyncVisualEntryForLiveSize(clientId, entry, { forceNotify = fal
     });
     recordAppliedVisualUniAttr(entry, nextUniAttr);
     if (entry.layer && nextSourceW >= 16 && nextSourceH >= 16) {
-      // Keep a zoom-follow crop in the same units as the source size it
-      // sits next to: resolveLayerWithLiveSourceSize rescales by
+      // Keep the crop in the same units as the source size it sits
+      // next to: resolveLayerWithLiveSourceSize rescales by
       // live/authored, so overwriting the size alone would make the
       // next resync treat the old-units crop as already-live units.
-      if (entry.layer.zoomFollow === true) {
+      {
+
         const authoredW = Number(entry.layer.sourceWidth) || 0;
         const authoredH = Number(entry.layer.sourceHeight) || 0;
         if (authoredW >= 16 && authoredH >= 16) {
@@ -2219,22 +2221,25 @@ async function createVisualForLayer(layer, canvasW, canvasH, fps, liveSources = 
       throw new Error('Media file not found. Choose a local file in Properties.');
     }
     const animatedText = isAnimatedTextLayer(layer);
+    // Any GIF (generated animated text or a user's own media GIF):
+    // GetMediaFileInfo may reject it or report no video size, and
+    // ls_fav may refuse to decode it. Neither must kill the layer —
+    // the ls_image fallback below loops animated GIFs natively.
+    const gif = animatedText || isGifMediaLayer(layer);
     // The decoder uses file pixels, not the saved canvas size. Set scale before
     // attachment as well as on subsequent transforms, including the first frame.
-    // Animated text is a generated GIF: GetMediaFileInfo may reject it or
-    // report no video size, and that must not kill the layer - fall back
-    // to the editor-declared source size (the GIF frame size).
+    // Fall back to the editor-declared source size (the GIF frame size).
     let materialParam = null;
     try {
       ({ materialParam } = await callMediaSdk('ls_config.GetMediaFileInfo', { filePath }));
     } catch (infoErr) {
-      if (!animatedText) throw infoErr;
-      debugBridgeCatch('media.animatedTextFileInfo', infoErr);
+      if (!gif) throw infoErr;
+      debugBridgeCatch('media.gifFileInfo', infoErr);
     }
     const size = materialParam?.size;
     const hasVideo = size?.x > 0 && size?.y > 0;
     if (hasVideo) createParam.materialParam.size = size;
-    else if (animatedText) {
+    else if (gif) {
       createParam.materialParam.size = {
         x: Math.max(16, Math.round(Number(layer.sourceWidth) || 512)),
         y: Math.max(16, Math.round(Number(layer.sourceHeight) || 512)),
@@ -2246,7 +2251,7 @@ async function createVisualForLayer(layer, canvasW, canvasH, fps, liveSources = 
       effectiveType: 4,
       method: 'media',
       matchedLive: true,
-      audioOnly: animatedText ? false : !hasVideo,
+      audioOnly: gif ? false : !hasVideo,
       sourceWidth: hasVideo ? size.x : Number(layer.sourceWidth) || canvasW,
       sourceHeight: hasVideo ? size.y : Number(layer.sourceHeight) || canvasH,
     };
@@ -2258,18 +2263,19 @@ async function createVisualForLayer(layer, canvasW, canvasH, fps, liveSources = 
         createParam,
       });
     } catch (favErr) {
-      if (!animatedText) throw favErr;
-      debugBridgeCatch('media.animatedTextFavCreate', favErr);
+      if (!gif) throw favErr;
+      debugBridgeCatch('media.gifFavCreate', favErr);
     }
     const visualId = favRes && favRes.visualId;
     const sourceId = favRes && favRes.sourceId;
     if (!visualId || visualId === '0') {
-      if (!animatedText) {
+      if (!gif) {
         throw new Error('MediaSDK could not decode this file. Check the format or turn off Hardware Decoding.');
       }
-      // ls_fav could not decode the text GIF on this install: the image
+      // ls_fav could not decode the GIF on this install: the image
       // source loops animated GIFs natively (materialParam.loop), so
-      // every motion still animates in LIVE output instead of vanishing.
+      // it still animates in LIVE output instead of vanishing. The
+      // layer's own loop setting is honoured for user GIFs.
       const imageUniAttr = buildVisualUniAttrFromLayer(layer, canvasW, canvasH, fps, 5);
       const imgRes = await callMediaSdk('ls_image.Create', {
         visualUniAttr: imageUniAttr,
@@ -2277,24 +2283,28 @@ async function createVisualForLayer(layer, canvasW, canvasH, fps, liveSources = 
           materialParam: {
             path: filePath,
             size: createParam.materialParam.size,
-            loop: true,
+            loop: createParam.materialParam.loop !== false,
           },
         },
       });
       if (!imgRes?.visualId || imgRes.visualId === '0') {
-        throw new Error('MediaSDK could not decode this animated text. Try Static or another animation.');
+        throw new Error(
+          animatedText
+            ? 'MediaSDK could not decode this animated text. Try Static or another animation.'
+            : 'MediaSDK could not decode this GIF. Try another file.'
+        );
       }
       return {
         ...media,
         backend: 'ls_image',
         effectiveType: 5,
-        method: 'animated_text_image',
+        method: animatedText ? 'animated_text_image' : 'gif_image',
         visualId: imgRes.visualId,
         sourceId: imgRes.sourceId || undefined,
         uniAttr: imageUniAttr,
       };
     }
-    if (state.lastRenderDeviceId && !animatedText) {
+    if (state.lastRenderDeviceId && !gif) {
       await applyMonitorDeviceToVisualAudio(sourceId || visualId, state.lastRenderDeviceId);
     }
     return { ...media, visualId, sourceId: sourceId || undefined, uniAttr };

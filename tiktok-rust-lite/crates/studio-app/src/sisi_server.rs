@@ -141,24 +141,76 @@ fn token_path() -> Option<std::path::PathBuf> {
     })
 }
 
+/// 32 bytes from the OS CSPRNG. `None` on failure: the caller must
+/// fail closed (empty token = every authorized endpoint rejects)
+/// rather than fall back to a predictable time/pid-derived token.
+fn os_random_bytes() -> Option<[u8; 32]> {
+    let mut buf = [0u8; 32];
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        unsafe extern "system" {
+            fn BCryptGenRandom(
+                algorithm: *mut std::ffi::c_void,
+                buffer: *mut u8,
+                len: u32,
+                flags: u32,
+            ) -> i32;
+        }
+        // BCRYPT_USE_SYSTEM_PREFERRED_RNG = 0x00000002, algorithm NULL.
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                0x0000_0002,
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        Some(buf)
+    }
+    #[cfg(not(windows))]
+    {
+        use std::io::Read;
+        let mut file = std::fs::File::open("/dev/urandom").ok()?;
+        file.read_exact(&mut buf).ok()?;
+        Some(buf)
+    }
+}
+
+fn format_token(bytes: &[u8; 32]) -> String {
+    let mut token = String::with_capacity(5 + 64);
+    token.push_str("sisi_");
+    for byte in bytes {
+        token.push_str(&format!("{byte:02x}"));
+    }
+    token
+}
+
+/// Tokens minted before the CSPRNG change were 64 hex chars derived
+/// from time+pid xorshift — guessable by another local process. Only
+/// the `sisi_`-prefixed CSPRNG format is accepted back; anything else
+/// is rotated once on startup (clients re-read server-token.txt).
+fn is_current_token_format(token: &str) -> bool {
+    token.len() == 5 + 64
+        && token.starts_with("sisi_")
+        && token[5..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
 fn load_or_create_token() -> String {
     if let Some(path) = token_path() {
         if let Ok(existing) = std::fs::read_to_string(&path) {
             let token = existing.trim().to_string();
-            if token.len() >= 16 {
+            if is_current_token_format(&token) {
                 return token;
             }
         }
-        // Random-enough local token from time + pid + address entropy;
-        // it only guards a localhost port against other local apps.
-        let mut seed = now_ms() ^ ((std::process::id() as u64) << 32);
-        let mut token = String::new();
-        for _ in 0..4 {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            token.push_str(&format!("{seed:016x}"));
-        }
+        let Some(bytes) = os_random_bytes() else {
+            return String::new();
+        };
+        let token = format_token(&bytes);
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -404,6 +456,20 @@ mod tests {
         assert!(authorized("", "token=abc123&since=5", "abc123"));
         assert!(!authorized("X-Sisi-Token: wrong\r\n", "", "abc123"));
         assert!(!authorized("", "", "abc123"));
+    }
+
+    #[test]
+    fn token_format_is_csprng_prefixed_and_legacy_tokens_rotate() {
+        let bytes = os_random_bytes().expect("OS CSPRNG available");
+        let token = format_token(&bytes);
+        assert!(is_current_token_format(&token));
+        // Legacy time+pid xorshift token: 64 hex chars, no prefix.
+        assert!(!is_current_token_format(&"a".repeat(64)));
+        assert!(!is_current_token_format("sisi_short"));
+        assert!(!is_current_token_format(""));
+        // Two draws differ (collision chance is negligible).
+        let other = format_token(&os_random_bytes().expect("OS CSPRNG available"));
+        assert_ne!(token, other);
     }
 
     #[test]

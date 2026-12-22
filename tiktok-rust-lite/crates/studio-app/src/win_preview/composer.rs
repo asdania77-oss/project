@@ -226,15 +226,18 @@ type FileSignature = (Option<SystemTime>, u64);
 pub type CachedAlphaBounds = (u32, u32, u32, u32, u32, u32);
 
 const MAX_PREVIEW_SIDE: u32 = 3840;
-const MAX_ORIGINAL_BYTES: usize = 96 * 1024 * 1024;
-const MAX_RESIZED_BYTES: usize = 48 * 1024 * 1024;
-// Entry caps raised for overlay stabilization (wishes/slideshow/gift/alert
-// icons share this cache; evicting an in-use original forces a re-decode
-// and a visible flicker). The byte caps above still bound memory.
+// Byte caps halved from 96/48/24 MiB: with only a display overlay on
+// scene the process still sat near 300 MB, and these three caches
+// alone could pin ~168 MiB. Entry caps stay generous for overlay
+// stabilization (wishes/slideshow/gift/alert icons share this cache;
+// evicting an in-use original forces a re-decode and a visible
+// flicker) — the byte caps bound memory, entries bound churn.
+const MAX_ORIGINAL_BYTES: usize = 48 * 1024 * 1024;
+const MAX_RESIZED_BYTES: usize = 24 * 1024 * 1024;
 const MAX_ORIGINAL_ENTRIES: usize = 48;
-const MAX_RESIZED_ENTRIES: usize = 64;
+const MAX_RESIZED_ENTRIES: usize = 32;
 const MAX_GIF_PREVIEW_FRAMES: usize = 24;
-const MAX_GIF_PREVIEW_BYTES: usize = 24 * 1024 * 1024;
+const MAX_GIF_PREVIEW_BYTES: usize = 12 * 1024 * 1024;
 const MAX_GIF_DECODE_FRAMES: usize = 512;
 // Allow DCI 8K including 16-bit RGBA, but not arbitrary dimensions or file sizes.
 const MAX_DECODE_SIDE: u32 = 8192;
@@ -504,7 +507,11 @@ impl PreviewImageCache {
         if self.originals.is_empty() {
             self.originals.shrink_to_fit();
         }
-        self.resized.retain(|_, entry| recent(entry.last_used));
+        // Resized variants are cheap to rebuild and a resize drag
+        // mints a new size per step; drop them sooner than originals.
+        let resized_idle = Duration::from_secs(if critical { 5 } else { 10 });
+        self.resized
+            .retain(|_, entry| now.duration_since(entry.last_used) < resized_idle);
         if self.resized.is_empty() {
             self.resized.shrink_to_fit();
         }
@@ -884,10 +891,14 @@ fn preview_pressure_trims_idle_variants_without_dropping_active_sources() {
         .get_or_resize_filtered("mem://layer", 1, 1, (2.0, 2.0), Default::default(), false)
         .unwrap();
     let last_resize = cache.resized.values().next().unwrap().last_used;
-    let now = last_resize + Duration::from_secs(10);
+    let now = last_resize + Duration::from_secs(9);
     cache.originals.get_mut("mem://layer").unwrap().last_used = now;
     cache.trim_inactive_at(now, false);
     assert_eq!(cache.resized.len(), 1);
+    // Resized variants idle out after 10s even without pressure;
+    // originals keep the longer 30s window.
+    cache.trim_inactive_at(last_resize + Duration::from_secs(10), false);
+    assert!(cache.resized.is_empty());
     cache.trim_inactive_at(now, true);
     assert!(cache.resized.is_empty());
     assert!(cache.originals.contains_key("mem://layer"));

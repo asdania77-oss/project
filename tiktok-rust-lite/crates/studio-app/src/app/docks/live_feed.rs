@@ -944,9 +944,8 @@ impl StudioLiteApp {
         let top_text = self.gift_goal.top_gifters_overlay_text();
         // Render only overlays that can reach Preview/Program (incl. nested
         // scenes). Off-screen copies keep their stale text as the dirty
-        // marker, so the next sync after their scene becomes visible —
-        // gift event, panel frame past the throttle, or a forced sync —
-        // renders them then instead of paying a PNG render per gift here.
+        // marker; `switch_scene` forces a sync so a freshly shown scene
+        // renders them immediately instead of waiting out the throttle.
         let visible_scenes = self.visible_scene_idxs_now();
         let mut changed_ids: Vec<String> = Vec::new();
         for (scene_idx, scene) in self.profile.scenes.iter_mut().enumerate() {

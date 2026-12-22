@@ -2678,6 +2678,10 @@ fn parse_obs_root_value(
                         1.0
                     };
                     let (gflip_h, gflip_v) = (group_layer.flip_h, group_layer.flip_v);
+                    // The group item's own crop shifts the visible window
+                    // inside group space: children are placed relative to
+                    // the crop origin, not the group origin.
+                    let (gcrop_l, gcrop_t) = (group_layer.crop_left, group_layer.crop_top);
                     group_layer.x = 0.0;
                     group_layer.y = 0.0;
                     group_layer.width = canvas_w;
@@ -2719,14 +2723,14 @@ fn parse_obs_root_value(
                                 Ok(mut child) => {
                                     child.group_id = Some(group_id.clone());
                                     child.x = if gflip_h {
-                                        gx + gw - (child.x + child.width) * gsx
+                                        gx + gw - (child.x + child.width - gcrop_l) * gsx
                                     } else {
-                                        gx + child.x * gsx
+                                        gx + (child.x - gcrop_l) * gsx
                                     };
                                     child.y = if gflip_v {
-                                        gy + gh - (child.y + child.height) * gsy
+                                        gy + gh - (child.y + child.height - gcrop_t) * gsy
                                     } else {
-                                        gy + child.y * gsy
+                                        gy + (child.y - gcrop_t) * gsy
                                     };
                                     child.width *= gsx;
                                     child.height *= gsy;
@@ -3035,6 +3039,52 @@ mod tests {
             (200.0, 100.0, 200.0, 150.0)
         );
         assert_eq!(flat[0].parent_clip, None);
+    }
+
+    #[test]
+    fn obs_group_crop_offset_is_baked_into_children() {
+        // Group item cropped 200 left / 100 top: the visible window in
+        // group space starts at (200, 100), so a child there lands on
+        // the group origin (100, 50), not 200*0.5 further right/down.
+        let obs_json = r#"{
+            "name": "GroupedCrop",
+            "current_scene": "Main",
+            "scene_order": [{ "name": "Main" }],
+            "sources": [
+                {
+                    "id": "scene",
+                    "name": "Main",
+                    "settings": {
+                        "items": [
+                            { "name": "Folder", "visible": true, "pos": {"x": 100, "y": 50}, "scale": {"x": 0.5, "y": 0.5}, "align": 5, "crop_left": 200, "crop_top": 100 }
+                        ]
+                    }
+                },
+                {
+                    "id": "group",
+                    "name": "Folder",
+                    "settings": {
+                        "items": [
+                            { "name": "BG", "visible": true, "pos": {"x": 200, "y": 100}, "scale": {"x": 1, "y": 1}, "align": 5 }
+                        ]
+                    }
+                },
+                { "id": "color_source_v3", "name": "BG", "settings": { "color": 4280295456, "width": 400, "height": 300 } }
+            ]
+        }"#;
+        let mut seq = 0u64;
+        let mut make_id = |prefix: &str| {
+            seq += 1;
+            format!("{prefix}_{seq}")
+        };
+        let report =
+            parse_obs_scene_collection(obs_json, 1920.0, 1080.0, &test_catalog(), &mut make_id)
+                .expect("valid OBS collection with cropped group");
+        let child = &report.scenes[0].layers[0];
+        assert_eq!(
+            (child.x, child.y, child.width, child.height),
+            (100.0, 50.0, 200.0, 150.0)
+        );
     }
 
     #[test]

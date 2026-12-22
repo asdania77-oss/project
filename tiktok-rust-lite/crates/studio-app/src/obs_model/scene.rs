@@ -586,9 +586,10 @@ pub struct ObsLayer {
     /// canvas coordinates (right/bottom exclusive), set only on flattened
     /// render copies by `flatten_scene_layers` when a parent transform is
     /// non-identity. Saved profile layers keep this `None` (it is skipped
-    /// when serializing), and it is never sent to the bridge; the local
-    /// preview composer intersects painting with it so children stay inside
-    /// the parent's resize box.
+    /// when serializing). The local preview composer intersects painting
+    /// with it, and `to_bridge_json` sends it as `parentClip` so the
+    /// MediaSDK live canvas cuts the child at the parent's resize line
+    /// too instead of spilling past it on air.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_clip: Option<[f32; 4]>,
     #[serde(default = "default_color_source_rgba")]
@@ -923,6 +924,8 @@ impl ObsLayer {
             "cropTop": self.crop_top,
             "cropRight": self.crop_right,
             "cropBottom": self.crop_bottom,
+            "parentClip": self.parent_clip
+                .filter(|c| c.iter().all(|v| v.is_finite())),
             "visible": self.visible,
             "locked": self.locked,
             "ratioLocked": self.ratio_locked,
@@ -2691,6 +2694,27 @@ pub fn parse_synced_layers(raw: &Value) -> Vec<SyncedLayerInfo> {
     out
 }
 
+/// Crop edges are authored as fractions of the profile source size
+/// (the local preview and the bridge both map them by ratio), so when
+/// the live source size changes — window resized, DPI change, frame
+/// vs client size — the crop must scale with it or the crop window
+/// silently changes size/position against the real texture.
+fn rescale_crop_for_source_change(layer: &mut ObsLayer, old_w: f32, old_h: f32) {
+    if old_w < 16.0 || old_h < 16.0 || layer.source_width < 16.0 || layer.source_height < 16.0 {
+        return;
+    }
+    let ratio_x = layer.source_width / old_w;
+    let ratio_y = layer.source_height / old_h;
+    if (ratio_x - 1.0).abs() < f32::EPSILON && (ratio_y - 1.0).abs() < f32::EPSILON {
+        return;
+    }
+    let edge = |v: f32, ratio: f32| if v.is_finite() { (v.max(0.0) * ratio).max(0.0) } else { 0.0 };
+    layer.crop_left = edge(layer.crop_left, ratio_x);
+    layer.crop_right = edge(layer.crop_right, ratio_x);
+    layer.crop_top = edge(layer.crop_top, ratio_y);
+    layer.crop_bottom = edge(layer.crop_bottom, ratio_y);
+}
+
 pub fn apply_synced_layer_sizes(
     layers: &mut [ObsLayer],
     synced: &[SyncedLayerInfo],
@@ -2715,8 +2739,12 @@ pub fn apply_synced_layer_sizes(
             layer.crop_right,
             layer.crop_bottom,
         );
+        let (old_source_w, old_source_h) = (layer.source_width, layer.source_height);
         layer.source_width = info.source_width;
         layer.source_height = info.source_height;
+        if size_changed {
+            rescale_crop_for_source_change(layer, old_source_w, old_source_h);
+        }
 
         let was_just_added = just_added.remove(&layer.id);
         if size_changed && layer.can_refit_media(canvas_w, canvas_h) {
@@ -2820,8 +2848,10 @@ pub fn apply_runtime_layer_resize(
     }
     let mobile_cast_rotated = layer.kind == LayerKind::MobileCast && old_landscape != new_landscape;
 
+    let (old_source_w, old_source_h) = (layer.source_width, layer.source_height);
     layer.source_width = new_source_w;
     layer.source_height = new_source_h;
+    rescale_crop_for_source_change(layer, old_source_w, old_source_h);
 
     // A native media size can arrive after sync. Never infer Fill from a
     // placeholder size or turn a browser viewport into a cropped source.
@@ -2866,6 +2896,35 @@ pub fn apply_runtime_layer_resize(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crop_rescales_when_live_source_size_changes() {
+        // Custom PiP placement (not Fill/Fit): crop authored against a
+        // 1536x864 logical source must keep the same fraction when the
+        // live texture is 1920x1080 physical.
+        let mut layer = ObsLayer {
+            kind: LayerKind::Window,
+            x: 588.0,
+            y: -23.0,
+            width: 1016.0,
+            height: 1080.0,
+            source_width: 1536.0,
+            source_height: 864.0,
+            crop_left: 384.0,
+            crop_right: 384.0,
+            crop_top: 54.0,
+            crop_bottom: 54.0,
+            ..Default::default()
+        };
+        let (changed, _) = apply_runtime_layer_resize(&mut layer, 1920.0, 1080.0, 1920.0, 1080.0);
+        assert!(changed);
+        assert_eq!(
+            (layer.crop_left, layer.crop_right, layer.crop_top, layer.crop_bottom),
+            (480.0, 480.0, 67.5, 67.5)
+        );
+        // Box geometry is untouched: only the crop units followed.
+        assert_eq!((layer.x, layer.y, layer.width, layer.height), (588.0, -23.0, 1016.0, 1080.0));
+    }
 
     #[test]
     fn zoom_follow_crop_tracks_focus_and_stays_inside_existing_crop() {
@@ -3763,7 +3822,7 @@ mod tests {
     }
 
     #[test]
-    fn parent_clip_is_transient_and_never_serialized_or_bridged() {
+    fn parent_clip_is_transient_in_profile_but_bridged_for_live_clip() {
         let mut layer = parent_test_layer("child", LayerKind::Image, 0.0, 0.0, 400.0, 300.0);
         layer.parent_clip = Some([0.0, 0.0, 100.0, 100.0]);
         let value = serde_json::to_value(&layer).expect("serialize layer");
@@ -3775,9 +3834,14 @@ mod tests {
         saved.parent_clip = None;
         let value = serde_json::to_value(&saved).expect("serialize saved layer");
         assert!(value.get("parent_clip").is_none());
+        // The live canvas needs the clip or the child spills past the
+        // parent's resize line on air (local preview already clipped).
         let bridge = layer.to_bridge_json();
-        assert!(bridge.get("parentClip").is_none());
+        assert_eq!(bridge["parentClip"], json!([0.0, 0.0, 100.0, 100.0]));
         assert!(bridge.get("parent_clip").is_none());
+        let mut unclipped = layer.clone();
+        unclipped.parent_clip = None;
+        assert!(unclipped.to_bridge_json()["parentClip"].is_null());
         // Duplicating a flattened copy must not inherit the clip.
         assert_eq!(duplicate_layer(&layer, "copy".into()).parent_clip, None);
     }

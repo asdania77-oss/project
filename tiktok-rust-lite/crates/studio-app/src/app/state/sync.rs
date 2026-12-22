@@ -1,6 +1,48 @@
 use super::*;
 use crate::obs_model::classify_hardware_tier;
 
+/// Ordered, coalescing queue for `mediasdk.updateLayerTransform`
+/// pushes (see `push_single_layer_transform`).
+fn transform_push_sender(
+) -> &'static std::sync::mpsc::SyncSender<(Arc<BridgeClient>, String, Value)> {
+    use std::sync::OnceLock;
+    static SENDER: OnceLock<
+        std::sync::mpsc::SyncSender<(Arc<BridgeClient>, String, Value)>,
+    > = OnceLock::new();
+    SENDER.get_or_init(|| {
+        let (tx, rx) =
+            std::sync::mpsc::sync_channel::<(Arc<BridgeClient>, String, Value)>(256);
+        thread::Builder::new()
+            .name("transform-push".into())
+            .spawn(move || {
+                while let Ok(first) = rx.recv() {
+                    let mut batch = vec![first];
+                    while let Ok(item) = rx.try_recv() {
+                        batch.push(item);
+                    }
+                    // Keep only the newest update per layer id,
+                    // preserving the order of last occurrence.
+                    let mut order: Vec<usize> = Vec::new();
+                    for (i, (_, id, _)) in batch.iter().enumerate() {
+                        if batch[i + 1..].iter().all(|(_, other, _)| other != id) {
+                            order.push(i);
+                        }
+                    }
+                    for i in order {
+                        let (client, id, layer_json) = &batch[i];
+                        let _ = client.call(
+                            "mediasdk.updateLayerTransform",
+                            json!({ "id": id, "layer": layer_json }),
+                            Duration::from_secs(5),
+                        );
+                    }
+                }
+            })
+            .expect("spawn transform-push thread");
+        tx
+    })
+}
+
 // Arm the worker one frame early rather than waiting for the first UI repaint
 // after the deadline. Don't hold an Eco Mode job (and its scene) for hundreds of ms.
 fn preview_tick(last: Instant, now: Instant, interval: Duration) -> Option<Instant> {
@@ -542,15 +584,14 @@ impl StudioLiteApp {
         let Some(client) = self.bridge.clone() else {
             return;
         };
-        let id = layer.id.clone();
-        let layer_json = layer.to_bridge_json();
-        thread::spawn(move || {
-            let _ = client.call(
-                "mediasdk.updateLayerTransform",
-                json!({ "id": id, "layer": layer_json }),
-                Duration::from_secs(5),
-            );
-        });
+        // One ordered queue for transform pushes. Spawning a thread
+        // per push let drag updates race: a later crop/resize could
+        // reach the bridge before an earlier one and then be
+        // overwritten by it, leaving the live layer at stale geometry
+        // (Alt+drag crop appearing to do nothing). The worker calls
+        // sequentially and coalesces queued updates per layer, so
+        // only the newest geometry per layer is ever sent.
+        let _ = transform_push_sender().send((client, layer.id.clone(), layer.to_bridge_json()));
     }
 
     pub(in crate::app) fn push_single_audio_channel(&self, ch: &ObsAudioChannel) {
@@ -1535,6 +1576,7 @@ if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }
 
         self.profile.active_scene_idx = first_added_idx;
         self.selected_layer_id = self.active_scene().layers.last().map(|l| l.id.clone());
+        self.sync_gift_overlays(true);
         if replace_scenes {
             self.history.clear();
         }

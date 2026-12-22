@@ -608,19 +608,22 @@ function resolveLayerWithLiveSourceSize(layer, entry = null) {
       safeLayer.width = liveW * scale;
       safeLayer.height = liveH * scale;
     }
-    // Cursor-follow zoom crops are authored by the editor in profile
-    // source units, as fractions of that size (focus mapped by ratio).
-    // When the live texture differs — display DPI scaling (logical
-    // 1536x864 profile vs physical 1920x1080 texture), a window/game
-    // resized after the profile was saved, or a profile size that still
-    // includes the window frame while the live size is client-only —
-    // overwriting sourceWidth/Height without rescaling the crop makes
-    // the zoom window the wrong size and off-center (measured: 2x zoom
-    // became 1.67x-4x, cursor up to ~400 canvas px off the box center),
-    // even though it stayed inside the box. Rescale the crop by the
-    // same ratio, like the browser path above. Ordinary layers keep
-    // their pixel crop untouched.
-    if (safeLayer.zoomFollow === true) {
+    // Crops are authored by the editor in profile source units, as
+    // fractions of that size (the local preview composer maps them the
+    // same way: compute_cropped_source_rect scales crop by
+    // buffer/profile-source). When the live texture differs — display
+    // DPI scaling (logical 1536x864 profile vs physical 1920x1080
+    // texture), a window/game resized after the profile was saved, or
+    // a profile size that still includes the window frame while the
+    // live size is client-only — overwriting sourceWidth/Height
+    // without rescaling the crop makes the crop window the wrong size
+    // and off-center (measured for zoom: 2x became 1.67x-4x, cursor up
+    // to ~400 canvas px off the box center), even though it stayed
+    // inside the box. Rescale every live-capture crop by the same
+    // ratio, like the browser path above, so the MediaSDK canvas and
+    // the local preview show the identical crop window.
+    {
+
       const authoredW = Number(safeLayer.sourceWidth) || 0;
       const authoredH = Number(safeLayer.sourceHeight) || 0;
       if (authoredW >= 16 && authoredH >= 16 &&
@@ -715,54 +718,88 @@ function composeLayerTransformWithClientCrop(
   const clampedT = Math.min(userCropT, maxUserV);
   const clampedB = Math.min(userCropB, Math.max(0, maxUserV - clampedT));
 
-  const totalClipL = insetL + clampedL;
-  const totalClipT = insetT + clampedT;
-  const totalClipR = insetR + clampedR;
-  const totalClipB = insetB + clampedB;
+  let totalClipL = insetL + clampedL;
+  let totalClipT = insetT + clampedT;
+  let totalClipR = insetR + clampedR;
+  let totalClipB = insetB + clampedB;
 
   const clippedW = Math.max(1, rawW - totalClipL - totalClipR);
   const clippedH = Math.max(1, rawH - totalClipT - totalClipB);
 
-  // A zoom-follow layer must fill its resize box exactly, even when the
-  // box is narrower than 4px: the 4px floor below would paint up to
-  // ~3px outside the resize line. Ordinary layers keep the floor.
-  const zoomFollowLayer = safeLayer.zoomFollow === true;
+  // The painted rect must fill the resize box exactly, even when the
+  // box is narrower than 4px: a 4px floor would paint outside the
+  // resize line.
   const rawDispW = Number(safeLayer.width);
   const rawDispH = Number(safeLayer.height);
-  const dispW = zoomFollowLayer
-    ? (Number.isFinite(rawDispW) && rawDispW > 0 ? rawDispW : canvasW)
-    : Math.max(4, rawDispW || canvasW);
-  const dispH = zoomFollowLayer
-    ? (Number.isFinite(rawDispH) && rawDispH > 0 ? rawDispH : canvasH)
-    : Math.max(4, rawDispH || canvasH);
+  const dispW = Number.isFinite(rawDispW) && rawDispW > 0 ? rawDispW : canvasW;
+  const dispH = Number.isFinite(rawDispH) && rawDispH > 0 ? rawDispH : canvasH;
   const scaleX = dispW / clippedW;
   const scaleY = dispH / clippedH;
   const x = Number.isFinite(Number(safeLayer.x)) ? Number(safeLayer.x) : 0;
   const y = Number.isFinite(Number(safeLayer.y)) ? Number(safeLayer.y) : 0;
 
-  // Cursor-follow zoom updates this transform many times per second with a
-  // moving crop. Expressed only as transform.clip, MediaSDK kept painting
-  // the full scaled frame: the overlay slid around following the cursor
-  // and spilled outside the fixed resize box (over the layers above it)
-  // instead of the crop window moving inside the box. prepareClip is the
-  // normalized crop MediaSDK itself applies for window client insets
-  // (ApplyGameWindowClientClip), so for zoom-follow layers express the
-  // whole crop (insets + zoom window) there and zero transform.clip to
-  // avoid double-cropping.
+  // Parent Group/NestedScene clip (canvas rect [left, top, right,
+  // bottom], set by the editor's flatten_scene_layers): the local
+  // preview already intersects painting with it, but the live canvas
+  // never received it, so a child overhanging its parent spilled past
+  // the parent's resize line on air. Convert the canvas-space cuts
+  // into source-space clip (mirrored axes cut the opposite source
+  // edge) and move the painted origin to the intersection corner;
+  // scale is unchanged, so content does not stretch, it is cut.
+  let paintX = x;
+  let paintY = y;
+  let parentClippedAway = false;
+  const parentClip = Array.isArray(safeLayer.parentClip) ? safeLayer.parentClip : null;
+  if (parentClip && parentClip.length === 4 && parentClip.every((v) => Number.isFinite(Number(v)))) {
+    const cutL = Math.max(0, Number(parentClip[0]) - x);
+    const cutT = Math.max(0, Number(parentClip[1]) - y);
+    const cutR = Math.max(0, x + dispW - Number(parentClip[2]));
+    const cutB = Math.max(0, y + dispH - Number(parentClip[3]));
+    if (cutL + cutR >= dispW || cutT + cutB >= dispH) {
+      parentClippedAway = true;
+    } else if (cutL > 0 || cutT > 0 || cutR > 0 || cutB > 0) {
+      const srcCutL = cutL / scaleX;
+      const srcCutR = cutR / scaleX;
+      const srcCutT = cutT / scaleY;
+      const srcCutB = cutB / scaleY;
+      if (safeLayer.flipH) {
+        totalClipL += srcCutR;
+        totalClipR += srcCutL;
+      } else {
+        totalClipL += srcCutL;
+        totalClipR += srcCutR;
+      }
+      if (safeLayer.flipV) {
+        totalClipT += srcCutB;
+        totalClipB += srcCutT;
+      } else {
+        totalClipT += srcCutT;
+        totalClipB += srcCutB;
+      }
+      paintX = x + cutL;
+      paintY = y + cutT;
+    }
+  }
+
+  // MediaSDK pre-crops the texture by the clip and RE-ORIGINS it: the
+  // cropped window's top-left becomes the texture origin, and the SDK
+  // paints a rect of (clipped size * scale) whose top-left is exactly
+  // `translate`. Proven twice on installed builds: run #12 zoom-follow
+  // (prepareClip) and run #17 ordinary Window Capture (transform.clip)
+  // both painted the box-sized cropped rect shifted up/left by
+  // totalClip * scale when translate was shifted back by that amount —
+  // content spilling out of the left resize line with an empty black
+  // strip inside the right of the box, and Alt+drag crop changes
+  // appearing to do nothing because the whole rect sat offset from the
+  // box. So translate is the painted box origin itself for EVERY
+  // layer; subtracting the clip double-counts it.
   //
-  // prepareClip pre-crops the texture and RE-ORIGINS it: the cropped
-  // window's top-left becomes the texture origin, and MediaSDK paints it
-  // as a box-sized rect (size * scale * (1 - prepareClip fractions) =
-  // width x height) whose top-left is exactly `translate`. Proven on the
-  // installed run #12 build: with translate shifted back by
-  // totalClip * scale (the full-frame origin transform.clip expects),
-  // the painted rect was exactly the resize box shifted up/left by
-  // totalClip * scale — breadcrumb strip above the red box, empty strip
-  // at the box bottom, and a completely empty box when the cursor was at
-  // the right edge (clipLeft * scaleX > canvas width). So for
-  // zoom-follow layers translate must be the box origin itself (x, y);
-  // subtracting the clip again double-counts it. Only the content
-  // inside the fixed box then moves, cursor point at its center.
+  // Zoom-follow layers additionally express the crop as prepareClip
+  // (the normalized crop MediaSDK itself applies for window client
+  // insets, ApplyGameWindowClientClip) and zero transform.clip, which
+  // is the combination proven to track the cursor inside the box.
+  // Ordinary layers keep transform.clip, which the run #17 screenshot
+  // proves does crop the texture to the box size.
   const zoomFollow = safeLayer.zoomFollow === true;
   const prepareClip = zoomFollow
     ? {
@@ -788,23 +825,13 @@ function composeLayerTransformWithClientCrop(
     // double-crops the top edge of Game/Window captures.
     prepareClip,
     fps,
-    visible: safeLayer.visible !== false,
+    visible: safeLayer.visible !== false && !parentClippedAway,
     locked: Boolean(safeLayer.locked),
     unlimitedMove: true,
     transform: {
       size: { x: rawW, y: rawH },
       scale: { x: scaleX, y: scaleY },
-      // Ordinary layers: translate is the origin of the full (unclipped)
-      // frame, shifted back by the clipped amount so the transform.clip
-      // window starts exactly at the layer box (x, y) and fills
-      // width/height. Without this, window insets / user crop push the
-      // picture right/down and it spills out of the resize box looking
-      // zoomed.
-      // Zoom-follow layers: prepareClip already re-origined the cropped
-      // texture (see above), so translate is the box origin itself.
-      translate: zoomFollow
-        ? { x, y }
-        : { x: x - totalClipL * scaleX, y: y - totalClipT * scaleY },
+      translate: { x: paintX, y: paintY },
       clip: transformClip,
       flipH: Boolean(safeLayer.flipH),
       flipV: Boolean(safeLayer.flipV),
@@ -1377,21 +1404,31 @@ function isAnimatedTextLayer(layer = {}) {
   return /(^|[\\/])text_[^\\/]+\.gif$/i.test(filePath.trim());
 }
 
+function isGifMediaLayer(layer = {}) {
+  const filePath = String(layer.mediaPath || layer.payload?.path || layer.imagePath || '').trim();
+  return /\.gif(?:[?#].*)?$/i.test(filePath);
+}
+
 function buildFavCreateParam(layer = {}) {
   const filePath = String(layer.mediaPath || layer.payload?.path || layer.imagePath || '').trim();
   const animatedText = isAnimatedTextLayer(layer);
+  const gif = isGifMediaLayer(layer);
   // Animated text is a silent looping GIF generated by the editor, not
   // user media: a media Loop=off / hardware-decode / volume setting
   // carried on the layer must never stop it after one pass, fail its
   // decode, or give it an audible audio track. Force loop + software
   // decode + mute for every motion (scroll/fade/pulse/blink/bounce).
   const loop = animatedText ? true : layer.mediaLoop !== false;
-  const hardDecode = animatedText ? false : layer.mediaHardDecode !== false;
+  // A GIF has no hardware-decodable video stream and no audio track:
+  // asking ls_fav for hard decode can fail the whole create, and an
+  // unmuted audio setting on a silent file is meaningless. Force
+  // software decode + mute for GIFs (loop still follows the layer).
+  const hardDecode = animatedText || gif ? false : layer.mediaHardDecode !== false;
   const restart = animatedText ? false : shouldRestartMediaOnActive(layer);
-  const volume = animatedText
+  const volume = animatedText || gif
     ? 0
     : clampFinite(layer.mediaVolume !== undefined ? layer.mediaVolume : 1, 0, 2, 1);
-  const mute = animatedText ? true : Boolean(layer.mediaMuted);
+  const mute = animatedText || gif ? true : Boolean(layer.mediaMuted);
   const mtRaw = Number(layer.payload?.monitorType);
   const monitorType = Number.isInteger(mtRaw) && mtRaw >= 1 && mtRaw <= 3 ? mtRaw : 1;
   return {
@@ -2044,6 +2081,7 @@ module.exports = {
   shouldRestartMediaOnActive,
   buildFavCreateParam,
   isAnimatedTextLayer,
+  isGifMediaLayer,
   buildCanvasTransitionFilterPayload,
   layoutCanvasId,
   shouldUseMediaSdkSceneTransition,

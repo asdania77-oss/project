@@ -1648,6 +1648,10 @@ mod tests {
             let mut expected = custom.clone();
             expected.source_width = 1920.0;
             expected.source_height = 1080.0;
+            // Crop is a fraction of the authored source size, so it
+            // scales with the native size (30 * 1080/1280) instead of
+            // silently changing the crop window the user framed.
+            expected.crop_top *= 1080.0 / 1280.0;
             apply_synced_layer_sizes(
                 std::slice::from_mut(&mut custom),
                 &synced,

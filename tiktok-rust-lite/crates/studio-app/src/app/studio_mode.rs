@@ -3722,6 +3722,16 @@ impl StudioLiteApp {
                 };
                 let mut changed_layer = None;
                 let mut bar_action = None;
+                // Pos fields show canvas geometry, so they need the
+                // parent transform before the layer is borrowed mutably.
+                let parent_transform = {
+                    let scene = self.active_scene();
+                    scene
+                        .layers
+                        .iter()
+                        .find(|l| l.id == sel_id)
+                        .and_then(|layer| layer_parent_transform(&scene.layers, layer))
+                };
 
                 if let Some(layer) = self
                     .active_scene_mut()
@@ -3791,7 +3801,7 @@ impl StudioLiteApp {
                         if is_visual {
                             if bar_w >= 930.0 {
                                 ui.separator();
-                                modified |= transform_fields(ui, layer, 4);
+                                modified |= transform_fields(ui, layer, parent_transform, 4);
                             } else {
                                 ui.menu_button(RichText::new("Pos").size(11.5), |ui| {
                                     ui.set_min_width(150.0);
@@ -3799,7 +3809,8 @@ impl StudioLiteApp {
                                         .num_columns(2)
                                         .spacing([8.0, 5.0])
                                         .show(ui, |ui| {
-                                            modified |= transform_fields(ui, layer, 1);
+                                            modified |=
+                                                transform_fields(ui, layer, parent_transform, 1);
                                         });
                                 });
                             }

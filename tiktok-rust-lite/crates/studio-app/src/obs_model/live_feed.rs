@@ -559,9 +559,9 @@ pub struct LiveFeedState {
 /// %USERPROFILE%\Downloads\WuwuHost\events.jsonl so sisi can greet viewers,
 /// read comments and thank gifts out loud with no delay, and pushes the
 /// same line instantly as a UDP datagram to 127.0.0.1:8766 so a listening
-/// companion never has to poll the file. The file handle is opened once
-/// and kept; every line is written + flushed in the same call that
-/// ingests the event (no buffering, no batching, no timer).
+/// companion never has to poll the file. The UDP/SSE push happens
+/// synchronously in the ingest call (no delay); the file write goes to a
+/// background writer thread so a slow disk can never stall chat ingest.
 /// Fails silently: any I/O problem is ignored and never affects streaming.
 fn wuwu_host_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("USERPROFILE").map(|home| {
@@ -571,32 +571,105 @@ fn wuwu_host_dir() -> Option<std::path::PathBuf> {
     })
 }
 
-fn wuwu_emit_line(line: &str) {
+enum WuwuIo {
+    Line(String),
+    Status(String),
+}
+
+/// events.jsonl rotates to events.1.jsonl (one backup, overwritten)
+/// past this size so a long-lived install cannot grow it without bound.
+const WUWU_EVENTS_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+fn wuwu_io_sender() -> Option<&'static std::sync::mpsc::SyncSender<WuwuIo>> {
+    use std::sync::OnceLock;
+    static SENDER: OnceLock<Option<std::sync::mpsc::SyncSender<WuwuIo>>> = OnceLock::new();
+    SENDER
+        .get_or_init(|| {
+            let dir = wuwu_host_dir()?;
+            // Bounded: if the disk stalls, file-backup lines drop
+            // instead of growing memory; the SSE/UDP push already
+            // delivered every event synchronously.
+            let (tx, rx) = std::sync::mpsc::sync_channel::<WuwuIo>(4096);
+            std::thread::Builder::new()
+                .name("wuwu-io".into())
+                .spawn(move || wuwu_writer_loop(dir, rx))
+                .ok()?;
+            Some(tx)
+        })
+        .as_ref()
+}
+
+fn wuwu_writer_loop(dir: std::path::PathBuf, rx: std::sync::mpsc::Receiver<WuwuIo>) {
     use std::io::Write as _;
-    use std::sync::{Mutex, OnceLock};
-    // Persistent append handle: opening the file (and create_dir_all) per
-    // event added avoidable latency to every comment.
-    static EVENTS_FILE: OnceLock<Mutex<Option<std::fs::File>>> = OnceLock::new();
-    let cell = EVENTS_FILE.get_or_init(|| Mutex::new(None));
-    if let Ok(mut slot) = cell.lock() {
-        if slot.is_none() {
-            if let Some(dir) = wuwu_host_dir() {
+    let mut events_file: Option<std::fs::File> = None;
+    while let Ok(first) = rx.recv() {
+        // Drain everything already queued: one flush per batch, and
+        // only the newest status body is written.
+        let mut lines: Vec<String> = Vec::new();
+        let mut status: Option<String> = None;
+        let mut push = |item: WuwuIo| match item {
+            WuwuIo::Line(line) => lines.push(line),
+            WuwuIo::Status(body) => status = Some(body),
+        };
+        push(first);
+        while let Ok(item) = rx.try_recv() {
+            push(item);
+        }
+        if !lines.is_empty() {
+            if events_file.is_none() {
                 let _ = std::fs::create_dir_all(&dir);
-                *slot = std::fs::OpenOptions::new()
+                rotate_events_if_needed(&dir, WUWU_EVENTS_MAX_BYTES);
+                events_file = std::fs::OpenOptions::new()
                     .create(true)
                     .append(true)
                     .open(dir.join("events.jsonl"))
                     .ok();
             }
-        }
-        if let Some(file) = slot.as_mut() {
-            if writeln!(file, "{line}").and_then(|()| file.flush()).is_err() {
-                // Drop the handle so the next event reopens (e.g. the
-                // folder was moved/deleted mid-live).
-                *slot = None;
+            if let Some(file) = events_file.as_mut() {
+                let mut ok = true;
+                for line in &lines {
+                    if writeln!(file, "{line}").is_err() {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok && file.flush().is_err() {
+                    ok = false;
+                }
+                // Rotate after the batch so the next open starts fresh.
+                let oversized = file
+                    .metadata()
+                    .is_ok_and(|m| m.len() > WUWU_EVENTS_MAX_BYTES);
+                if !ok || oversized {
+                    events_file = None;
+                    if oversized {
+                        rotate_events_if_needed(&dir, WUWU_EVENTS_MAX_BYTES);
+                    }
+                }
             }
         }
+        if let Some(body) = status {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(dir.join("live-status.json"), body);
+        }
     }
+}
+
+/// Move an oversized events.jsonl to events.1.jsonl (replacing the
+/// previous backup). Returns whether a rotation happened.
+fn rotate_events_if_needed(dir: &std::path::Path, max_bytes: u64) -> bool {
+    let path = dir.join("events.jsonl");
+    let oversized = std::fs::metadata(&path).is_ok_and(|m| m.len() > max_bytes);
+    if !oversized {
+        return false;
+    }
+    let backup = dir.join("events.1.jsonl");
+    let _ = std::fs::remove_file(&backup);
+    std::fs::rename(&path, &backup).is_ok()
+}
+
+fn wuwu_emit_line(line: &str) {
+    use std::sync::OnceLock;
     // Real-time push for sisi: one UDP datagram per event to localhost.
     // Fire-and-forget; nobody listening is fine, events.jsonl remains the
     // durable record a reader can catch up from.
@@ -614,6 +687,10 @@ fn wuwu_emit_line(line: &str) {
     // server replays recent events on reconnect so none are missed.
     if let Ok(event) = serde_json::from_str::<Value>(line) {
         crate::sisi_server::publish_event(event);
+    }
+    // Durable file copy via the background writer (never blocks ingest).
+    if let Some(tx) = wuwu_io_sender() {
+        let _ = tx.try_send(WuwuIo::Line(line.to_string()));
     }
 }
 
@@ -676,12 +753,6 @@ fn wuwu_emit_event(item: &LiveFeedItem) {
 /// WuwuHost bridge status: latest live counters for the Muse agent.
 /// Fails silently like the event hook.
 fn wuwu_write_status(state: &LiveFeedState) {
-    let Some(dir) = wuwu_host_dir() else {
-        return;
-    };
-    if std::fs::create_dir_all(&dir).is_err() {
-        return;
-    }
     let ts_ms = wuwu_now_ms();
     let body = json!({
         "ts": ts_ms / 1000,
@@ -695,9 +766,12 @@ fn wuwu_write_status(state: &LiveFeedState) {
         "share_count": state.share_count,
     })
     .to_string();
-    let _ = std::fs::write(dir.join("live-status.json"), &body);
     if let Ok(status) = serde_json::from_str::<Value>(&body) {
         crate::sisi_server::publish_status(status);
+    }
+    // File copy via the background writer, coalesced per batch.
+    if let Some(tx) = wuwu_io_sender() {
+        let _ = tx.try_send(WuwuIo::Status(body));
     }
 }
 
@@ -3675,5 +3749,35 @@ html, body {
             assert!(pending.len() <= MAX_AVATAR_PENDING);
         }
         assert_eq!(pending.len(), MAX_AVATAR_PENDING);
+    }
+}
+
+#[cfg(test)]
+mod wuwu_io_tests {
+    use super::*;
+
+    #[test]
+    fn events_file_rotates_past_max_bytes() {
+        let dir = std::env::temp_dir().join(format!(
+            "ttl-wuwu-rotate-{}-{}",
+            std::process::id(),
+            wuwu_now_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("events.jsonl"), "x".repeat(2048)).unwrap();
+        assert!(rotate_events_if_needed(&dir, 1024));
+        assert!(!dir.join("events.jsonl").exists());
+        assert_eq!(
+            std::fs::metadata(dir.join("events.1.jsonl")).unwrap().len(),
+            2048
+        );
+        // Under the cap: no rotation, file untouched.
+        std::fs::write(dir.join("events.jsonl"), "small\n").unwrap();
+        assert!(!rotate_events_if_needed(&dir, 1024));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("events.jsonl")).unwrap(),
+            "small\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

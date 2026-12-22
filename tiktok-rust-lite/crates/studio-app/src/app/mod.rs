@@ -111,18 +111,26 @@ mod wishes;
 use crate::obs_model::ViewerWish;
 use wishes::{WishEditor, WishSession};
 
-fn transform_fields(ui: &mut egui::Ui, layer: &mut ObsLayer, per_row: usize) -> bool {
-    let (mut w, mut h) = (layer.width, layer.height);
+fn transform_fields(
+    ui: &mut egui::Ui,
+    layer: &mut ObsLayer,
+    parent: Option<ParentTransform>,
+    per_row: usize,
+) -> bool {
+    // Show the rect the user actually sees on canvas. A group/nested
+    // child stores raw coordinates that the parent transform scales,
+    // offsets and possibly mirrors; editing those raw numbers made
+    // Pos X/Y/W/H disagree with the resize box on screen (typing
+    // +10 moved the box by 10 * parent scale).
+    let raw = [layer.x, layer.y, layer.x + layer.width, layer.y + layer.height];
+    let shown = parent.map(|p| p.map_rect(raw)).unwrap_or(raw);
+    let (mut x, mut y) = (shown[0], shown[1]);
+    let (mut w, mut h) = (shown[2] - shown[0], shown[3] - shown[1]);
     let min_dim = layer.kind.min_display_size();
     let mut changed = false;
-    for (i, (label, value)) in [
-        ("X", &mut layer.x),
-        ("Y", &mut layer.y),
-        ("W", &mut w),
-        ("H", &mut h),
-    ]
-    .into_iter()
-    .enumerate()
+    for (i, (label, value)) in [("X", &mut x), ("Y", &mut y), ("W", &mut w), ("H", &mut h)]
+        .into_iter()
+        .enumerate()
     {
         ui.label(RichText::new(label).color(TEXT_MUTED).size(11.5));
         let mut drag = egui::DragValue::new(value).speed(2.0).fixed_decimals(0);
@@ -135,7 +143,35 @@ fn transform_fields(ui: &mut egui::Ui, layer: &mut ObsLayer, per_row: usize) -> 
         }
     }
     if changed {
-        layer.resize_by(w - layer.width, h - layer.height, 7680.0);
+        match parent {
+            None => {
+                layer.x = x;
+                layer.y = y;
+                layer.resize_by(w - layer.width, h - layer.height, 7680.0);
+            }
+            Some(parent) => {
+                // Convert the edited canvas rect back into stored
+                // coordinates, then resize (crop/clamp rules) and
+                // re-anchor so the displayed top-left stays where the
+                // user typed it, including under a mirrored parent.
+                let inv = parent.inverse().map_rect([x, y, x + w, y + h]);
+                layer.resize_by(
+                    (inv[2] - inv[0]) - layer.width,
+                    (inv[3] - inv[1]) - layer.height,
+                    7680.0,
+                );
+                layer.x = if parent.scale_x < 0.0 {
+                    inv[2] - layer.width
+                } else {
+                    inv[0]
+                };
+                layer.y = if parent.scale_y < 0.0 {
+                    inv[3] - layer.height
+                } else {
+                    inv[1]
+                };
+            }
+        }
     }
     changed
 }

@@ -1781,7 +1781,8 @@ pub(super) mod win32_gdi {
         /// the previous scaled frame instead of re-rendering the target app.
         /// Cleared whenever the DIB is released/resized or overwritten.
         content_tag: u64,
-        /// Up to 3 retired DIBs of other sizes. Many overlays at different
+        /// One retired DIB of another size (was 3; each can be a
+        /// full-canvas surface, so the pool pinned real RAM). Many overlays at different
         /// sizes (and resize-drag) used to destroy/recreate the DIB on
         /// every source every frame; pooling by exact size ends that churn.
         pooled: Vec<GdiScratchDib>,
@@ -1818,7 +1819,7 @@ pub(super) mod win32_gdi {
             if let Some(pos) = self.entries.iter().position(|e| e.hwnd == hwnd) {
                 return &mut self.entries[pos];
             }
-            if self.entries.len() >= 16 {
+            if self.entries.len() >= 8 {
                 let oldest = self
                     .entries
                     .iter()
@@ -1841,7 +1842,7 @@ pub(super) mod win32_gdi {
 
     impl WindowCaptureCache {
         fn store_reusable_frame(&mut self, hwnd: u64, tag: u64, bgra: &[u8]) {
-            // Bound memory: at most 16 entries x 4 MiB of scaled preview.
+            // Bound memory: at most 8 entries x 4 MiB of scaled preview.
             if bgra.len() > 4 * 1024 * 1024 {
                 return;
             }
@@ -1996,7 +1997,7 @@ pub(super) mod win32_gdi {
                 std::mem::swap(&mut pooled.width, &mut self.width);
                 std::mem::swap(&mut pooled.height, &mut self.height);
                 self.content_tag = 0;
-                if pooled.mem_dc != 0 && self.pooled.len() < 3 {
+                if pooled.mem_dc != 0 && self.pooled.len() < 1 {
                     self.pooled.push(pooled);
                 } else {
                     pooled.release_current();
@@ -2006,7 +2007,7 @@ pub(super) mod win32_gdi {
                     .checked_mul(4)?;
                 return Some((self.mem_dc, self.bits, len));
             }
-            if self.mem_dc != 0 && self.pooled.len() < 3 {
+            if self.mem_dc != 0 && self.pooled.len() < 1 {
                 let retired = GdiScratchDib {
                     mem_dc: std::mem::replace(&mut self.mem_dc, 0),
                     dib: std::mem::replace(&mut self.dib, 0),

@@ -1397,17 +1397,16 @@ impl StudioLiteApp {
         }
     }
 
-    /// Custom-CSS web render failed/timed out. The native card was skipped
-    /// (single path), so record the failure — suppressing the web path for
-    /// a while — and clear the render key so the next alert tick renders
-    /// the native fallback for the still-displayed alert.
+    /// Custom-CSS web render failed/timed out. The native card is
+    /// already on screen (rendered immediately while the web render
+    /// ran), so just record the failure — suppressing the web path
+    /// for a while — and leave the displayed card untouched.
     pub(in crate::app) fn handle_alert_card_failed(&mut self, layer_id: String, seq: u64) {
         if self.alert_render_seqs.get(&layer_id).copied() != Some(seq) {
             return;
         }
         self.alert_web_failed_at
             .insert(layer_id.clone(), Instant::now());
-        self.alert_last_rendered_key.remove(&layer_id);
     }
 
     pub(in crate::app) fn handle_alert_card_rendered(
@@ -1599,11 +1598,14 @@ impl StudioLiteApp {
                             .get(canon)
                             .or_else(|| self.avatar_raw_images.get(&it.avatar_url))
                     };
-                    // Single path with custom CSS: the web render is the
-                    // card, native is only the fallback if it fails/times
-                    // out (see `handle_alert_card_failed`). A recent web
-                    // failure keeps native as the path for a while instead
-                    // of retrying the web render every alert.
+                    // Custom CSS: the web render is the final card, but
+                    // Chromium cold-start + font settle made the alert
+                    // blank until it finished. Render the native card
+                    // immediately so the alert is visible at once, then
+                    // swap in the custom-CSS card when the web render
+                    // lands. A recent web failure keeps native as the
+                    // only path for a while instead of retrying the web
+                    // render every alert.
                     let web_css = can_render_web_css
                         && !self
                             .alert_web_failed_at
@@ -1633,10 +1635,27 @@ impl StudioLiteApp {
                             bg_override_rgba,
                         });
                         pending_web_specs.push((layer_id.clone(), web_path, params));
-                        // Clear any stale card while the web render runs;
-                        // this is a transparent placeholder, not a native
-                        // card render.
-                        render_transparent_alert_png(&out_path)
+                        // Native card now; the web card replaces it.
+                        let compiled_theme = compile_feed_theme_css(alert_css, light_card);
+                        render_alert_box_png(
+                            &out_path,
+                            &AlertCardSpec {
+                                kind: alert_kind,
+                                username: &it.username,
+                                body_text: &body_text,
+                                count: it.count,
+                                diamonds: it.diamonds,
+                                light_card,
+                                avatar: av_img,
+                                theme: Some(&compiled_theme),
+                                bg_override_rgba,
+                                bg_image: self
+                                    .alert_bg_cached_image
+                                    .as_ref()
+                                    .and_then(|(_, im, _)| im.as_ref()),
+                            },
+                        )
+                        .or_else(|_| render_transparent_alert_png(&out_path))
                     } else {
                         let compiled_theme = compile_feed_theme_css(alert_css, light_card);
                         let res = render_alert_box_png(
@@ -1870,6 +1889,10 @@ impl StudioLiteApp {
         self.active_drag = None;
         self.scene_rename_idx = None;
         self.selected_layer_id = self.active_scene().layers.last().map(|l| l.id.clone());
+        // Gift overlays in off-screen scenes keep stale text as a dirty
+        // marker; render the newly visible scene's copies now instead
+        // of leaving old totals up until the next gift/throttle tick.
+        self.sync_gift_overlays(true);
         if !self.studio_mode {
             self.program_scene_idx = idx;
             self.begin_scene_transition(false);

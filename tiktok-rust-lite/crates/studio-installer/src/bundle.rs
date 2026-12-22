@@ -326,24 +326,80 @@ impl SetupStage {
     }
 
     pub fn publish(&self, root: &Path, files: &[PathBuf]) -> Result<(), String> {
+        // Preflight everything before touching the install: a missing
+        // staged file or a directory where a file belongs must fail
+        // with the old install still intact.
+        let mut todo: Vec<&PathBuf> = Vec::new();
         for file in files {
             checked_destination(root, file)?;
-        }
-        for file in files {
             let dst = root.join(file);
             if matches!(file.to_str(), Some("README.md" | "LICENSE" | "NOTICE")) && dst.exists() {
                 continue;
             }
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Creating {}: {e}", parent.display()))?;
-            }
-            fs::rename(self.0.join(file), &dst).map_err(|e| {
-                format!(
-                    "Installing {}: {e}. Close TikTok Rust Lite and retry.",
+            if dst.exists() && !dst.is_file() {
+                return Err(format!(
+                    "Installing {}: path exists and is not a file. Close TikTok Rust Lite and retry.",
                     dst.display()
-                )
-            })?;
+                ));
+            }
+            if !self.0.join(file).is_file() {
+                return Err(format!(
+                    "Installing {}: staged file is missing. Close TikTok Rust Lite and retry.",
+                    dst.display()
+                ));
+            }
+            todo.push(file);
+        }
+        // Back up every file being replaced, then publish. If any
+        // rename fails mid-way (e.g. the running exe is locked), roll
+        // back the files already published so the install is never a
+        // mix of old and new versions. Backups live inside the stage
+        // dir and are cleaned up with it on success.
+        let backup_root = self.0.join(".ttl-backup");
+        let mut published: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
+        let publish_all = |published: &mut Vec<(PathBuf, Option<PathBuf>)>| -> Result<(), String> {
+            for file in &todo {
+                let dst = root.join(file);
+                if let Some(parent) = dst.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| format!("Creating {}: {e}", parent.display()))?;
+                }
+                let backup = if dst.is_file() {
+                    let backup_path = backup_root.join(file);
+                    if let Some(parent) = backup_path.parent() {
+                        fs::create_dir_all(parent)
+                            .map_err(|e| format!("Creating {}: {e}", parent.display()))?;
+                    }
+                    fs::copy(&dst, &backup_path).map_err(|e| {
+                        format!(
+                            "Installing {}: {e}. Close TikTok Rust Lite and retry.",
+                            dst.display()
+                        )
+                    })?;
+                    Some(backup_path)
+                } else {
+                    None
+                };
+                fs::rename(self.0.join(file), &dst).map_err(|e| {
+                    format!(
+                        "Installing {}: {e}. Close TikTok Rust Lite and retry.",
+                        dst.display()
+                    )
+                })?;
+                published.push(((*file).clone(), backup));
+            }
+            Ok(())
+        };
+        if let Err(err) = publish_all(&mut published) {
+            for (file, backup) in published.iter().rev() {
+                let dst = root.join(file);
+                let _ = fs::remove_file(&dst);
+                if let Some(backup_path) = backup {
+                    let _ = fs::rename(backup_path, &dst)
+                        .or_else(|_| fs::copy(backup_path, &dst).map(|_| ()));
+                }
+            }
+            return Err(err);
         }
         Ok(())
     }
@@ -576,5 +632,29 @@ mod tests {
         assert!(is_installation(&dir));
 
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn publish_failure_rolls_back_already_published_files() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("ttl_publish_rollback_{unique}"));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.txt"), b"old-a").unwrap();
+        // `sub` is a file, so publishing sub/b.txt fails mid-way,
+        // after a.txt has already been replaced.
+        fs::write(root.join("sub"), b"not a dir").unwrap();
+        let stage = SetupStage::new(&root).unwrap();
+        fs::write(stage.0.join("a.txt"), b"new-a").unwrap();
+        fs::create_dir_all(stage.0.join("sub")).unwrap();
+        fs::write(stage.0.join("sub/b.txt"), b"new-b").unwrap();
+        let files = vec![PathBuf::from("a.txt"), PathBuf::from("sub/b.txt")];
+        assert!(stage.publish(&root, &files).is_err());
+        // a.txt is back to the old contents: no mixed install.
+        assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"old-a");
+        drop(stage);
+        fs::remove_dir_all(root).unwrap();
     }
 }

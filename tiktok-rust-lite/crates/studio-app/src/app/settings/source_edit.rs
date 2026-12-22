@@ -110,6 +110,15 @@ impl StudioLiteApp {
             .filter(|l| l.kind == LayerKind::Group && l.id != edit_id)
             .cloned()
             .collect();
+        // Pos fields show canvas geometry (see transform_fields).
+        let parent_transform = {
+            let scene = self.active_scene();
+            scene
+                .layers
+                .iter()
+                .find(|l| l.id == edit_id)
+                .and_then(|layer| layer_parent_transform(&scene.layers, layer))
+        };
         show_studio_modal(
             ctx,
             "obs_edit_source_modal",
@@ -1401,7 +1410,7 @@ impl StudioLiteApp {
                     .num_columns(4)
                     .spacing([10.0, 6.0])
                     .show(ui, |ui| {
-                        t_mod |= transform_fields(ui, layer, 2);
+                        t_mod |= transform_fields(ui, layer, parent_transform, 2);
                         for (idx, label) in [(0, "Left"), (2, "Right"), (1, "Top"), (3, "Bottom")] {
                             ui.label(format!("Crop {label}"));
                             let max = if !croppable {
