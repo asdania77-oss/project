@@ -15,6 +15,41 @@ fn is_regulated_goods_notice(notice: &Notice) -> bool {
         .contains("regulated goods")
 }
 
+
+/// Parse a restriction duration like "for 10 minutes" / "selama 10 menit"
+/// from a TikTok notice body. Event-driven only (runs when a notice
+/// arrives), never periodic.
+fn parse_restriction_minutes(body: &str) -> Option<u64> {
+    let lower = body.to_ascii_lowercase();
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    for pair in words.windows(2) {
+        let Ok(n) = pair[0]
+            .trim_matches(|c: char| !c.is_ascii_digit())
+            .parse::<u64>()
+        else {
+            continue;
+        };
+        let unit = pair[1].trim_matches(|c: char| !c.is_ascii_alphabetic());
+        match unit {
+            "minute" | "minutes" | "menit" => return Some(n),
+            "hour" | "hours" | "jam" => return Some(n.saturating_mul(60)),
+            "day" | "days" | "hari" => return Some(n.saturating_mul(60 * 24)),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn is_reproduced_content_notice(title: &str, body: &str) -> bool {
+    let text = format!("{title} {body}").to_ascii_lowercase();
+    text.contains("reproduced content")
+        || text.contains("pre-recorded")
+        || text.contains("prerecorded")
+        || text.contains("copied content")
+        || text.contains("konten reproduksi")
+        || text.contains("rekaman ulang")
+}
+
 const VIOLATION_SUBSTRINGS: &[&str] = &[
     "violation",
     "suspended",
@@ -67,7 +102,7 @@ fn detect_violation_notice(data: &Value, id: &str, title: &str, body: &str) -> b
 }
 
 /// One recorded TikTok restriction/suspension notice, kept after the
-/// dialog is dismissed so the content-guard panel can show what happened,
+/// dialog is dismissed so the Server Sisi panel can show what happened,
 /// for how long, and what to do next.
 #[derive(Clone)]
 pub(super) struct RestrictionRecord {
@@ -150,8 +185,8 @@ impl HostNotices {
                     } else {
                         title.into()
                     },
-                    minutes: content_guard::parse_restriction_minutes(body),
-                    reproduced_content: content_guard::is_reproduced_content_notice(title, body),
+                    minutes: parse_restriction_minutes(body),
+                    reproduced_content: is_reproduced_content_notice(title, body),
                     received_at: Instant::now(),
                 };
                 crate::sisi_server::publish_event(json!({
@@ -280,7 +315,7 @@ impl HostNotices {
 
         let regulated_goods = is_regulated_goods_notice(&notice);
         let reproduced =
-            content_guard::is_reproduced_content_notice(&notice.title, &notice.body);
+            is_reproduced_content_notice(&notice.title, &notice.body);
         let mut help_open = true;
         let mut close_help = false;
         let mut open_appeal = false;
@@ -311,7 +346,7 @@ impl HostNotices {
                                     .color(TEXT_PRIMARY),
                             );
                             ui.label(
-                                "The LIVE looked like a recording or copied content. Before                                  going LIVE again: keep the host/avatar visibly moving with                                  varied natural idle motion, respond to comments in real                                  time, remove looping pre-recorded media from the scene, and                                  watch the Pengaman Konten panel for static/loop warnings.",
+                                "The LIVE looked like a recording or copied content. Before                                  going LIVE again: keep the host/avatar visibly moving with                                  varied natural idle motion, respond to comments in real                                  time, remove looping pre-recorded media from the scene, and                                  keep interacting with comments in real time.",
                             );
                         } else {
                             ui.label(

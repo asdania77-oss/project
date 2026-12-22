@@ -537,11 +537,6 @@ impl PreviewOutput {
         } else {
             preview_frame_fingerprint(&image)
         };
-        // Content safeguard: sampled program-frame hash for static/loop
-        // detection (bottom overlay band excluded inside the helper).
-        crate::app::content_guard::record_frame_hash(
-            crate::app::content_guard::frame_guard_hash(&image),
-        );
         let preview = preview_gen.filter(|&g| self.preview != Some((g, hash)));
         let program = program_gen.filter(|&g| self.program != Some((g, hash)));
         if preview.is_none() && program.is_none() {

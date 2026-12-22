@@ -1147,15 +1147,11 @@ pub struct StudioLiteApp {
     pub(in crate::app) live_feed: LiveFeedState,
     pub(in crate::app) gift_goal: gift_goal::GiftGoalState,
     pub(in crate::app) host_notices: host_notices::HostNotices,
-    pub(in crate::app) content_guard: content_guard::StaticFrameMonitor,
-    pub(in crate::app) content_guard_warn_secs: u64,
-    pub(in crate::app) content_guard_critical_secs: u64,
-    pub(in crate::app) last_content_guard_tick: Instant,
     pub(in crate::app) live_feed_settings_open: bool,
-    /// Server Sisi + Pengaman panel visibility. Hidden by default on
+    /// Server Sisi panel visibility. Hidden by default on
     /// every launch (host order 2026-12-22): the main screen shows the
     /// full live chat; the panel only appears via its own toggle
-    /// button. Server/guard logic runs in the background regardless.
+    /// button. The chat server runs in the background regardless.
     pub(in crate::app) sisi_server_panel_open: bool,
     pub(in crate::app) feed_style: crate::obs_model::LiveFeedStyle,
     pub(in crate::app) feed_css_editor: Option<docks::FeedCssEditor>,
@@ -1571,10 +1567,6 @@ impl StudioLiteApp {
             live_feed: initial_live_feed,
             gift_goal: gift_goal::GiftGoalState::default(),
             host_notices: host_notices::HostNotices::default(),
-            content_guard: content_guard::StaticFrameMonitor::default(),
-            content_guard_warn_secs: content_guard::DEFAULT_STATIC_WARN_SECS,
-            content_guard_critical_secs: content_guard::DEFAULT_STATIC_CRITICAL_SECS,
-            last_content_guard_tick: Instant::now(),
             live_feed_settings_open: auto_open_live_feed_gear,
             sisi_server_panel_open: false,
             feed_style,

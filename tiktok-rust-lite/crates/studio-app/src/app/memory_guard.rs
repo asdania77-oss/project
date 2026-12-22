@@ -186,7 +186,7 @@ mod monitor {
     };
     use windows::core::Owned;
 
-    const INTERVAL: Duration = Duration::from_secs(5);
+    const INTERVAL: Duration = Duration::from_secs(15);
     const LOG_INTERVAL: Duration = Duration::from_secs(600);
     const LOG_LIMIT: usize = 256 * 1024;
 
@@ -295,7 +295,7 @@ mod monitor {
                 log_sample(&mut text, level, &ram, private, &tree);
                 last_log = Some(start);
             }
-            if start.duration_since(last_detail) >= Duration::from_secs(20) {
+            if start.duration_since(last_detail) >= Duration::from_secs(120) {
                 guard_phase(Phase::MemoryLog);
                 text.clear();
                 let _ = write!(

@@ -417,7 +417,7 @@ fn watchdog() {
         let blocked = (stage(sample[0]) != "waiting" && age[0] >= 4)
             || (stage(sample[1]) != "waiting" && age[1] >= 8)
             || (stage(sample[2]) != "waiting" && age[2] >= 4);
-        if blocked != stalled || now.duration_since(reported).as_secs() >= 10 {
+        if blocked != stalled || now.duration_since(reported).as_secs() >= 60 {
             log.write(format!("TRACE interval_ms={} ui={} unchanged_s={} guard={} guard_unchanged_s={} render={} render_unchanged_s={} frames_processed={} stalled={}{}", now.duration_since(reported).as_millis(),stage(sample[0]),age[0],stage(sample[1]),age[1],stage(sample[2]),age[2],FRAMES.swap(0,Ordering::Relaxed),blocked,call_summary()),false);
             reported = now;
             stalled = blocked;

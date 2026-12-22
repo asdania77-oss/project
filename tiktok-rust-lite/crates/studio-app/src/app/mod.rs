@@ -88,7 +88,6 @@ use studio_core::session_import::{
 };
 
 mod accounts;
-mod content_guard;
 mod diagnostics;
 mod docks;
 mod host_notices;
@@ -102,7 +101,6 @@ mod downloads;
 mod gift_goal;
 use downloads::ExtensionHub;
 mod settings;
-mod safeguard;
 mod sisi_cmd;
 mod state;
 mod studio_mode;
@@ -251,7 +249,6 @@ impl eframe::App for StudioLiteApp {
             }
         }
         self.poll_sisi_commands();
-        self.tick_content_guard();
         self.tick_alert_box_layers();
         self.tick_wishes();
         self.poll_qr_if_needed();

@@ -42,10 +42,10 @@ fn append_result(line: &Value) {
 
 impl StudioLiteApp {
     /// Poll commands.jsonl for new lines and execute them. Called every
-    /// frame from update(); internally throttled to ~20x per second so a
-    /// sisi command lands with no visible delay.
+    /// frame from update(); internally throttled to 4x per second;
+    /// opening the file 20x/s was needless disk churn during LIVE.
     pub(super) fn poll_sisi_commands(&mut self) {
-        if self.sisi_cmd_last_poll.elapsed() < Duration::from_millis(50) {
+        if self.sisi_cmd_last_poll.elapsed() < Duration::from_millis(250) {
             return;
         }
         self.sisi_cmd_last_poll = Instant::now();
@@ -121,16 +121,6 @@ impl StudioLiteApp {
     }
 
     fn run_sisi_command(&mut self, name: &str, cmd: &Value) -> Result<Value, String> {
-        // Anti-suspend safeguard: commands that touch TikTok outbound
-        // (start/stop/title) are paced to a human rhythm
-        // (cap per minute + spacing + circuit breaker). Read-only
-        // ping/status and inbound comment reading are never paced.
-        if matches!(
-            name,
-            "start_stream" | "stop_stream" | "set_title"
-        ) {
-            super::safeguard::outbound_command_allowed()?;
-        }
         match name {
             "ping" => Ok(json!("pong")),
             "status" => Ok(json!({
@@ -140,17 +130,6 @@ impl StudioLiteApp {
                 "scenes": self.profile.scenes.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
                 "room_title": self.profile.room_title,
                 "sisi_server": "127.0.0.1:8767 (SSE /events, token di Downloads\\WuwuHost\\server-token.txt)",
-                "safeguard": {
-                    "outbound_max_per_minute": super::safeguard::OUTBOUND_MAX_PER_MINUTE,
-                    "outbound_min_spacing_ms": super::safeguard::OUTBOUND_MIN_SPACING_MS,
-                    "gift_thanks_cooldown_secs": super::safeguard::GIFT_THANKS_COOLDOWN_SECS,
-                },
-                "content_guard": {
-                    "frame_status": self.content_guard.status().label(),
-                    "static_warn_secs": self.content_guard_warn_secs,
-                    "static_critical_secs": self.content_guard_critical_secs,
-                    "last_restriction": self.host_notices.last_restriction().map(|r| r.summary()),
-                },
                 "audio_channels": self.profile.audio_channels.iter().map(|c| json!({
                     "name": c.name, "kind": c.kind.bridge_key(),
                     "volume": c.volume, "muted": c.muted,

@@ -32,8 +32,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const SISI_SERVER_PORT: u16 = 8767;
-const RING_CAPACITY: usize = 500;
-const MAX_CLIENTS: usize = 8;
+const RING_CAPACITY: usize = 128;
+const MAX_CLIENTS: usize = 4;
 
 #[derive(Default)]
 struct Hub {

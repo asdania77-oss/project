@@ -21,9 +21,9 @@ Installer v1.6.4 tetap tersedia di Releases. Fitur berikut ada di cabang `main`.
 - **Ganti akun** lewat **Account** saat siaran dan rekaman berhenti. Lite menyimpan hingga 12 profil login. Semua akun menggunakan scene dan pengaturan yang sama.
 - **Tandai highlight** dengan **Ctrl+H** setelah dua menit LIVE jika TikTok mengizinkannya. Ubah tombolnya di **Settings > Hotkeys**.
 - **Atur tampilan chat dan alert** dengan preset Comic Pop, Royal Gold, atau Signal HUD.
-- **Server Sisi + pengaman anti-suspend**: semua chat/event masuk langsung ter-push ke server lokal sepaket installer (127.0.0.1:8767, lihat docs/SISI-SERVER.md) untuk dibaca sisi/Muse tanpa delay. Fitur guest request sudah dihapus. Aksi otomatis keluar dijaga ritmenya (cap per menit, cooldown terima kasih gift, backoff, jeda saat 403/429) supaya akun/gift tidak cepat kena suspend.
 - **Periksa kendala** lewat **Help > Open Error Log**. Untuk laporan setelah restart, buka **Help > Open Log Folder** dan pilih log sebelum aplikasi dibuka ulang.
 
 ## Sebelum melaporkan masalah
 
 Catat jam kejadian, versi aplikasi, encoder, resolusi, dan FPS. Kalau tampilan membesar atau macet, cek juga dari HP penonton. Jelaskan apakah masalah muncul di preview, hasil siaran, atau keduanya. Hapus data pribadi dan informasi login sebelum membagikan potongan log.
+- **Server Sisi**: semua chat/event masuk langsung ter-push ke server lokal sepaket installer (127.0.0.1:8767, lihat docs/SISI-SERVER.md) untuk dibaca sisi/Ewi tanpa delay. Fitur guest request sudah dihapus.
