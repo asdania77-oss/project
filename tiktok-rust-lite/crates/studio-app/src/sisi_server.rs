@@ -14,6 +14,18 @@
 //!                                  then streams new events live.
 //!                                  ?since=<seq> replays only seq > since.
 //!   GET /events.json?since=<seq>-> JSON array of buffered events.
+//!   GET /game?clean=1           -> Warung Kopi DWD interactive game,
+//!                                  served same-origin for a Browser
+//!                                  Source in TikTok Rust Lite itself:
+//!                                  paste http://127.0.0.1:8767/game?clean=1
+//!                                  as the Browser Source URL and every
+//!                                  chat/join/like/follow/gift/share event
+//!                                  triggers the game directly. The page
+//!                                  is same-origin with /events, so no
+//!                                  CORS and no external browser/.bat.
+//!                                  The local token is injected into the
+//!                                  served page (localhost bind only; the
+//!                                  token file is already local-readable).
 //! Auth: a random local token is written to
 //! %USERPROFILE%\Downloads\WuwuHost\server-token.txt on first start;
 //! /status and /events require header `X-Sisi-Token: <token>` or
@@ -32,6 +44,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const SISI_SERVER_PORT: u16 = 8767;
+/// Warung Kopi DWD game, embedded so the Browser Source URL works with
+/// zero extra files. Kept in sync with warung-kopi-live/index.html.
+const WARUNG_KOPI_GAME_HTML: &str = include_str!("warung_kopi_game.html");
 const RING_CAPACITY: usize = 128;
 const MAX_CLIENTS: usize = 4;
 
@@ -292,6 +307,34 @@ fn respond_json(stream: &mut TcpStream, status: &str, body: &Value) {
     let _ = stream.flush();
 }
 
+fn respond_html(stream: &mut TcpStream, body: &str) {
+    let _ = write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.flush();
+}
+
+/// Game page with the local Sisi token injected before </head>, so the
+/// same-origin EventSource to /events authenticates with no user step.
+fn game_html(token: &str) -> String {
+    let inject = format!(
+        "<script>window.__SISI_TOKEN__={};</script>",
+        serde_json::to_string(token).unwrap_or_else(|_| "\"\"".into())
+    );
+    match WARUNG_KOPI_GAME_HTML.find("</head>") {
+        Some(pos) => {
+            let mut out = String::with_capacity(WARUNG_KOPI_GAME_HTML.len() + inject.len());
+            out.push_str(&WARUNG_KOPI_GAME_HTML[..pos]);
+            out.push_str(&inject);
+            out.push_str(&WARUNG_KOPI_GAME_HTML[pos..]);
+            out
+        }
+        None => format!("{inject}{WARUNG_KOPI_GAME_HTML}"),
+    }
+}
+
 fn handle_client(stream: TcpStream, token: &str) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
@@ -331,6 +374,8 @@ fn handle_client(stream: TcpStream, token: &str) {
     }
     match path {
         "/health" => respond_json(&mut stream, "200 OK", &server_info()),
+        // Browser Source game URL: same-origin page + injected token.
+        "/game" | "/game/warung-kopi" => respond_html(&mut stream, &game_html(token)),
         "/status" | "/events" | "/events.json" => {
             if !authorized(&headers, query, token) {
                 respond_json(
@@ -470,6 +515,14 @@ mod tests {
         // Two draws differ (collision chance is negligible).
         let other = format_token(&os_random_bytes().expect("OS CSPRNG available"));
         assert_ne!(token, other);
+    }
+
+    #[test]
+    fn game_html_injects_token_and_keeps_game() {
+        let html = game_html("sisi_testtoken");
+        assert!(html.contains("window.__SISI_TOKEN__=\"sisi_testtoken\""));
+        assert!(html.contains("WARUNG KOPI DWD"));
+        assert!(html.contains("/events?since="));
     }
 
     #[test]
