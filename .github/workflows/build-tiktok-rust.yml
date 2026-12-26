@@ -24,7 +24,14 @@ jobs:
         shell: pwsh
         working-directory: .
         run: |
-          Expand-Archive -Path tiktok-rust-lite-source.zip -DestinationPath . -Force
+          # Source files in the repo are canonical; the archive is only a
+          # bootstrap. Extracting it over the tree would revert newer
+          # commits (e.g. the /game Browser Source endpoint).
+          if (-not (Test-Path tiktok-rust-lite\Cargo.toml)) {
+            Expand-Archive -Path tiktok-rust-lite-source.zip -DestinationPath . -Force
+          } else {
+            Write-Host "Repo source present; skipping archive extract."
+          }
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add tiktok-rust-lite
