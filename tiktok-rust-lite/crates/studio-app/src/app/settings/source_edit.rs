@@ -76,6 +76,12 @@ impl StudioLiteApp {
             .unwrap_or_default();
         let is_overlay_anim_layer = overlay_anim_layer.is_some();
         let mut overlay_anim_changed = false;
+        // "Tes Overlay" button: plug-in layers only (not frames).
+        let overlay_plugin_show = overlay_anim_layer
+            .filter(|l| crate::app::overlay_plugins::is_overlay_plugin_layer(l))
+            .map(crate::app::overlay_plugins::overlay_show_of);
+        let is_overlay_plugin_layer = overlay_plugin_show.is_some();
+        let mut overlay_test_clicked = false;
 
         // The properties window can cover the entire canvas. Show the actual generated card here too.
         let preview_file = self
@@ -182,6 +188,10 @@ impl StudioLiteApp {
                     trigger_transform_only = Some(layer.clone());
                 }
                 ui.add_space(4.0);
+                if is_overlay_plugin_layer {
+                    overlay_test_clicked |=
+                        crate::app::overlay_plugins::ui_overlay_test_button(ui, layer);
+                }
                 if is_gift_goal_layer {
                     gift_goal_target_changed |= crate::app::overlay_plugins::ui_gift_goal_settings(
                         ui,
@@ -1663,6 +1673,14 @@ impl StudioLiteApp {
         }
         if clicked_done_props && overlay_anim_changed {
             self.apply_overlay_anim_settings(&edit_id, &overlay_anim);
+        }
+        if overlay_test_clicked {
+            // POST /overlay/test on a background thread; the event is
+            // stamped simulated:true and labelled SIMULASI on screen.
+            crate::app::overlay_plugins::send_overlay_test(
+                overlay_plugin_show.clone().flatten(),
+            );
+            ctx.request_repaint();
         }
         if group_changed {
             normalize_group_layer_positions(&mut self.active_scene_mut().layers);

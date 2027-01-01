@@ -2980,7 +2980,7 @@ dependencies = [
 
 [[package]]
 name = "studio-core"
-version = "1.6.14"
+version = "1.6.15"
 dependencies = [
  "auto-adapt-rs",
  "bandwidth-probe-rs",
@@ -2994,7 +2994,7 @@ dependencies = [
 
 [[package]]
 name = "studio-installer"
-version = "1.6.14"
+version = "1.6.15"
 dependencies = [
  "eframe",
  "flate2",
@@ -3125,7 +3125,7 @@ dependencies = [
 
 [[package]]
 name = "tiktok-studio-lite"
-version = "1.6.14"
+version = "1.6.15"
 dependencies = [
  "crc32fast",
  "eframe",

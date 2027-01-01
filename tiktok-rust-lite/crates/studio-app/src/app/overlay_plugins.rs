@@ -1011,6 +1011,155 @@ pub(super) fn is_overlay_anim_layer(layer: &ObsLayer) -> bool {
     layer.payload.get("dwdaPlugin").is_some() || is_frame_layer(layer)
 }
 
+/// True only for installed overlay plug-in layers (not frames): these
+/// get the "Tes Overlay" button in Properties.
+pub(super) fn is_overlay_plugin_layer(layer: &ObsLayer) -> bool {
+    layer.payload.get("dwdaPlugin").is_some()
+}
+
+/// Which solo overlay a plug-in layer shows (`?show=...`), from the
+/// payload markers first, then the layer URL. `None` = whole pack /
+/// unknown plug-in.
+pub(super) fn overlay_show_of(layer: &ObsLayer) -> Option<String> {
+    if let Some(show) = layer.payload.get("dwdaShow").and_then(|v| v.as_str()) {
+        return Some(show.to_string());
+    }
+    if layer.payload.get("dwdaGiftGoal").and_then(|v| v.as_bool()) == Some(true) {
+        return Some("goal".into());
+    }
+    if layer.payload.get("dwdaTop3").and_then(|v| v.as_bool()) == Some(true) {
+        return Some("top3".into());
+    }
+    if layer.payload.get("dwdaActivity").and_then(|v| v.as_bool()) == Some(true) {
+        return Some("activity".into());
+    }
+    let query = layer.source_key.split_once('?')?.1;
+    query.split('&').find_map(|pair| {
+        pair.strip_prefix("show=")
+            .map(|v| v.split(',').next().unwrap_or_default().trim().to_lowercase())
+            .filter(|v| !v.is_empty())
+    })
+}
+
+/// Simulated event bodies for the Properties "Tes Overlay" button,
+/// matched to what the layer actually displays. Every event goes
+/// through POST /overlay/test, so the server stamps `simulated:true`
+/// and the overlay labels it SIMULASI; it never enters /events, the
+/// live feed, or any file.
+fn overlay_test_events(show: Option<&str>) -> Vec<serde_json::Value> {
+    let gift = json!({
+        "kind": "gift",
+        "name": "Penonton Simulasi",
+        "gift_name": "Rose",
+        "count": 1,
+        "diamonds": 100,
+    });
+    match show {
+        Some("chat") => vec![json!({
+            "kind": "chat",
+            "name": "Penonton Simulasi",
+            "text": "Halo, ini chat simulasi!",
+        })],
+        // The activity wheel shows every kind: feed it a few rows.
+        Some("activity") => vec![
+            json!({
+                "kind": "chat",
+                "name": "Penonton Simulasi",
+                "text": "Halo, ini chat simulasi!",
+            }),
+            gift,
+            json!({"kind": "follow", "name": "Pengikut Simulasi"}),
+            json!({"kind": "share", "name": "Teman Simulasi"}),
+        ],
+        // alert / goal / top3 / topgifter / ticker / whole pack:
+        // one gift lights all of them up.
+        _ => vec![gift],
+    }
+}
+
+/// Fire the simulated event(s) at the app's own overlay endpoint
+/// (POST http://127.0.0.1:8767/overlay/test) on a background thread
+/// so the UI never blocks. The button lives only in Properties;
+/// nothing is drawn on the Preview/Program canvas by the app itself.
+pub(super) fn send_overlay_test(show: Option<String>) {
+    let events = overlay_test_events(show.as_deref());
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for (i, event) in events.iter().enumerate() {
+            if i > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            }
+            let body = event.to_string();
+            let Ok(mut stream) =
+                std::net::TcpStream::connect(("127.0.0.1", 8767))
+            else {
+                return;
+            };
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+            let request = format!(
+                "POST /overlay/test HTTP/1.1\r\nHost: 127.0.0.1:8767\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            if stream.write_all(request.as_bytes()).is_err() {
+                return;
+            }
+            let mut sink = [0u8; 512];
+            let _ = stream.read(&mut sink);
+        }
+    });
+}
+
+/// "Tes Overlay" block at the top of a plug-in layer's Properties
+/// popup. Returns true on the frame the button is clicked; the
+/// caller fires `send_overlay_test` (the modal closure cannot).
+pub(super) fn ui_overlay_test_button(ui: &mut egui::Ui, layer: &ObsLayer) -> bool {
+    ui.separator();
+    ui.label(
+        RichText::new("Tes Overlay")
+            .strong()
+            .size(13.0)
+            .color(TEXT_PRIMARY),
+    );
+    let clicked = ui
+        .add(
+            egui::Button::new(
+                RichText::new("▶  Tes Overlay (Simulasi)")
+                    .strong()
+                    .size(14.0)
+                    .color(egui::Color32::WHITE),
+            )
+            .fill(OBS_BLUE_SELECTED)
+            .min_size(Vec2::new(ui.available_width(), 38.0)),
+        )
+        .clicked();
+    let sent_id = egui::Id::new(("overlay_test_sent", layer.id.as_str()));
+    if clicked {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(sent_id, Instant::now()));
+    }
+    let sent_at = ui.ctx().data(|d| d.get_temp::<Instant>(sent_id));
+    if let Some(sent_at) = sent_at.filter(|t| t.elapsed() < std::time::Duration::from_secs(5)) {
+        let _ = sent_at;
+        ui.label(
+            RichText::new("Simulasi terkirim — lihat overlay-nya di canvas.")
+                .color(TEXT_MUTED)
+                .size(11.0),
+        );
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(500));
+    } else {
+        ui.label(
+            RichText::new(
+                "Kirim event simulasi berlabel SIMULASI ke overlay ini. \
+                 Tombolnya hanya di Properties, tidak tampil di Preview/Program.",
+            )
+            .color(TEXT_MUTED)
+            .size(11.0),
+        );
+    }
+    clicked
+}
+
 impl StudioLiteApp {
     /// Applies animation settings from the Properties popup: persist in
     /// the layer payload (profile) and point the browser layer at the
@@ -1147,6 +1296,34 @@ mod tests {
         );
         assert_eq!(FRAME_STYLES_PORTRAIT.len(), 6);
         assert_eq!(FRAME_STYLES_LANDSCAPE.len(), 6);
+    }
+
+    #[test]
+    fn overlay_test_events_match_the_layer_kind() {
+        let kinds = |show: Option<&str>| -> Vec<String> {
+            overlay_test_events(show)
+                .iter()
+                .map(|e| e["kind"].as_str().unwrap_or_default().to_string())
+                .collect()
+        };
+        assert_eq!(kinds(Some("alert")), ["gift"]);
+        assert_eq!(kinds(Some("goal")), ["gift"]);
+        assert_eq!(kinds(Some("top3")), ["gift"]);
+        assert_eq!(kinds(Some("chat")), ["chat"]);
+        assert_eq!(
+            kinds(Some("activity")),
+            ["chat", "gift", "follow", "share"]
+        );
+        assert_eq!(kinds(None), ["gift"]);
+        // Only kinds the /overlay/test endpoint whitelists.
+        for show in [None, Some("alert"), Some("chat"), Some("activity")] {
+            for event in overlay_test_events(show) {
+                assert!(matches!(
+                    event["kind"].as_str(),
+                    Some("gift" | "follow" | "share" | "chat" | "like" | "join")
+                ));
+            }
+        }
     }
 
     #[test]
