@@ -177,8 +177,11 @@ impl StudioLiteApp {
                     id: id.clone(),
                     name: "Target Gift",
                     raw_url: &url,
-                    width: if pack.width == 0 { 720 } else { pack.width },
-                    height: if pack.height == 0 { 1280 } else { pack.height },
+                    // Compact layer sized to the bar itself (the pack
+                    // fills it in solo mode), not the full-canvas
+                    // manifest size.
+                    width: 480,
+                    height: 160,
                     fps: 30,
                     muted: true,
                     custom_css: "",
@@ -187,6 +190,8 @@ impl StudioLiteApp {
                 }) else {
                     return;
                 };
+                layer.x = 16.0;
+                layer.y = 16.0;
                 if let Some(obj) = layer.payload.as_object_mut() {
                     obj.insert("dwdaPlugin".into(), json!(pack.id));
                     obj.insert("dwdaGiftGoal".into(), json!(true));
@@ -251,8 +256,10 @@ impl StudioLiteApp {
                     id: id.clone(),
                     name: "Top 3 Pemberi Hadiah",
                     raw_url: &url,
-                    width: if pack.width == 0 { 720 } else { pack.width },
-                    height: if pack.height == 0 { 1280 } else { pack.height },
+                    // Compact podium layer (pack fills it in solo
+                    // mode); the owner resizes it on canvas.
+                    width: 540,
+                    height: 330,
                     fps: 30,
                     muted: true,
                     custom_css: "",
@@ -261,6 +268,7 @@ impl StudioLiteApp {
                 }) else {
                     return;
                 };
+                layer.y = 16.0;
                 if let Some(obj) = layer.payload.as_object_mut() {
                     obj.insert("dwdaPlugin".into(), json!(pack.id));
                     obj.insert("dwdaTop3".into(), json!(true));
@@ -324,7 +332,7 @@ impl StudioLiteApp {
                     name: "Aktivitas Live",
                     raw_url: &url,
                     width: 420,
-                    height: 760,
+                    height: 640,
                     fps: 30,
                     muted: true,
                     custom_css: "",
@@ -356,6 +364,97 @@ impl StudioLiteApp {
                     130.0,
                 );
             }
+        }
+    }
+
+
+    /// Sources > PLUGIN OVERLAY > Alert / Top Gifter / Chat Overlay /
+    /// Tulisan Berjalan: one DWDA pack overlay per layer (`?show=...`),
+    /// sized to its own content (the pack fills the layer in solo mode
+    /// and scales with resize) instead of one full-canvas layer whose
+    /// widgets sit small in the corners. Without the pack, a text hint
+    /// to install it first.
+    pub(super) fn add_pack_overlay_solo(&mut self, show: &'static str) {
+        let (name, width, height): (&str, u32, u32) = match show {
+            "alert" => ("Alert Gift/Follow/Share", 560, 420),
+            "topgifter" => ("Top Gifter", 380, 300),
+            "chat" => ("Chat Overlay", 460, 420),
+            "ticker" => ("Tulisan Berjalan", 720, 72),
+            _ => return,
+        };
+        if let Some(id) = self
+            .active_scene()
+            .layers
+            .iter()
+            .find(|l| {
+                l.name == name
+                    || l.payload.get("dwdaShow").and_then(|v| v.as_str()) == Some(show)
+            })
+            .map(|l| l.id.clone())
+        {
+            self.selected_layer_id = Some(id);
+            return;
+        }
+        let pack = self
+            .hub
+            .user_exts
+            .iter()
+            .find(|ext| ext.id == "dwda-overlay-pack" && ext.present && !ext.entry.is_empty())
+            .cloned();
+        let Some(pack) = pack else {
+            self.add_gift_overlay_source(
+                name,
+                format!("{name}\nPasang DWDA Overlay Pack dulu di Extension Hub, lalu tambahkan lagi dari Sources > PLUGIN OVERLAY."),
+                130.0,
+            );
+            return;
+        };
+        let url = format!("{}?show={show}", overlay_url(&pack.id, &pack.entry));
+        let id = next_unique_id("browser");
+        let Some(mut layer) = build_browser_source_layer(BrowserSourceInput {
+            id: id.clone(),
+            name,
+            raw_url: &url,
+            width,
+            height,
+            fps: 30,
+            muted: true,
+            custom_css: "",
+            canvas_w: self.profile.width as f32,
+            canvas_h: self.profile.height as f32,
+        }) else {
+            return;
+        };
+        // Park each overlay where it belongs by default.
+        let cw = self.profile.width as f32;
+        let ch = self.profile.height as f32;
+        match show {
+            "topgifter" => {
+                layer.x = (cw - layer.width - 16.0).max(0.0);
+                layer.y = 16.0;
+            }
+            "chat" => {
+                layer.x = 16.0;
+                layer.y = (ch - layer.height - 96.0).max(0.0);
+            }
+            "ticker" => {
+                layer.x = 0.0;
+                layer.y = (ch - layer.height).max(0.0);
+                layer.width = cw;
+            }
+            _ => {}
+        }
+        if let Some(obj) = layer.payload.as_object_mut() {
+            obj.insert("dwdaPlugin".into(), json!(pack.id));
+            obj.insert("dwdaShow".into(), json!(show));
+        }
+        self.active_scene_mut().layers.push(layer);
+        self.browser_loading_layers
+            .insert(id.clone(), Instant::now());
+        self.selected_layer_id = Some(id);
+        self.mark_scene_dirty();
+        if !self.studio_mode {
+            self.trigger_scene_sync();
         }
     }
 

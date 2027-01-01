@@ -3057,25 +3057,13 @@ impl StudioLiteApp {
                 safe_canvas.width(),
                 safe_canvas.height(),
             );
-            let shade = Color32::from_rgba_unmultiplied(225, 29, 72, 36);
-            for zone in [
-                Rect::from_min_max(stage_rect.min, Pos2::new(stage_rect.max.x, safe.min.y)),
-                Rect::from_min_max(Pos2::new(stage_rect.min.x, safe.max.y), stage_rect.max),
-                Rect::from_min_max(
-                    Pos2::new(stage_rect.min.x, safe.min.y),
-                    Pos2::new(safe.min.x, safe.max.y),
-                ),
-                Rect::from_min_max(
-                    Pos2::new(safe.max.x, safe.min.y),
-                    Pos2::new(stage_rect.max.x, safe.max.y),
-                ),
-            ] {
-                stage_painter.rect_filled(zone, CornerRadius::ZERO, shade);
-            }
+            // No red shading over the canvas (owner found it
+            // alarming): just a thin outline + small labels. The
+            // canvas background itself stays neutral near-black.
             stage_painter.rect_stroke(
                 safe,
                 CornerRadius::ZERO,
-                Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(245, 158, 11, 220)),
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(245, 158, 11, 140)),
                 StrokeKind::Inside,
             );
             stage_painter.text(
@@ -3090,7 +3078,7 @@ impl StudioLiteApp {
                 egui::Align2::CENTER_CENTER,
                 "Tertutup UI TikTok penonton\n(komentar / tombol / gift)",
                 FontId::proportional(11.0),
-                Color32::from_rgba_unmultiplied(254, 205, 211, 220),
+                Color32::from_rgba_unmultiplied(254, 205, 211, 140),
             );
         }
 

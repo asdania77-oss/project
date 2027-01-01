@@ -160,6 +160,9 @@ impl StudioLiteApp {
             AddSourceChoice::Activity => {
                 self.add_activity_overlay();
             }
+            AddSourceChoice::PackOverlay(show) => {
+                self.add_pack_overlay_solo(show);
+            }
             AddSourceChoice::Audio(kind) => {
                 self.add_audio_kind = kind;
                 self.add_audio_kind_locked = true;

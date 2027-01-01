@@ -23,6 +23,13 @@
     ? showParam.split(',').map(function (s) { return s.trim().toLowerCase(); })
     : ['alert', 'topgifter', 'goal', 'ticker', 'chat']; // top3 dipilih khusus (?show=top3 / Sources > Top 3)
   function enabled(name) { return show.indexOf(name) !== -1; }
+  /* Satu overlay saja (?show=top3 dsb): mode solo — isi mengisi penuh
+   * layer-nya dan skala mengikuti resize, bukan nempel kecil di pojok
+   * viewport full-canvas. */
+  if (show.length === 1) {
+    document.body.classList.add('solo');
+    document.body.dataset.show = show[0];
+  }
   ['alert', 'topgifter', 'top3', 'goal', 'ticker', 'chat', 'activity'].forEach(function (name) {
     if (!enabled(name)) {
       var el = document.getElementById(name);

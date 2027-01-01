@@ -374,3 +374,76 @@ html, body {
   .act-row.act-bump { animation: none; }
   .act-row { transition: none; }
 }
+
+/* ---------- mode solo: satu overlay mengisi penuh layer-nya ----------
+ * Dipakai saat layer ditambahkan per overlay (?show=top3/goal/alert/
+ * topgifter/chat/ticker/activity). Ukuran pakai vw/vh viewport layer
+ * itu sendiri, jadi isi selalu penuh dan ikut skala saat di-resize —
+ * tidak lagi kecil nempel di pojok kotak resize yang kegedean. */
+body.solo .panel { inset: 2.5vmin; width: auto; min-width: 0; }
+body.solo[data-show="goal"] #goal {
+  display: flex; flex-direction: column; justify-content: center;
+  padding: 5vh 6vw; border-radius: 6vh;
+}
+body.solo[data-show="goal"] #goal-label { font-size: 13vh; margin-bottom: 6vh; }
+body.solo[data-show="goal"] #goal-bar { height: 16vh; border-radius: 8vh; }
+body.solo[data-show="goal"] #goal-fill { border-radius: 8vh; }
+body.solo[data-show="goal"] #goal-text { font-size: 12vh; margin-top: 5vh; }
+
+body.solo[data-show="topgifter"] #topgifter { padding: 5vh 6vw; border-radius: 5vh; }
+body.solo[data-show="topgifter"] #topgifter h2 { font-size: 10vh; margin-bottom: 4vh; }
+body.solo[data-show="topgifter"] #topgifter-list { font-size: 9vh; padding-left: 12vw; }
+
+body.solo[data-show="top3"] #top3 {
+  inset: 0; display: flex; align-items: flex-end; justify-content: center;
+}
+body.solo[data-show="top3"] #top3-podium { width: 100%; gap: 1.5vw; padding: 0 2vw; }
+body.solo[data-show="top3"] .top3-card { flex: 1 1 0; width: auto; }
+body.solo[data-show="top3"] .top3-card.rank-1 { flex: 1.2 1 0; width: auto; }
+body.solo[data-show="top3"] .top3-avatar { width: 17vw; height: 17vw; }
+body.solo[data-show="top3"] .rank-1 .top3-avatar { width: 22vw; height: 22vw; border-width: .8vw; }
+body.solo[data-show="top3"] .top3-crown { width: 17vw; top: -9vw; }
+body.solo[data-show="top3"] .top3-initials { font-size: 7vw; }
+body.solo[data-show="top3"] .rank-1 .top3-initials { font-size: 9vw; }
+body.solo[data-show="top3"] .top3-medal { font-size: 4.5vw; margin-top: 1.2vw; }
+body.solo[data-show="top3"] .rank-1 .top3-medal { font-size: 5.5vw; }
+body.solo[data-show="top3"] .top3-name { font-size: 4.6vw; }
+body.solo[data-show="top3"] .rank-1 .top3-name { font-size: 5.6vw; }
+body.solo[data-show="top3"] .top3-coins { font-size: 4.4vw; }
+body.solo[data-show="top3"] .rank-1 .top3-coins { font-size: 5.4vw; }
+body.solo[data-show="top3"] .top3-stage { margin-top: 1.6vw; }
+body.solo[data-show="top3"] .stage-1 { height: 17vh; font-size: 11vh; }
+body.solo[data-show="top3"] .stage-2 { height: 12vh; font-size: 9vh; }
+body.solo[data-show="top3"] .stage-3 { height: 8.5vh; font-size: 8vh; }
+body.solo[data-show="top3"] .top3-empty {
+  align-self: center; margin: auto; font-size: 6vw; padding: 4vw 7vw; border-radius: 4vw;
+}
+
+body.solo[data-show="activity"] #activity {
+  inset: 1.5vmin; width: auto; max-width: none;
+  display: flex; flex-direction: column;
+}
+body.solo[data-show="activity"] #activity-title { font-size: 6.5vw; margin-bottom: 3vw; }
+body.solo[data-show="activity"] #activity-list { flex: 1; gap: 2.2vw; }
+body.solo[data-show="activity"] .act-row { font-size: 5.6vw; padding: 2.6vw 3.4vw; gap: 3vw; }
+body.solo[data-show="activity"] .act-avatar { width: 13vw; height: 13vw; }
+body.solo[data-show="activity"] .act-initials { font-size: 5.6vw; }
+body.solo[data-show="activity"] .act-empty { font-size: 5.4vw; padding: 3vw 4vw; }
+
+body.solo[data-show="chat"] #chat {
+  inset: auto 2vmin 2vmin 2vmin; width: auto; max-width: none; gap: 2.2vw;
+}
+body.solo[data-show="chat"] .chat-msg { font-size: 6vw; padding: 2.6vw 4vw; border-radius: 3.6vw; }
+
+body.solo[data-show="ticker"] #ticker { height: 100vh; border-top: none; }
+body.solo[data-show="ticker"] #ticker-track { font-size: 52vh; }
+body.solo[data-show="ticker"] .ticker-half { padding-right: 12vh; }
+
+body.solo[data-show="alert"] #alert-card { max-width: 94vw; padding: 6vmin 8vmin; }
+body.solo[data-show="alert"] #alert-img { width: 34vmin; height: 34vmin; }
+body.solo[data-show="alert"] #alert-card.big #alert-img { width: 42vmin; height: 42vmin; }
+body.solo[data-show="alert"] #alert-icon { font-size: 26vmin; }
+body.solo[data-show="alert"] #alert-card.big #alert-icon { font-size: 32vmin; }
+body.solo[data-show="alert"] #alert-name { font-size: 8vmin; }
+body.solo[data-show="alert"] #alert-text { font-size: 5.6vmin; }
+body.solo[data-show="alert"] #test-btn { bottom: 2vmin; }

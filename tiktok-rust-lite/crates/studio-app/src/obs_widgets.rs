@@ -50,6 +50,9 @@ pub enum AddSourceChoice {
     /// Aktivitas Live: rolling side list of every live event
     /// (chat/gift/follow/share/repost/join/like) via the DWDA pack.
     Activity,
+    /// One DWDA pack overlay per layer ("alert" | "topgifter" |
+    /// "chat" | "ticker"), sized to its own content.
+    PackOverlay(&'static str),
 }
 
 pub fn source_add_menu_label(choice: &AddSourceChoice) -> &'static str {
@@ -64,6 +67,11 @@ pub fn source_add_menu_label(choice: &AddSourceChoice) -> &'static str {
         AddSourceChoice::GiftGoal => "Target Gift",
         AddSourceChoice::TopGifters => "Top 3 Pemberi Hadiah",
         AddSourceChoice::Activity => "Aktivitas Live",
+        AddSourceChoice::PackOverlay("alert") => "Alert Gift/Follow/Share",
+        AddSourceChoice::PackOverlay("topgifter") => "Top Gifter",
+        AddSourceChoice::PackOverlay("chat") => "Chat Overlay",
+        AddSourceChoice::PackOverlay("ticker") => "Tulisan Berjalan",
+        AddSourceChoice::PackOverlay(_) => "Plugin Overlay",
     }
 }
 
@@ -100,6 +108,7 @@ pub fn source_add_menu_visible(
         AddSourceChoice::Audio(_) => true,
         AddSourceChoice::PluginOverlay(_) => true,
         AddSourceChoice::GiftGoal | AddSourceChoice::TopGifters | AddSourceChoice::Activity => true,
+        AddSourceChoice::PackOverlay(_) => true,
     }
 }
 
@@ -197,7 +206,8 @@ pub fn sources_add_popup_menu(
                         AddSourceChoice::PluginOverlay(_)
                         | AddSourceChoice::GiftGoal
                         | AddSourceChoice::TopGifters
-                        | AddSourceChoice::Activity => ObsIcon::for_layer(Browser),
+                        | AddSourceChoice::Activity
+                        | AddSourceChoice::PackOverlay(_) => ObsIcon::for_layer(Browser),
                     };
                     let label = source_add_menu_label(choice);
                     if !source_add_menu_matches(choice, section, &filter) {
@@ -316,6 +326,11 @@ pub fn sources_add_popup_menu(
                     || source_add_menu_matches(&AddSourceChoice::GiftGoal, section, &filter)
                     || source_add_menu_matches(&AddSourceChoice::TopGifters, section, &filter)
                     || source_add_menu_matches(&AddSourceChoice::Activity, section, &filter)
+                    || source_add_menu_matches(
+                        &AddSourceChoice::PackOverlay("alert"),
+                        section,
+                        &filter,
+                    )
                 {
                     ui.add_space(5.0);
                     ui.label(
@@ -341,6 +356,26 @@ pub fn sources_add_popup_menu(
                             AddSourceChoice::Activity,
                             "Aktivitas Live",
                             "Balok-balok 3D ngeroll kayak roda di samping: komen, gift, follow, share, repost, bergabung, tap-tap + avatar: klik langsung masuk scene",
+                        ),
+                        (
+                            AddSourceChoice::PackOverlay("alert"),
+                            "Alert Gift/Follow/Share",
+                            "Alert beranimasi tiap gift/follow/share masuk: klik langsung masuk scene, ukuran pas isinya",
+                        ),
+                        (
+                            AddSourceChoice::PackOverlay("topgifter"),
+                            "Top Gifter",
+                            "Papan pemberi hadiah teratas: klik langsung masuk scene, ukuran pas isinya",
+                        ),
+                        (
+                            AddSourceChoice::PackOverlay("chat"),
+                            "Chat Overlay",
+                            "Komentar penonton tampil di layar: klik langsung masuk scene, ukuran pas isinya",
+                        ),
+                        (
+                            AddSourceChoice::PackOverlay("ticker"),
+                            "Tulisan Berjalan",
+                            "Tulisan pengumuman berjalan di bawah: klik langsung masuk scene, ukuran pas isinya",
                         ),
                     ] {
                         if !source_add_menu_matches(&choice, section, &filter) {
