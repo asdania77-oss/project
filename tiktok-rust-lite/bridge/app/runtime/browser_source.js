@@ -78,6 +78,21 @@ function computeEffectiveBrowserCaptureSize({
   };
 }
 
+// Capture route for a browser visual. A regular web page with an
+// achromatic key does not key itself, so it must take the paint path
+// where the bridge keys the bitmap. The capture-key page (window/game/
+// monitor chroma) already keys in its WebGL canvas, exactly like the
+// media/image/camera keying pages, so it takes the native ls_browser
+// texture path: routing it through paint instead swapped a full-frame
+// PNG image source up to 30x/s (visible flicker in Program, double
+// keying) and flooded the shared serialize queue that scene sync /
+// Transition also waits on (layer seemingly never sent to Program).
+function browserCaptureRoute({ colorKeySpec = null, captureKey = false, nativeAvailable = false } = {}) {
+  if (!nativeAvailable) return 'paint';
+  if (colorKeySpec && !captureKey) return 'paint';
+  return 'native';
+}
+
 function shouldRescaleBrowserCapture(currentCapture, nextCapture) {
   if (!currentCapture || !nextCapture) return false;
   if (
@@ -427,6 +442,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
     const bfps = Math.max(5, Math.min(60, Math.round(Number(layer.cameraFps) || fps || 30)));
     const muted = Boolean(payload && payload.muted);
     const customCss = String((payload && payload.customCss) || '').trim();
+    const pageKeysItself = Boolean(payload?.captureKey);
 
     const frameDir = path.join(userDataDir, 'browser_frames');
     fs.mkdirSync(frameDir, { recursive: true });
@@ -498,7 +514,10 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
         cropTop: layer.cropTop,
         cropRight: layer.cropRight,
         cropBottom: layer.cropBottom,
-        autoFitBounds: Boolean(payload?.autoFitBounds),
+        // Capture-key texture must stay exactly source-sized: the entry
+        // geometry is authored against winW x winH, a downscaled/zoomed
+        // capture texture would misalign the keyed window in Program.
+        autoFitBounds: Boolean(payload?.autoFitBounds) || pageKeysItself,
       });
 
       const openWindow = (offscreen, winW = bw, winH = bh) => new BrowserWindow({
@@ -536,9 +555,10 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
       // Achromatic color key: the native capture texture never exposes
       // pixels to the bridge, so keying happens on the paint-path
       // bitmap before PNG encode (see flushFrame). Force that path.
-      const colorKeySpec = payload?.captureKey ? sceneVisual.layerChromaKeySpec(layer) : sceneVisual.layerColorKeySpec(layer);
-      if (!colorKeySpec && typeof electron?.webContents.captureServiceName === 'function' &&
-          fs.existsSync(captureDll) && fs.existsSync(plugin)) {
+      const colorKeySpec = pageKeysItself ? sceneVisual.layerChromaKeySpec(layer) : sceneVisual.layerColorKeySpec(layer);
+      const nativeAvailable = typeof electron?.webContents.captureServiceName === 'function' &&
+        fs.existsSync(captureDll) && fs.existsSync(plugin);
+      if (browserCaptureRoute({ colorKeySpec, captureKey: pageKeysItself, nativeAvailable }) === 'native') {
         win = openWindow(false, initialCapW, initialCapH);
         try {
           const token = electron.webContents.captureServiceName();
@@ -714,6 +734,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
         captureTimer: null,
         readyTimer: null,
         url: validUrl,
+        captureKey: pageKeysItself,
         colorKey: Boolean(colorKeySpec),
         colorKeySpec: colorKeySpec || null,
         logDebug, flushDebug, closeDebug() { closed = true; flushDebug(); },
@@ -836,7 +857,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
       };
 
       const startIdleChecker = () => {
-        if (!rec.native || rec.isCamera || rec.capturePaused || rec.idleTimer) return;
+        if (!rec.native || rec.isCamera || rec.captureKey || rec.capturePaused || rec.idleTimer) return;
         rec.idleTimer = setInterval(checkIdleCapture, BROWSER_IDLE_CHECK_INTERVAL_MS);
         if (typeof rec.idleTimer?.unref === 'function') {
           rec.idleTimer.unref();
@@ -878,7 +899,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
       };
 
       rec.syncDisplayScale = (nextLayer) => {
-        if (!rec.native || rec.isCamera || win.isDestroyed() || state.browserWindows.get(clientId) !== rec) {
+        if (!rec.native || rec.isCamera || rec.captureKey || win.isDestroyed() || state.browserWindows.get(clientId) !== rec) {
           return {
             width: rec.captureWidth,
             height: rec.captureHeight,
@@ -1247,11 +1268,11 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
           const bitmapHash = crypto
             .createHash('sha1')
             .update(bitmap)
-            .update(rec.colorKeySpec ? JSON.stringify(rec.colorKeySpec) : '')
+            .update(rec.colorKeySpec && !rec.captureKey ? JSON.stringify(rec.colorKeySpec) : '')
             .digest('hex');
           if (bitmapHash === rec.lastBitmapHash) return;
           let png;
-          if (rec.colorKeySpec && electron?.nativeImage?.createFromBitmap) {
+          if (rec.colorKeySpec && !rec.captureKey && electron?.nativeImage?.createFromBitmap) {
             // RGB-distance keying on the BGRA bitmap. Only this filter
             // case pays the per-pixel JS loop (paint path is already
             // capped at 30 fps and static frames dedupe above).
@@ -1321,6 +1342,14 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
         if (!spec || typeof spec !== 'object') return;
         rec.colorKeySpec = spec;
         rec.lastBitmapHash = '';
+        if (rec.captureKey && !win.isDestroyed()) {
+          // The capture-key page owns the keying; slider changes are
+          // uniforms there, not a second bitmap key in flushFrame.
+          win.webContents
+            .executeJavaScript(`window.__ttlSetColorKey && window.__ttlSetColorKey(${JSON.stringify(spec)})`)
+            .catch(() => {});
+          return;
+        }
         if (!rec.native && rec.readyToPaint && !win.isDestroyed() &&
             typeof win.webContents.capturePage === 'function') {
           win.webContents
@@ -2327,5 +2356,6 @@ createBrowserSourceRuntime.computeEffectiveBrowserCaptureSize = computeEffective
 createBrowserSourceRuntime.shouldRescaleBrowserCapture = shouldRescaleBrowserCapture;
 createBrowserSourceRuntime.isTransparentBrowserBounds = isTransparentBrowserBounds;
 createBrowserSourceRuntime.shouldPauseIdleBrowserCapture = shouldPauseIdleBrowserCapture;
+createBrowserSourceRuntime.browserCaptureRoute = browserCaptureRoute;
 
 module.exports = createBrowserSourceRuntime;

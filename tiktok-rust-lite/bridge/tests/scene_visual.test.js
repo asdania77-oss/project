@@ -21,6 +21,7 @@ const {
   matchDesktopCaptureSource,
   buildCaptureKeyHtml,
 } = require('../app/protocol/scene_visual.js');
+const { browserCaptureRoute } = require('../app/runtime/browser_source.js');
 // ipc_browser needs protobufjs (installed in the staged bridge runtime,
 // not in a bare checkout); the signature test skips without it.
 let buildSceneLayerSignature = null;
@@ -347,4 +348,18 @@ test('native capture chroma: any color spec, source match, capture page', () => 
   assert.match(html, /chromeMediaSource:"desktop"/);
   assert.match(html, /window:0x1a2b:0/);
   assert.match(html, /background:transparent/);
+});
+
+test('capture-key page takes native texture route, regular keyed page stays paint', () => {
+  const spec = { keyColorRgb: [0, 255, 0] };
+  // Window/game/monitor chroma: page keys itself in WebGL, so native
+  // ls_browser texture (no per-frame PNG source swap = no Program
+  // flicker, no serialize-queue flood delaying Transition sync).
+  assert.equal(browserCaptureRoute({ colorKeySpec: spec, captureKey: true, nativeAvailable: true }), 'native');
+  // Regular browser page does not key itself: bridge keys the bitmap.
+  assert.equal(browserCaptureRoute({ colorKeySpec: spec, captureKey: false, nativeAvailable: true }), 'paint');
+  assert.equal(browserCaptureRoute({ colorKeySpec: null, captureKey: false, nativeAvailable: true }), 'native');
+  assert.equal(browserCaptureRoute({ colorKeySpec: spec, captureKey: true, nativeAvailable: false }), 'paint');
+  const html = buildCaptureKeyHtml(layerChromaKeySpec({filters:[keyFilter(0,[0,255,0])]}), 'window:0x1a2b:0', 1280, 720, 30);
+  assert.match(html, /preserveDrawingBuffer: true/);
 });
