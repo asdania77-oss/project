@@ -1,11 +1,11 @@
 use super::*;
 
-/// Soundboard effects come from an installed DWDA plug-in pack
-/// (Extension Hub > Plugin DWDA, kind "soundboard": extension.json +
-/// sounds.json + audio files), never embedded in the app, so effects
-/// update by updating the plug-in alone. The app is only the host:
-/// dock UI, custom user sounds, gift triggers, playback to the default
-/// output device (captured live through Desktop Audio).
+/// Soundboard effects come from installed DWDA plug-in packs of ANY
+/// kind that declare the "sound" capability (sounds.json + audio
+/// files), never embedded in the app, so effects update by updating
+/// the plug-in alone. The app is only the host: dock UI, custom user
+/// sounds, gift triggers, declarative plug-in triggers, playback to
+/// the default output device (captured live through Desktop Audio).
 pub(in crate::app) const CUSTOM_EFFECT_PREFIX: &str = "custom:";
 
 #[derive(Debug, Clone)]
@@ -18,7 +18,9 @@ pub(in crate::app) struct PluginSound {
 fn load_plugin_sounds(userdata: &std::path::Path) -> Vec<PluginSound> {
     let mut out = Vec::new();
     for ext in studio_core::extensions::list_installed_extensions(userdata) {
-        if !ext.present || !ext.kind.eq_ignore_ascii_case("soundboard") {
+        if !ext.present
+            || !(ext.has_capability("sound") || ext.kind.eq_ignore_ascii_case("soundboard"))
+        {
             continue;
         }
         let dir = studio_core::extensions::extensions_dir(userdata).join(&ext.id);
@@ -691,10 +693,11 @@ impl StudioLiteApp {
         if seen_changed {
             self.save_profile();
         }
-        if self.profile.soundboard_gift_triggers.is_empty() {
-            return;
-        }
         let volume = self.profile.soundboard_volume.clamp(0.0, 1.0);
+        // Declarative triggers declared by any installed plug-in
+        // (manifest "triggers"): fire on gift/chat/follow/share/join/
+        // like/subscribe events, no app update needed for new plug-ins.
+        fire_plugin_triggers(items, volume, &userdata_dir(&self.project_root));
         for item in items {
             if item.kind != LiveFeedKind::Gift {
                 continue;
@@ -717,6 +720,92 @@ impl StudioLiteApp {
                     &userdata_dir(&self.project_root),
                     &self.profile.soundboard_effect_overrides,
                 );
+            }
+        }
+    }
+}
+
+/// Live-feed kind -> declarative trigger event name.
+fn trigger_event_name(kind: LiveFeedKind) -> Option<&'static str> {
+    match kind {
+        LiveFeedKind::Gift => Some("gift"),
+        LiveFeedKind::Chat | LiveFeedKind::HostChat => Some("chat"),
+        LiveFeedKind::Follow => Some("follow"),
+        LiveFeedKind::Share => Some("share"),
+        LiveFeedKind::Join => Some("join"),
+        LiveFeedKind::Like => Some("like"),
+        LiveFeedKind::Subscribe => Some("subscribe"),
+        LiveFeedKind::System => None,
+    }
+}
+
+fn plugin_trigger_matches(
+    trigger: &studio_core::extensions::PluginTrigger,
+    item: &crate::obs_model::LiveFeedItem,
+) -> bool {
+    let Some(event) = trigger_event_name(item.kind) else {
+        return false;
+    };
+    if trigger.event != "*" && trigger.event != event {
+        return false;
+    }
+    if event == "gift" {
+        if item.diamonds < trigger.min_coins {
+            return false;
+        }
+        let needle = trigger.gift.trim().to_ascii_lowercase();
+        if !needle.is_empty() && !item.gift_name.to_ascii_lowercase().contains(&needle) {
+            return false;
+        }
+    }
+    true
+}
+
+fn fire_plugin_triggers(
+    items: &[crate::obs_model::LiveFeedItem],
+    volume: f32,
+    userdata: &std::path::Path,
+) {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static LAST: Mutex<Option<HashMap<String, std::time::Instant>>> = Mutex::new(None);
+    let exts: Vec<_> = studio_core::extensions::list_installed_extensions(userdata)
+        .into_iter()
+        .filter(|e| e.present && !e.triggers.is_empty())
+        .collect();
+    if exts.is_empty() {
+        return;
+    }
+    for item in items {
+        for ext in &exts {
+            for (i, trigger) in ext.triggers.iter().enumerate() {
+                if trigger.sound.is_empty() || !plugin_trigger_matches(trigger, item) {
+                    continue;
+                }
+                let key = format!("{}#{i}", ext.id);
+                {
+                    let mut guard = LAST.lock().unwrap_or_else(|e| e.into_inner());
+                    let map = guard.get_or_insert_with(HashMap::new);
+                    if map
+                        .get(&key)
+                        .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1500))
+                    {
+                        continue;
+                    }
+                    map.insert(key, std::time::Instant::now());
+                }
+                // Sound = effect id from sounds.json, or a relative
+                // audio file inside the plug-in pack.
+                if trigger.sound.contains('/') || trigger.sound.contains('.') {
+                    let path = studio_core::extensions::extensions_dir(userdata)
+                        .join(&ext.id)
+                        .join(&trigger.sound);
+                    if path.is_file() {
+                        play_soundboard_file(&path.to_string_lossy(), volume);
+                        continue;
+                    }
+                }
+                play_soundboard_effect(&trigger.sound, volume, userdata, &[]);
             }
         }
     }
@@ -746,6 +835,47 @@ mod tests {
         assert_eq!(sounds.len(), 1);
         assert_eq!(sounds[0].id, "tepuk");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plugin_trigger_matching_any_event() {
+        let item = |kind: LiveFeedKind, gift: &str, diamonds: u64| {
+            crate::obs_model::LiveFeedItem {
+                id: String::new(),
+                kind,
+                user_id: String::new(),
+                username: String::new(),
+                display_id: String::new(),
+                text: String::new(),
+                gift_id: String::new(),
+                gift_name: gift.into(),
+                group_id: String::new(),
+                count: 1,
+                diamonds,
+                repeat_end: false,
+                avatar_url: String::new(),
+                avatar_fallback_urls: Vec::new(),
+                is_follower: false,
+                badge_level: 0,
+                fan_tier: String::new(),
+            }
+        };
+        let gift = studio_core::extensions::PluginTrigger {
+            event: "gift".into(),
+            gift: "rose".into(),
+            min_coins: 1,
+            sound: "ding".into(),
+        };
+        assert!(plugin_trigger_matches(&gift, &item(LiveFeedKind::Gift, "Rose", 1)));
+        assert!(!plugin_trigger_matches(&gift, &item(LiveFeedKind::Chat, "", 0)));
+        let follow = studio_core::extensions::PluginTrigger {
+            event: "follow".into(),
+            gift: String::new(),
+            min_coins: 0,
+            sound: "pop.wav".into(),
+        };
+        assert!(plugin_trigger_matches(&follow, &item(LiveFeedKind::Follow, "", 0)));
+        assert!(!plugin_trigger_matches(&follow, &item(LiveFeedKind::Share, "", 0)));
     }
 
     #[test]

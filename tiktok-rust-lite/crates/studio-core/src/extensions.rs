@@ -26,16 +26,29 @@
 //! `{"id":"my-pack","name":"My Pack","version":"1.0","description":"...","kind":"overlay"}`
 //! Without one, the id/name are derived from the file or URL name.
 //!
-//! Overlay plug-ins are extensions with `"kind":"overlay"` plus three
-//! optional manifest fields: `"entry"` (relative `.html` path inside the
-//! pack, defaulting to `index.html` when present), `"width"` and
-//! `"height"` (preferred layer size in pixels). Packs without them keep
-//! installing exactly as before; an overlay pack with a usable entry is
-//! offered in the Sources menu and served to its Browser layer by the
-//! app's local overlay endpoint. The Extension Hub also shows a curated
-//! "Plugin Overlay" catalog: one click downloads the plug-in zip inside
-//! the app and installs it through this same checked path (plug-ins never
-//! ship their own installer).
+//! Universal plug-in host (v1.6.19): the app recognises ANY DWDA plug-in
+//! kind, including kinds invented after this build shipped, so a new
+//! plug-in never needs an app update. Behaviour is declarative, driven
+//! by the manifest, not by a hard-coded kind list:
+//! `{"kind":"<anything>","capabilities":["overlay","panel","sound",
+//! "trigger:gift","trigger:chat",...],"entry":"index.html",
+//! "panel":"panel.html","sounds":"sounds.json","width":720,"height":1280,
+//! "triggers":[{"event":"gift","gift":"Rose","min_coins":1,"sound":"ding"}]}`
+//! - `overlay`: `entry` page is offered in Sources and served to its
+//!   Browser layer by the local plug-in endpoint (live events over SSE).
+//! - `panel`: `panel` page (default: `entry`) opens as the plug-in's own
+//!   HTML panel from the Plugins dock, same event stream + bridge.
+//! - `sound`: `sounds.json` effects join the Soundboard dock.
+//! - `trigger:<event>`: declarative `triggers` fire on live events
+//!   (gift/chat/follow/share/join/like/subscribe/repost) and play the
+//!   named sound effect from the same pack.
+//! Unknown kinds/capabilities are kept, shown in the hub/dock, and any
+//! declared capability above still works. Old packs keep working:
+//! capabilities are inferred from kind + files when not declared
+//! (overlay pack -> overlay+panel, soundboard -> sound+trigger:gift,
+//! any pack with an entry page -> overlay+panel). The Extension Hub
+//! catalog accepts every kind the same way; plug-ins never ship their
+//! own installer and native code stays rejected.
 
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
@@ -71,6 +84,17 @@ pub struct InstalledExtension {
     /// Overlay plug-ins: preferred layer height in pixels (0 = unset).
     #[serde(default)]
     pub height: u32,
+    /// Declarative capabilities (declared or inferred at install):
+    /// "overlay", "panel", "sound", "trigger:gift", ... Unknown values
+    /// are preserved so future plug-ins show up without an app update.
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    /// Generic HTML panel page (relative .html), empty when none.
+    #[serde(default)]
+    pub panel: String,
+    /// Declarative live-event triggers declared by the manifest.
+    #[serde(default)]
+    pub triggers: Vec<PluginTrigger>,
     /// `file:<file name>` or the exact HTTPS URL the user pasted.
     pub source: String,
     pub installed_unix: u64,
@@ -83,6 +107,43 @@ pub struct InstalledExtension {
     /// outside the app.
     #[serde(skip)]
     pub present: bool,
+}
+
+/// One declarative trigger from a plug-in manifest: when a live event
+/// matches, the host plays `sound` (an effect id from the pack's
+/// sounds.json, or a relative audio file inside the pack).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginTrigger {
+    /// gift | chat | follow | share | join | like | subscribe | repost | *
+    pub event: String,
+    /// Gift name filter (empty = any gift).
+    #[serde(default)]
+    pub gift: String,
+    #[serde(default)]
+    pub min_coins: u64,
+    /// Sound effect id / relative audio file to play (empty = none).
+    #[serde(default)]
+    pub sound: String,
+}
+
+impl InstalledExtension {
+    pub fn has_capability(&self, cap: &str) -> bool {
+        self.capabilities
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(cap))
+    }
+    /// Usable as a scene source layer (any kind with an entry page).
+    pub fn is_source_plugin(&self) -> bool {
+        self.present && !self.entry.is_empty() && self.has_capability("overlay")
+    }
+    /// Has a generic HTML panel (explicit panel or the entry page).
+    pub fn panel_page(&self) -> &str {
+        if !self.panel.is_empty() {
+            &self.panel
+        } else {
+            &self.entry
+        }
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -132,7 +193,30 @@ fn now_unix() -> u64 {
 pub fn list_installed_extensions(userdata: &Path) -> Vec<InstalledExtension> {
     let mut registry = load_registry(userdata);
     for ext in &mut registry.extensions {
-        ext.present = extensions_dir(userdata).join(&ext.id).is_dir();
+        let dir = extensions_dir(userdata).join(&ext.id);
+        ext.present = dir.is_dir();
+        // Registry entries written before the universal host have no
+        // capabilities: infer them from kind + shipped files so old
+        // installs are recognised exactly like new ones.
+        if ext.capabilities.is_empty() && ext.present {
+            let mut caps: Vec<String> = Vec::new();
+            if !ext.entry.is_empty() || dir.join("index.html").is_file() {
+                if ext.entry.is_empty() {
+                    ext.entry = "index.html".to_string();
+                }
+                caps.push("overlay".into());
+                caps.push("panel".into());
+            }
+            if dir.join("sounds.json").is_file()
+                || ext.kind.eq_ignore_ascii_case("soundboard")
+            {
+                caps.push("sound".into());
+                caps.push("trigger:gift".into());
+            }
+            caps.sort();
+            caps.dedup();
+            ext.capabilities = caps;
+        }
     }
     registry.extensions
 }
@@ -181,6 +265,14 @@ struct PackManifest {
     /// Overlay plug-ins: preferred layer height in pixels.
     #[serde(default)]
     height: u32,
+    #[serde(default)]
+    capabilities: Vec<String>,
+    #[serde(default)]
+    panel: String,
+    #[serde(default)]
+    sounds: String,
+    #[serde(default)]
+    triggers: Vec<PluginTrigger>,
 }
 
 /// Default overlay layer size when a plug-in manifest omits width/height.
@@ -225,20 +317,52 @@ pub fn validate_overlay_entry(raw: &str) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
-/// Resolves the overlay fields recorded for an installed pack. Only
-/// `kind:"overlay"` packs get an entry: the manifest entry when given
-/// (validated and required to exist in the pack), otherwise `index.html`
-/// when the pack ships one, otherwise none (a plain asset pack, exactly
-/// as before this feature). Width/height default and clamp to sane layer
-/// sizes. A manifest that names a missing/unsafe entry is rejected so a
-/// broken plug-in never half-installs.
-fn resolve_overlay_fields(
-    manifest: &PackManifest,
-    root: &Path,
-) -> Result<(String, u32, u32), String> {
-    if !manifest.kind.trim().eq_ignore_ascii_case("overlay") {
-        return Ok((String::new(), 0, 0));
+/// Normalises one capability/kind token: lowercase `[a-z0-9:_-]{1,48}`.
+pub fn sanitize_capability(raw: &str) -> Option<String> {
+    let cap = raw.trim().to_ascii_lowercase();
+    if cap.is_empty()
+        || cap.len() > 48
+        || !cap
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_'))
+    {
+        None
+    } else {
+        Some(cap)
     }
+}
+
+const TRIGGER_EVENTS: &[&str] = &[
+    "gift", "chat", "follow", "share", "join", "like", "subscribe", "repost", "*",
+];
+
+struct PluginFields {
+    entry: String,
+    width: u32,
+    height: u32,
+    capabilities: Vec<String>,
+    panel: String,
+    triggers: Vec<PluginTrigger>,
+}
+
+/// Resolves the declarative plug-in fields recorded for an installed
+/// pack, for ANY kind. A declared entry/panel/sounds file must exist
+/// and be a safe relative path (a broken plug-in never half-installs);
+/// capabilities are declared or inferred from kind + files so old
+/// overlay/soundboard packs and future kinds all just work.
+fn resolve_plugin_fields(manifest: &PackManifest, root: &Path) -> Result<PluginFields, String> {
+    let kind = manifest.kind.trim().to_ascii_lowercase();
+    let mut caps: Vec<String> = manifest
+        .capabilities
+        .iter()
+        .filter_map(|c| sanitize_capability(c))
+        .collect();
+    let mut add_cap = |caps: &mut Vec<String>, cap: &str| {
+        if !caps.iter().any(|c| c == cap) {
+            caps.push(cap.to_string());
+        }
+    };
+    // Entry page: declared (validated + must exist) or index.html.
     let entry = if manifest.entry.trim().is_empty() {
         if root.join("index.html").is_file() {
             "index.html".to_string()
@@ -248,26 +372,101 @@ fn resolve_overlay_fields(
     } else {
         let entry = validate_overlay_entry(&manifest.entry)?;
         if !root.join(&entry).is_file() {
-            return Err(format!(
-                "Overlay plug-in entry '{entry}' is missing from the pack."
-            ));
+            return Err(format!("Plugin entry '{entry}' is missing from the pack."));
         }
         entry
     };
-    if entry.is_empty() {
-        return Ok((String::new(), 0, 0));
+    // Panel page: declared (validated + must exist) or none.
+    let panel = if manifest.panel.trim().is_empty() {
+        String::new()
+    } else {
+        let panel = validate_overlay_entry(&manifest.panel)?;
+        if !root.join(&panel).is_file() {
+            return Err(format!("Plugin panel '{panel}' is missing from the pack."));
+        }
+        panel
+    };
+    // Sounds manifest: declared name or the conventional sounds.json.
+    let sounds_name = if manifest.sounds.trim().is_empty() {
+        "sounds.json".to_string()
+    } else {
+        manifest.sounds.trim().replace('\\', "/")
+    };
+    let has_sounds = !sounds_name.contains("..")
+        && !sounds_name.starts_with('/')
+        && root.join(&sounds_name).is_file();
+    if !manifest.sounds.trim().is_empty() && !has_sounds {
+        return Err(format!(
+            "Plugin sounds file '{sounds_name}' is missing from the pack."
+        ));
     }
-    let width = if manifest.width == 0 {
-        DEFAULT_OVERLAY_WIDTH
+    // Inference for packs that declare no capabilities (old packs and
+    // simple future ones): behaviour follows the files they ship.
+    if !entry.is_empty() {
+        add_cap(&mut caps, "overlay");
+        add_cap(&mut caps, "panel");
+    }
+    if !panel.is_empty() {
+        add_cap(&mut caps, "panel");
+    }
+    if has_sounds {
+        add_cap(&mut caps, "sound");
+    }
+    if kind == "soundboard" {
+        add_cap(&mut caps, "sound");
+        add_cap(&mut caps, "trigger:gift");
+    }
+    if kind == "overlay" && entry.is_empty() {
+        // Old overlay asset pack without a page: installs as before,
+        // just no source/panel capability.
+        caps.retain(|c| c != "overlay" && c != "panel");
+    }
+    // Triggers: whitelist events, cap count, sound must be a plain
+    // effect id or a safe relative audio file inside the pack.
+    let mut triggers: Vec<PluginTrigger> = Vec::new();
+    for t in manifest.triggers.iter().take(64) {
+        let event = t.event.trim().to_ascii_lowercase();
+        if !TRIGGER_EVENTS.contains(&event.as_str()) {
+            continue;
+        }
+        let sound = t.sound.trim().replace('\\', "/");
+        if sound.contains("..") || sound.starts_with('/') || sound.contains(':') {
+            continue;
+        }
+        add_cap(&mut caps, &format!("trigger:{event}"));
+        triggers.push(PluginTrigger {
+            event,
+            gift: t.gift.trim().chars().take(64).collect(),
+            min_coins: t.min_coins,
+            sound,
+        });
+    }
+    caps.sort();
+    caps.dedup();
+    let (width, height) = if entry.is_empty() {
+        (0, 0)
     } else {
-        manifest.width.clamp(16, 3840)
+        (
+            if manifest.width == 0 {
+                DEFAULT_OVERLAY_WIDTH
+            } else {
+                manifest.width.clamp(16, 3840)
+            },
+            if manifest.height == 0 {
+                DEFAULT_OVERLAY_HEIGHT
+            } else {
+                manifest.height.clamp(16, 3840)
+            },
+        )
     };
-    let height = if manifest.height == 0 {
-        DEFAULT_OVERLAY_HEIGHT
-    } else {
-        manifest.height.clamp(16, 3840)
-    };
-    Ok((entry, width, height))
+    Ok(PluginFields {
+        entry,
+        width,
+        height,
+        capabilities: caps,
+        panel,
+        triggers,
+    })
 }
 
 fn check_no_blocked_files(files: &[PathBuf], root: &Path) -> Result<(), String> {
@@ -344,7 +543,7 @@ fn install_zip_bytes(
         } else {
             manifest.name.trim().to_string()
         };
-        let (entry, width, height) = resolve_overlay_fields(&manifest, &root)?;
+        let fields = resolve_plugin_fields(&manifest, &root)?;
         let total_bytes: u64 = extracted
             .iter()
             .filter_map(|f| std::fs::metadata(f).ok())
@@ -358,9 +557,12 @@ fn install_zip_bytes(
             version: manifest.version.trim().to_string(),
             description: manifest.description.trim().to_string(),
             kind: manifest.kind.trim().to_string(),
-            entry,
-            width,
-            height,
+            entry: fields.entry,
+            width: fields.width,
+            height: fields.height,
+            capabilities: fields.capabilities,
+            panel: fields.panel,
+            triggers: fields.triggers,
             source: source.to_string(),
             installed_unix: now_unix(),
             file_count: extracted.len(),
@@ -505,7 +707,7 @@ pub const PLUGIN_CATALOG_URL: &str =
 const MAX_CATALOG_BYTES: usize = 1024 * 1024;
 const MAX_CATALOG_PLUGINS: usize = 200;
 
-/// One downloadable overlay plug-in from the catalog.
+/// One downloadable plug-in from the catalog (any kind).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogPlugin {
     pub id: String,
@@ -528,6 +730,12 @@ pub struct CatalogPlugin {
     pub width: u32,
     #[serde(default)]
     pub height: u32,
+    /// Declarative capabilities from the catalog (any values; shown in
+    /// the hub and matched against the installed pack when present).
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+    #[serde(default)]
+    pub panel: String,
 }
 
 fn catalog_str(obj: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> String {
@@ -605,18 +813,29 @@ pub fn parse_plugin_catalog(bytes: &[u8]) -> Result<Vec<CatalogPlugin>, String> 
             version: catalog_str(obj, &["version"]),
             description: catalog_str(obj, &["description", "desc", "summary"]),
             kind: {
+                // Any kind is accepted, including future ones; a
+                // missing kind defaults to the generic "plugin".
                 let kind = catalog_str(obj, &["kind", "type"]);
-                if kind.is_empty() {
-                    "overlay".to_string()
-                } else {
-                    kind
-                }
+                sanitize_capability(&kind).unwrap_or_else(|| "plugin".to_string())
             },
             download_url,
             sha256,
             entry: catalog_str(obj, &["entry"]),
             width: catalog_u32(obj, "width"),
             height: catalog_u32(obj, "height"),
+            capabilities: obj
+                .get("capabilities")
+                .and_then(|v| v.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|v| v.as_str())
+                        .filter_map(sanitize_capability)
+                        .take(32)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            panel: catalog_str(obj, &["panel"]),
         });
     }
     Ok(plugins)
@@ -648,9 +867,10 @@ pub fn fetch_plugin_catalog(cancel: &AtomicBool) -> Result<Vec<CatalogPlugin>, S
 
 /// Downloads one catalog plug-in zip inside the app, verifies its
 /// SHA-256 when the catalog provides one, and installs it through the
-/// same checked extension path as a manual install. The installed pack
-/// must be the overlay plug-in the catalog promised (same id, usable
-/// entry); anything else is removed again and reported.
+/// same checked extension path as a manual install. Any kind is
+/// accepted; the installed pack must match the catalog promise (same
+/// id/kind, advertised capabilities present), anything else is
+/// removed again and reported.
 pub fn install_catalog_plugin(
     userdata: &Path,
     plugin: &CatalogPlugin,
@@ -682,15 +902,25 @@ pub fn install_catalog_plugin(
         }
     }
     let installed = install_zip_bytes(userdata, &bytes, &url, &plugin.id)?;
-    let kind_ok = if plugin.kind.eq_ignore_ascii_case("soundboard") {
-        installed.kind.eq_ignore_ascii_case("soundboard")
-            && extensions_dir(userdata)
-                .join(&installed.id)
-                .join("sounds.json")
-                .is_file()
-    } else {
-        installed.kind.eq_ignore_ascii_case("overlay") && !installed.entry.is_empty()
-    };
+    // Universal host: any catalog kind installs. The pack must be the
+    // plug-in the catalog promised (same id; same kind when the pack
+    // declares one) and must actually provide the capabilities the
+    // catalog advertised (overlay needs an entry, sound needs effects,
+    // panel needs a page). Unknown kinds/capabilities pass through.
+    let kind_ok = (installed.kind.trim().is_empty()
+        || plugin.kind.eq_ignore_ascii_case("plugin")
+        || installed.kind.eq_ignore_ascii_case(&plugin.kind))
+        && plugin.capabilities.iter().all(|cap| {
+            match cap.as_str() {
+                "overlay" => !installed.entry.is_empty(),
+                "panel" => !installed.panel_page().is_empty(),
+                "sound" => extensions_dir(userdata)
+                    .join(&installed.id)
+                    .join("sounds.json")
+                    .is_file(),
+                _ => true,
+            }
+        });
     if installed.id != plugin.id || !kind_ok {
         let _ = remove_extension(userdata, &installed.id);
         return Err(format!(
@@ -941,6 +1171,70 @@ mod tests {
     }
 
     #[test]
+    fn universal_plugin_any_kind_capabilities_panel_triggers() {
+        let userdata = temp_userdata("universal");
+        // A kind this build has never heard of, using every capability.
+        let zip = crate::zip_extract::write_zip_entries(&[
+            (
+                "extension.json".into(),
+                br#"{"id":"dwda-game","name":"DWDA Game","version":"2.0","kind":"minigame","capabilities":["overlay","panel","sound","trigger:chat","hologram"],"entry":"game.html","panel":"panel.html","width":540,"height":960,"triggers":[{"event":"gift","gift":"Rose","min_coins":1,"sound":"ding"},{"event":"chat","sound":"pop.wav"},{"event":"bogus","sound":"x"}]}"#
+                    .to_vec(),
+            ),
+            ("game.html".into(), b"<html>game</html>".to_vec()),
+            ("panel.html".into(), b"<html>panel</html>".to_vec()),
+            ("sounds.json".into(), br#"{"sounds":[{"id":"ding","label":"Ding","file":"ding.wav"}]}"#.to_vec()),
+            ("ding.wav".into(), vec![1, 2]),
+            ("pop.wav".into(), vec![3, 4]),
+        ])
+        .unwrap();
+        let zip_path = userdata.join("game.zip");
+        std::fs::write(&zip_path, &zip).unwrap();
+        let installed = install_extension_from_file(&userdata, &zip_path).unwrap();
+        assert_eq!(installed.kind, "minigame");
+        assert!(installed.is_source_plugin());
+        assert_eq!(installed.panel_page(), "panel.html");
+        assert!(installed.has_capability("sound"));
+        assert!(installed.has_capability("hologram")); // future cap kept
+        assert_eq!(installed.triggers.len(), 2); // bogus event dropped
+        assert_eq!(installed.triggers[0].gift, "Rose");
+        // Catalog accepts the unknown kind + capabilities verbatim.
+        let plugins = parse_plugin_catalog(
+            br#"[{"id":"dwda-game","name":"DWDA Game","kind":"minigame","capabilities":["overlay","panel","sound","trigger:chat"],"url":"https://example.com/game.zip"}]"#,
+        )
+        .unwrap();
+        assert_eq!(plugins[0].kind, "minigame");
+        assert_eq!(plugins[0].capabilities.len(), 4);
+        // Old soundboard pack: capabilities inferred, no manifest caps.
+        let zip = crate::zip_extract::write_zip_entries(&[
+            (
+                "extension.json".into(),
+                br#"{"id":"sb","name":"SB","kind":"soundboard"}"#.to_vec(),
+            ),
+            ("sounds.json".into(), br#"{"sounds":[]}"#.to_vec()),
+        ])
+        .unwrap();
+        let zip_path = userdata.join("sb.zip");
+        std::fs::write(&zip_path, &zip).unwrap();
+        let installed = install_extension_from_file(&userdata, &zip_path).unwrap();
+        assert!(installed.has_capability("sound"));
+        assert!(installed.has_capability("trigger:gift"));
+        assert!(!installed.is_source_plugin());
+        // Declared panel that is missing rejects the whole pack.
+        let zip = crate::zip_extract::write_zip_entries(&[
+            (
+                "extension.json".into(),
+                br#"{"id":"bad-panel","name":"Bad","kind":"widget","panel":"nope.html"}"#.to_vec(),
+            ),
+            ("index.html".into(), b"<html></html>".to_vec()),
+        ])
+        .unwrap();
+        let zip_path = userdata.join("bad.zip");
+        std::fs::write(&zip_path, &zip).unwrap();
+        assert!(install_extension_from_file(&userdata, &zip_path).is_err());
+        let _ = std::fs::remove_dir_all(&userdata);
+    }
+
+    #[test]
     fn sha256_matches_known_vectors() {
         assert_eq!(
             sha256_hex(b""),
@@ -980,7 +1274,7 @@ mod tests {
         .unwrap();
         assert_eq!(plugins.len(), 1);
         assert_eq!(plugins[0].name, "Chat Box");
-        assert_eq!(plugins[0].kind, "overlay");
+        assert_eq!(plugins[0].kind, "plugin");
         assert!(plugins[0].sha256.is_none());
         assert!(parse_plugin_catalog(b"not json").is_err());
         assert!(parse_plugin_catalog(br#"{"nope":1}"#).is_err());

@@ -2135,7 +2135,7 @@ impl StudioLiteApp {
                         Ok(name) => {
                             self.hub.user_message = format!(
                                 "Terpasang '{name}'. Plugin overlay bisa ditambah lewat \
-                                 menu Sources > PLUGIN OVERLAY."
+                                 menu Sources > PLUGIN DWDA."
                             );
                             self.hub.url_input.clear();
                         }

@@ -77,15 +77,14 @@ fn frame_url(style_id: &str) -> String {
 }
 
 impl StudioLiteApp {
-    /// Installed overlay plug-ins for the Sources menu (from the Extension
-    /// Hub registry snapshot; refreshed on install/remove/hub open).
+    /// Installed source plug-ins for the Sources menu: ANY kind whose
+    /// manifest declares the overlay capability (or ships an entry
+    /// page), so future plug-in kinds appear without an app update.
     pub(super) fn overlay_plugin_choices(&self) -> Vec<OverlayPluginChoice> {
         self.hub
             .user_exts
             .iter()
-            .filter(|ext| {
-                ext.present && ext.kind.eq_ignore_ascii_case("overlay") && !ext.entry.is_empty()
-            })
+            .filter(|ext| ext.is_source_plugin())
             .map(|ext| OverlayPluginChoice {
                 id: ext.id.clone(),
                 name: ext.name.clone(),
@@ -96,7 +95,7 @@ impl StudioLiteApp {
             .collect()
     }
 
-    /// One click in Sources > PLUGIN OVERLAY: the plug-in lands in the
+    /// One click in Sources > PLUGIN DWDA: the plug-in lands in the
     /// active scene right away as a normal Browser layer (manifest size,
     /// centered, drag/resize on canvas, saved with the profile).
     pub(super) fn add_overlay_plugin_layer(&mut self, plugin: &OverlayPluginChoice) {
@@ -128,7 +127,7 @@ impl StudioLiteApp {
         }
     }
 
-    /// Sources > PLUGIN OVERLAY > Target Gift. The gift goal is this
+    /// Sources > PLUGIN DWDA > Target Gift. The gift goal is this
     /// app's own feature (counted locally from gift events; target +
     /// collected persist in the profile) — not an official TikTok
     /// widget. With the DWDA overlay pack installed it lands as the
@@ -216,7 +215,7 @@ impl StudioLiteApp {
         }
     }
 
-    /// Sources > PLUGIN OVERLAY > Top 3 Pemberi Hadiah. With the DWDA
+    /// Sources > PLUGIN DWDA > Top 3 Pemberi Hadiah. With the DWDA
     /// overlay pack installed it lands as the pack's crowned podium
     /// (`?show=top3`: rank 1 center/top with an animated gold crown
     /// over the gifter's real avatar, ranks 2-3 smaller beside/below,
@@ -289,7 +288,7 @@ impl StudioLiteApp {
         }
     }
 
-    /// Sources > PLUGIN OVERLAY > Aktivitas Live. 3D rolling wheel of
+    /// Sources > PLUGIN DWDA > Aktivitas Live. 3D rolling wheel of
     /// every live event (chat, gift, follow, share, repost, join,
     /// like/tap-tap, subscribe) with the actor's real avatar, via the
     /// DWDA overlay pack (`?show=activity`). Lands small at the right
@@ -359,14 +358,14 @@ impl StudioLiteApp {
             None => {
                 self.add_gift_overlay_source(
                     "Aktivitas Live",
-                    "Aktivitas Live\nPasang DWDA Overlay Pack dulu di Extension Hub, lalu tambahkan lagi dari Sources > PLUGIN OVERLAY.".to_string(),
+                    "Aktivitas Live\nPasang DWDA Overlay Pack dulu di Extension Hub, lalu tambahkan lagi dari Sources > PLUGIN DWDA.".to_string(),
                     130.0,
                 );
             }
         }
     }
 
-    /// Sources > PLUGIN OVERLAY > Alert / Top Gifter / Chat Overlay /
+    /// Sources > PLUGIN DWDA > Alert / Top Gifter / Chat Overlay /
     /// Tulisan Berjalan: one DWDA pack overlay per layer (`?show=...`),
     /// sized to its own content (the pack fills the layer in solo mode
     /// and scales with resize) instead of one full-canvas layer whose
@@ -402,7 +401,7 @@ impl StudioLiteApp {
         let Some(pack) = pack else {
             self.add_gift_overlay_source(
                 name,
-                format!("{name}\nPasang DWDA Overlay Pack dulu di Extension Hub, lalu tambahkan lagi dari Sources > PLUGIN OVERLAY."),
+                format!("{name}\nPasang DWDA Overlay Pack dulu di Extension Hub, lalu tambahkan lagi dari Sources > PLUGIN DWDA."),
                 130.0,
             );
             return;
@@ -804,10 +803,13 @@ impl StudioLiteApp {
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new(
-                        "Plugin buatan DWDA. Plugin baru cukup klik Refresh / Scan — \
-                         langsung tampil di sini, tanpa update aplikasi. Klik \
-                         Download / Pasang, aplikasi yang mengunduh dan memasangnya. \
-                         Sesudah terpasang, tambahkan lewat menu Sources > PLUGIN OVERLAY.",
+                        "Plugin buatan DWDA, jenis apa pun (overlay, soundboard, \
+                         panel, game, dan jenis baru nanti). Plugin baru cukup klik \
+                         Refresh / Scan — langsung tampil dan langsung dikenali, \
+                         tanpa update aplikasi. Klik Download / Pasang, aplikasi \
+                         yang mengunduh dan memasangnya. Sesudah terpasang: overlay \
+                         lewat menu Sources > PLUGIN DWDA, panel & jenis lain lewat \
+                         tab Plugins, efek suara lewat tab Soundboard.",
                     )
                     .size(12.0)
                     .color(TEXT_SECONDARY),
@@ -894,6 +896,16 @@ impl StudioLiteApp {
                     if !plugin.description.is_empty() {
                         ui.small(&plugin.description);
                     }
+                    {
+                        let mut meta = format!("Jenis: {}", plugin.kind);
+                        if !plugin.capabilities.is_empty() {
+                            meta.push_str(&format!(
+                                " · Kemampuan: {}",
+                                plugin.capabilities.join(", ")
+                            ));
+                        }
+                        ui.small(meta);
+                    }
                     ui.add_space(3.0);
                     let busy_here = self.hub.catalog_busy.as_deref() == Some(plugin.id.as_str());
                     if busy_here {
@@ -977,7 +989,7 @@ impl StudioLiteApp {
                     );
                     ui.label(
                         RichText::new(
-                            "Klik Theme buat ganti warna aksen overlay itu.                              Overlay yang belum dipasang di scene: tambahkan dulu                              lewat Sources > PLUGIN OVERLAY.",
+                            "Klik Theme buat ganti warna aksen overlay itu.                              Overlay yang belum dipasang di scene: tambahkan dulu                              lewat Sources > PLUGIN DWDA.",
                         )
                         .size(11.0)
                         .color(TEXT_MUTED),
@@ -1895,4 +1907,108 @@ pub(super) fn ui_gift_goal_settings(
         );
     });
     changed
+}
+
+
+impl StudioLiteApp {
+    /// Generic Plugins dock: every installed DWDA plug-in of ANY kind
+    /// shows up here automatically (capabilities from its manifest).
+    /// Overlay-capable plug-ins can be added to the scene, panel-capable
+    /// ones open their own HTML panel (served locally with the live
+    /// event stream + DWDA bridge), sound ones feed the Soundboard.
+    pub(in crate::app) fn ui_dock_plugins(&mut self, ui: &mut egui::Ui, _inner_rect: Rect) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("🧩 Plugins DWDA").strong());
+            if ui
+                .button("🔄 Scan Plugin Terbaru")
+                .on_hover_text("Baca ulang katalog plugin DWDA di Extension Hub")
+                .clicked()
+            {
+                self.hub.open = true;
+                self.start_catalog_fetch();
+            }
+        });
+        ui.small(
+            "Semua jenis plugin langsung dikenali dari manifest-nya — \
+             plugin baru tidak perlu update aplikasi.",
+        );
+        ui.add_space(6.0);
+        let exts = self.hub.user_exts.clone();
+        if exts.is_empty() {
+            ui.small("Belum ada plugin terpasang. Pasang di Extension Hub > Plugin DWDA.");
+            return;
+        }
+        let mut add_choice: Option<OverlayPluginChoice> = None;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for ext in &exts {
+                ui.horizontal(|ui| {
+                    let mut title = ext.name.clone();
+                    if !ext.version.is_empty() {
+                        title.push_str(&format!(" {}", ext.version));
+                    }
+                    ui.label(RichText::new(title).strong().size(13.0));
+                    if !ext.present {
+                        ui.label(RichText::new("folder hilang").color(STATE_RED).size(11.0));
+                    }
+                });
+                let kind = if ext.kind.is_empty() { "plugin" } else { &ext.kind };
+                let mut meta = format!("Jenis: {kind}");
+                if !ext.capabilities.is_empty() {
+                    meta.push_str(&format!(" · {}", ext.capabilities.join(", ")));
+                }
+                ui.small(meta);
+                if !ext.description.is_empty() {
+                    ui.small(&ext.description);
+                }
+                ui.horizontal(|ui| {
+                    if ext.is_source_plugin() && ui.button("➕ Tambah ke Scene").clicked() {
+                        add_choice = Some(OverlayPluginChoice {
+                            id: ext.id.clone(),
+                            name: ext.name.clone(),
+                            entry: ext.entry.clone(),
+                            width: if ext.width == 0 { 800 } else { ext.width },
+                            height: if ext.height == 0 { 600 } else { ext.height },
+                        });
+                    }
+                    if ext.present
+                        && ext.has_capability("panel")
+                        && !ext.panel_page().is_empty()
+                        && ui.button("🪟 Buka Panel").clicked()
+                    {
+                        let url = format!(
+                            "http://127.0.0.1:8767/plugin/{}/{}",
+                            ext.id,
+                            ext.panel_page()
+                        );
+                        open_plugin_panel_url(&url);
+                    }
+                    if ext.has_capability("sound") {
+                        ui.small("Efek suara: tab Soundboard");
+                    }
+                    if !ext.triggers.is_empty() {
+                        ui.small(format!("{} trigger otomatis", ext.triggers.len()));
+                    }
+                });
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(6.0);
+            }
+        });
+        if let Some(choice) = add_choice {
+            self.add_overlay_plugin_layer(&choice);
+        }
+    }
+}
+
+/// Opens a plug-in HTML panel in the default browser (the panel page is
+/// served by the app itself on 127.0.0.1 with live events + bridge).
+fn open_plugin_panel_url(url: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = Command::new("xdg-open").arg(url).spawn();
+    }
 }

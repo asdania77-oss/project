@@ -174,6 +174,8 @@ pub struct ObsProfile {
     pub show_live_feed: bool,
     #[serde(default = "default_true")]
     pub show_soundboard: bool,
+    #[serde(default = "default_true")]
+    pub show_plugins: bool,
     #[serde(default = "default_soundboard_volume")]
     pub soundboard_volume: f32,
     #[serde(default)]
@@ -401,6 +403,7 @@ impl Default for ObsProfile {
             show_preview_panel: true,
             show_live_feed: true,
             show_soundboard: true,
+            show_plugins: true,
             soundboard_volume: default_soundboard_volume(),
             soundboard_custom: Vec::new(),
             soundboard_gift_triggers: Vec::new(),

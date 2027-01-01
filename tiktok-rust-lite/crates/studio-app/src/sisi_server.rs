@@ -32,6 +32,15 @@
 //!   POST /overlay/test                   inject a simulated:true event
 //!                                        to overlay clients only
 //!
+//! Universal plug-in endpoints (v1.6.19, any plug-in kind): the same
+//! serving under /plugin/ so panels and future kinds are first-class:
+//!   GET  /plugin/<plugin-id>/<path...>   static files of the pack
+//!   GET  /plugin/<plugin-id>/events      SSE live events (same stream)
+//!   GET  /plugin/<plugin-id>/dwda-bridge.js  generated bridge:
+//!                                        window.DWDA.onEvent(cb),
+//!                                        DWDA.test(kind), DWDA.pluginId
+//!   POST /plugin/test                    simulated event (alias)
+//!
 //! Honest limit: this server is the direct push path app -> sisi. It
 //! cannot by itself call Muse AI; sisi's client connects here and sisi
 //! herself reads/responds. No reply templates, no separate AI API.
@@ -398,7 +407,7 @@ fn handle_client(stream: TcpStream, token: &str, extensions_dir: &std::path::Pat
     // Only POST /overlay/test carries a body we read (capped); every
     // other route ignores the body exactly as before.
     let mut body: Vec<u8> = Vec::new();
-    if method == "POST" && path == "/overlay/test" {
+    if method == "POST" && (path == "/overlay/test" || path == "/plugin/test") {
         let content_length = headers.lines().find_map(|line| {
             let (name, value) = line.split_once(':')?;
             name.trim()
@@ -426,7 +435,11 @@ fn handle_client(stream: TcpStream, token: &str, extensions_dir: &std::path::Pat
     }
     let mut stream = stream;
 
-    if path == "/overlay" || path.starts_with("/overlay/") {
+    if path == "/overlay"
+        || path.starts_with("/overlay/")
+        || path == "/plugin"
+        || path.starts_with("/plugin/")
+    {
         handle_overlay(&mut stream, &method, &path, &query, &body, extensions_dir);
         return;
     }
@@ -906,7 +919,7 @@ fn handle_overlay(
     body: &[u8],
     extensions_dir: &std::path::Path,
 ) {
-    if path == "/overlay/test" {
+    if path == "/overlay/test" || path == "/plugin/test" {
         if method != "POST" {
             respond_json(
                 stream,
@@ -926,7 +939,10 @@ fn handle_overlay(
         );
         return;
     }
-    let rest = path.strip_prefix("/overlay/").unwrap_or_default();
+    let rest = path
+        .strip_prefix("/overlay/")
+        .or_else(|| path.strip_prefix("/plugin/"))
+        .unwrap_or_default();
     let (head, tail) = rest.split_once('/').unwrap_or((rest, ""));
     if head == "_frame" {
         match frame_html(tail, query) {
@@ -956,6 +972,22 @@ fn handle_overlay(
     }
     if tail == "events" {
         stream_overlay_sse(stream);
+        return;
+    }
+    if tail == "dwda-bridge.js" {
+        // Generated bridge so any plug-in page (overlay or panel, any
+        // kind) gets live events with two lines, no polling:
+        //   <script src="dwda-bridge.js"></script>
+        //   DWDA.onEvent(ev => { ... });
+        let js = format!(
+            "window.DWDA={{pluginId:{head:?},onEvent:function(cb){{var es=new EventSource('events');es.onmessage=function(m){{try{{cb(JSON.parse(m.data))}}catch(e){{}}}};return es}},test:function(kind){{return fetch('/plugin/test',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{kind:kind||'gift'}})}})}}}};"
+        );
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/javascript; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: {OVERLAY_CSP}\r\nConnection: close\r\n\r\n{js}",
+            js.len()
+        );
+        let _ = stream.flush();
         return;
     }
     serve_overlay_static(stream, extensions_dir, head, tail);

@@ -1458,7 +1458,7 @@ impl StudioLiteApp {
                     });
             }
 
-            // Gift Goal settings moved to Sources > PLUGIN OVERLAY >
+            // Gift Goal settings moved to Sources > PLUGIN DWDA >
             // Target Gift (its Properties popup); Live Feed no longer
             // shows the goal controls. Keep the throttled overlay
             // catch-up sync so the text overlay stays current.

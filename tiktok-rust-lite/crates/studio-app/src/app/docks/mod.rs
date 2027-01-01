@@ -27,10 +27,11 @@ pub(crate) enum StudioDockTab {
     Controls,
     LiveFeed,
     Soundboard,
+    Plugins,
 }
 
 impl StudioDockTab {
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -39,6 +40,7 @@ impl StudioDockTab {
         Self::Controls,
         Self::LiveFeed,
         Self::Soundboard,
+        Self::Plugins,
     ];
 
     fn title(self) -> &'static str {
@@ -51,6 +53,7 @@ impl StudioDockTab {
             Self::Controls => "Controls",
             Self::LiveFeed => "Live Feed",
             Self::Soundboard => "Soundboard",
+            Self::Plugins => "Plugins",
         }
     }
 
@@ -64,6 +67,7 @@ impl StudioDockTab {
             Self::Controls => !profile.hidden_docks[4],
             Self::LiveFeed => profile.show_live_feed,
             Self::Soundboard => profile.show_soundboard,
+            Self::Plugins => profile.show_plugins,
         }
     }
 
@@ -77,6 +81,7 @@ impl StudioDockTab {
             Self::Controls => profile.hidden_docks[4] = !open,
             Self::LiveFeed => profile.show_live_feed = open,
             Self::Soundboard => profile.show_soundboard = open,
+            Self::Plugins => profile.show_plugins = open,
         }
     }
 }

@@ -113,7 +113,7 @@ pub fn source_add_menu_visible(
     }
 }
 
-/// PLUGIN OVERLAY section (built-in DWDA overlays + installed plug-ins)
+/// PLUGIN DWDA section (built-in DWDA overlays + installed plug-ins of any kind with an entry page)
 /// only exists while an overlay plug-in is installed. Removing the pack
 /// in Extension Hub must remove the whole list from Sources.
 pub fn plugin_overlay_section_visible(installed_overlay_plugins: usize) -> bool {
@@ -318,7 +318,7 @@ pub fn sources_add_popup_menu(
             // Installed overlay plug-ins: one click drops the plug-in into
             // the active scene as a Browser layer (no modal).
             {
-                let section = "PLUGIN OVERLAY";
+                let section = "PLUGIN DWDA";
                 let visible_plugins: Vec<&OverlayPluginChoice> = overlay_plugins
                     .iter()
                     .filter(|plugin| {
@@ -345,7 +345,7 @@ pub fn sources_add_popup_menu(
                                 .strong()
                                 .color(Color32::from_rgb(151, 175, 218)),
                         );
-                        ui.weak("Pasang plugin overlay di Extension Hub.");
+                        ui.weak("Pasang plugin DWDA di Extension Hub.");
                         any = true;
                     }
                 } else if !visible_plugins.is_empty()
@@ -974,12 +974,12 @@ mod tests {
         assert!(source_add_menu_visible(&plugin, |_| false));
         assert!(!plugin_overlay_section_visible(0));
         assert!(plugin_overlay_section_visible(1));
-        assert!(source_add_menu_matches(&plugin, "PLUGIN OVERLAY", ""));
-        assert!(source_add_menu_matches(&plugin, "PLUGIN OVERLAY", "gift"));
-        assert!(source_add_menu_matches(&plugin, "PLUGIN OVERLAY", "plugin"));
+        assert!(source_add_menu_matches(&plugin, "PLUGIN DWDA", ""));
+        assert!(source_add_menu_matches(&plugin, "PLUGIN DWDA", "gift"));
+        assert!(source_add_menu_matches(&plugin, "PLUGIN DWDA", "plugin"));
         assert!(!source_add_menu_matches(
             &plugin,
-            "PLUGIN OVERLAY",
+            "PLUGIN DWDA",
             "camera"
         ));
     }
