@@ -1133,6 +1133,12 @@ pub struct StudioLiteApp {
     pub(in crate::app) sisi_cmd_last_poll: Instant,
     pub(in crate::app) live_stop_flag: Option<Arc<AtomicBool>>,
     pub(in crate::app) active_room_id: String,
+    /// Room live akun login yang terdeteksi otomatis (live dimulai di
+    /// luar aplikasi / aplikasi restart saat live): overlay tetap
+    /// nyambung tanpa setting manual. Kosong = tidak ada.
+    pub(in crate::app) auto_im_room_id: String,
+    pub(in crate::app) last_auto_live_check: Instant,
+    pub(in crate::app) auto_live_check_inflight: Arc<AtomicBool>,
     pub(in crate::app) active_stream_id: String,
     pub(in crate::app) live_started_at: Option<Instant>,
     pub(in crate::app) telemetry_bitrate_kbps: f64,
@@ -1206,6 +1212,7 @@ pub struct StudioLiteApp {
     pub(in crate::app) runtime_version_unsupported: Option<String>,
     pub(in crate::app) show_unsupported_runtime_modal: bool,
     pub(in crate::app) hub: ExtensionHub,
+    pub(in crate::app) app_update: AppUpdateState,
     pub(in crate::app) mobile_cast_installed: bool,
     pub(in crate::app) mobile_cast_inflight: bool,
     pub(in crate::app) mobile_cast_cancel: Arc<AtomicBool>,
@@ -1558,6 +1565,9 @@ impl StudioLiteApp {
             sisi_cmd_last_poll: Instant::now(),
             live_stop_flag: None,
             active_room_id: String::new(),
+            auto_im_room_id: String::new(),
+            last_auto_live_check: Instant::now() - Duration::from_secs(60),
+            auto_live_check_inflight: Arc::new(AtomicBool::new(false)),
             active_stream_id: String::new(),
             live_started_at: None,
             telemetry_bitrate_kbps: 0.0,
@@ -1622,6 +1632,7 @@ impl StudioLiteApp {
             runtime_version_unsupported: None,
             show_unsupported_runtime_modal: false,
             hub,
+            app_update: AppUpdateState::default(),
             mobile_cast_installed: is_mobile_casting_installed(&project_root),
             mobile_cast_inflight: false,
             mobile_cast_cancel: Arc::new(AtomicBool::new(false)),

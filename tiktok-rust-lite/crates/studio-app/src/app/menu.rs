@@ -584,6 +584,10 @@ impl StudioLiteApp {
                         }
                     });
                     menu(ui, "Help", |ui| {
+                        if menu_command(ui, "⬆ Cek Update Aplikasi...", true, None) {
+                            self.open_app_update(ctx);
+                        }
+                        ui.separator();
                         if menu_command(ui, "LIVE Summary...", true, None) {
                             self.live_report.open = true;
                         }
@@ -608,6 +612,14 @@ impl StudioLiteApp {
                         }
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .button(RichText::new("⬆ Update").size(12.0))
+                            .on_hover_text("Cek update aplikasi terbaru")
+                            .clicked()
+                        {
+                            self.open_app_update(ctx);
+                        }
+                        ui.add_space(6.0);
                         if icon_button(
                             ui,
                             ObsIcon::CloudDownload,

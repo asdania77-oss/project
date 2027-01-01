@@ -192,6 +192,47 @@ mod tests {
     }
 
     #[test]
+    fn portrait_full_phone_migration_fills_canvas_without_black_bar() {
+        // 720x1280 (9:16) letterboxed on tall viewer phones; the one-time
+        // migration to 720x1600 (9:20) must keep the full-canvas picture
+        // full to the top edge and the bottom ticker on the bottom edge.
+        let mut profile = ObsProfile::default();
+        profile.width = 720;
+        profile.height = 1280;
+        profile.is_portrait = true;
+        let mut avatar = test_layer("avatar", 0.0, 0.0, 720.0, 1280.0);
+        avatar.kind = LayerKind::Window;
+        avatar.source_width = 720.0;
+        avatar.source_height = 1280.0;
+        let mut frame = test_layer("frame", 0.0, 0.0, 720.0, 1280.0);
+        frame.kind = LayerKind::Browser;
+        frame.locked = true;
+        let mut ticker = test_layer("ticker", 0.0, 1208.0, 720.0, 72.0);
+        ticker.kind = LayerKind::Browser;
+        profile.scenes[0].layers = vec![avatar, frame, ticker];
+
+        profile.normalize_video_settings();
+
+        assert_eq!((profile.width, profile.height), (720, 1600));
+        assert!(profile.portrait_full_screen_migrated);
+        let layers = &profile.scenes[0].layers;
+        assert_eq!(
+            (layers[0].x, layers[0].y, layers[0].width, layers[0].height),
+            (0.0, 0.0, 720.0, 1600.0)
+        );
+        assert_eq!(
+            (layers[1].x, layers[1].y, layers[1].width, layers[1].height),
+            (0.0, 0.0, 720.0, 1600.0)
+        );
+        assert_eq!(layers[2].y + layers[2].height, 1600.0);
+
+        // Switching back to 9:16 by hand sticks; no re-migration.
+        profile.resize_canvas(720, 1280);
+        profile.normalize_video_settings();
+        assert_eq!((profile.width, profile.height), (720, 1280));
+    }
+
+    #[test]
     fn layer_fit_and_magnetic_snap_preserve_obs_canvas_geometry() {
         let mut layer = ObsLayer {
             id: "l1".into(),

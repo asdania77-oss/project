@@ -129,6 +129,13 @@ pub struct ObsProfile {
     pub mobile_cast_monitor_migrated: bool,
     #[serde(default)]
     pub universal_tier_migrated: bool,
+    /// One-time move of the 9:16 portrait canvas (720x1280 / 1080x1920)
+    /// to the 9:20 full-phone canvas (720x1600 / 1080x2400). A 9:16
+    /// stream letterboxes with a big black bar on top of tall (9:20)
+    /// viewer phones; the taller canvas fills the phone screen edge to
+    /// edge. Set once, so switching back to 9:16 by hand sticks.
+    #[serde(default)]
+    pub portrait_full_screen_migrated: bool,
     #[serde(default)]
     pub monitor_device_id: String,
     pub room_title: String,
@@ -234,6 +241,30 @@ impl ObsProfile {
         self.is_portrait = self.height > self.width;
         if self.fps <= 0 {
             self.fps = 60;
+        }
+        if !self.portrait_full_screen_migrated {
+            self.portrait_full_screen_migrated = true;
+            // 9:16 portrait -> 9:20 full-phone portrait, once. Layers are
+            // reframed by resize_canvas: full-canvas layers stay full (no
+            // black bar), bottom overlays stay on the bottom edge.
+            let full_phone = |w: i32, h: i32| match (w, h) {
+                (720, 1280) => Some((720, 1600)),
+                (1080, 1920) => Some((1080, 2400)),
+                _ => None,
+            };
+            if let Some((w, h)) = full_phone(self.width, self.height) {
+                self.resize_canvas(w, h);
+            }
+            if let Some(other) = &mut self.other_layout
+                && let Some((w, h)) = full_phone(other.width, other.height)
+            {
+                let old = (other.width, other.height);
+                other.width = w;
+                other.height = h;
+                for scene in &mut other.scenes {
+                    scene.resize_canvas(old, (w, h));
+                }
+            }
         }
         let normalize_layers = |scenes: &mut [ObsScene]| {
             for scene in scenes.iter_mut() {
@@ -374,6 +405,7 @@ impl Default for ObsProfile {
             mic_ans_default_migrated: false,
             mobile_cast_monitor_migrated: false,
             universal_tier_migrated: false,
+            portrait_full_screen_migrated: false,
             monitor_device_id: String::new(),
             room_title: "Live Stream".into(),
             is_game_topic: true,

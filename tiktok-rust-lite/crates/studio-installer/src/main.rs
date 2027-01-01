@@ -118,6 +118,9 @@ impl Transfer {
 
 struct SetupApp {
     uninstall_mode: bool,
+    /// In-app update: install immediately, no clicks, relaunch after.
+    auto_update: bool,
+    auto_started: bool,
     install_dir: String,
     create_start_menu: bool,
     create_desktop: bool,
@@ -574,7 +577,7 @@ fn styled_checkbox(ui: &mut egui::Ui, enabled: bool, checked: &mut bool, label: 
 }
 
 impl SetupApp {
-    fn new(uninstall_mode: bool) -> Self {
+    fn new(uninstall_mode: bool, auto_update: bool) -> Self {
         let (tx, rx) = mpsc::channel();
         let install_dir = if uninstall_mode {
             detect_uninstall_dir()
@@ -583,6 +586,8 @@ impl SetupApp {
         };
         Self {
             uninstall_mode,
+            auto_update,
+            auto_started: false,
             create_start_menu: installed_start_menu_preference(Path::new(&install_dir))
                 .unwrap_or(true),
             install_dir,
@@ -777,6 +782,15 @@ impl SetupApp {
 
 impl eframe::App for SetupApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.auto_update && !self.auto_started && self.stage == WizardStage::Configure {
+            self.auto_started = true;
+            self.launch_after = true;
+            self.start_install(ctx);
+            // A suggested folder is accepted as-is in auto mode.
+            if self.suggested_folder {
+                self.start_install(ctx);
+            }
+        }
         if self.logo_tex.is_none() {
             let img = make_header_logo_image(96);
             self.logo_tex = Some(ctx.load_texture("tiktok_logo", img, TextureOptions::LINEAR));
@@ -1192,6 +1206,7 @@ impl SetupApp {
 
 fn main() -> eframe::Result<()> {
     let uninstall_mode = std::env::args().any(|a| a.eq_ignore_ascii_case("--uninstall"));
+    let auto_update = std::env::args().any(|a| a.eq_ignore_ascii_case("--update-auto"));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(if uninstall_mode {
@@ -1228,7 +1243,7 @@ fn main() -> eframe::Result<()> {
             cc.egui_ctx.set_visuals_of(egui::Theme::Light, visuals);
             cc.egui_ctx
                 .send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
-            Ok(Box::new(SetupApp::new(uninstall_mode)))
+            Ok(Box::new(SetupApp::new(uninstall_mode, auto_update)))
         }),
     )
 }

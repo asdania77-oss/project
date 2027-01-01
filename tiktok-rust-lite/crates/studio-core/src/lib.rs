@@ -1,4 +1,5 @@
 pub mod algorithm;
+pub mod app_update;
 pub mod authenticode;
 pub mod bridge_client;
 pub mod diagnostic_log;

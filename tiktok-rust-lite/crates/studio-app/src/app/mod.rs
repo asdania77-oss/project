@@ -96,6 +96,8 @@ mod login;
 mod memory_guard;
 mod menu;
 use menu::menu_command;
+mod app_update;
+use app_update::AppUpdateState;
 mod downloads;
 mod gift_goal;
 use downloads::ExtensionHub;
@@ -262,6 +264,7 @@ impl eframe::App for StudioLiteApp {
         self.tick_alert_box_layers();
         self.tick_wishes();
         self.poll_qr_if_needed();
+        self.poll_auto_live_if_needed();
 
         let (minimized, focused) = ctx.input(|i| {
             let vp = i.viewport();

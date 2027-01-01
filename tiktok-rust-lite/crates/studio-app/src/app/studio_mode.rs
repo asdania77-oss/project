@@ -1755,6 +1755,7 @@ impl StudioLiteApp {
                     self.gift_goal.reset_session();
                     self.host_notices.begin_room(&room_id);
                     self.reset_wishes();
+                    self.auto_im_room_id.clear();
                     self.start_live_im_feed(room_id);
                     self.fetch_boost_cards(false);
                 }
@@ -2267,7 +2268,7 @@ impl StudioLiteApp {
                 } else if evt == "im.events" {
                     // Ingest even during start/stop transitions: events already
                     // drained from the bridge must reach sisi, never be dropped.
-                    let was_live = self.is_live;
+                    let was_live = self.is_live || !self.auto_im_room_id.is_empty();
                     let added = self.live_feed.ingest_im_events(&data, &self.uid);
                     if was_live {
                         self.live_report.record_im_events(&data, &self.uid);
@@ -2458,7 +2459,7 @@ impl StudioLiteApp {
                             .insert(ch_id.to_string(), (pct, muted));
                     }
                     self.default_system_mic_level = Some((pct, muted));
-                } else if evt == "im.status" && self.is_live {
+                } else if evt == "im.status" && (self.is_live || !self.auto_im_room_id.is_empty()) {
                     let st = data["state"].as_str().unwrap_or("");
                     self.live_feed.connected = st == "connected";
                     if let Some(tr) = data["transport"].as_str() {

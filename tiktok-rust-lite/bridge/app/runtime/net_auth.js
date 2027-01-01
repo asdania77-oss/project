@@ -849,6 +849,24 @@ async function buildAuthStatus() {
   let nickname = '';
   let uid = uidCookie ? uidCookie.value : '';
   let avatarUrl = '';
+  // Room live akun login (kalau sedang live): overlay auto-nyambung
+  // ke room ini tanpa setting manual. Field dicari defensif karena
+  // bentuk live_info bisa beda antar region/versi.
+  let liveRoomId = '';
+  const pickLiveRoomId = (data) => {
+    if (!data || typeof data !== 'object') return '';
+    const candidates = [
+      data.room_id, data.roomId, data.live_room_id, data.liveRoomId,
+      data.room && (data.room.id_str || data.room.id),
+      data.user && (data.user.room_id || data.user.roomId),
+      data.anchor && (data.anchor.room_id || data.anchor.roomId),
+    ];
+    for (const c of candidates) {
+      const s = String(c == null ? '' : c).trim();
+      if (s && s !== '0') return s;
+    }
+    return '';
+  };
 
   const webcastCandidates = [
     'https://webcast.tiktokv.com',
@@ -861,6 +879,7 @@ async function buildAuthStatus() {
       const info = await ttFetchJson(`${base}/webcast/anchor/live_info/get/`);
       if (info && info.data && info.data.user) {
         state.webcastBaseUrl = base;
+        if (!liveRoomId) liveRoomId = pickLiveRoomId(info.data);
         uid = info.data.user.id_str || uid;
         nickname = info.data.user.nickname || info.data.user.display_id || '';
         const thumb = selectPreferredImageUrl(
@@ -895,7 +914,7 @@ async function buildAuthStatus() {
     }
   }
 
-  return { loggedIn: true, uid, nickname, avatarUrl, cookieCount: cookies.length };
+  return { loggedIn: true, uid, nickname, avatarUrl, liveRoomId, cookieCount: cookies.length };
 }
 
 

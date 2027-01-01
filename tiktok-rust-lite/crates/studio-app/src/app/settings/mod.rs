@@ -82,6 +82,7 @@ impl StudioLiteApp {
             self.hub.open = true;
         }
         self.ui_extension_hub(ctx);
+        self.ui_app_update(ctx);
         self.diagnostics
             .show(ctx, self.is_live, &self.preview_worker.metrics);
         let summary_avatars = self

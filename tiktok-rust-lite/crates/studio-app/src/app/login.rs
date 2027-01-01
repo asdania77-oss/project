@@ -65,6 +65,7 @@ struct ParsedAuthFields {
     uid: String,
     nickname: String,
     avatar_url: String,
+    live_room_id: String,
 }
 
 fn parse_auth_status_fields(auth: &Value) -> ParsedAuthFields {
@@ -75,6 +76,7 @@ fn parse_auth_status_fields(auth: &Value) -> ParsedAuthFields {
             uid: String::new(),
             nickname: String::new(),
             avatar_url: String::new(),
+            live_room_id: String::new(),
         };
     }
     ParsedAuthFields {
@@ -82,6 +84,11 @@ fn parse_auth_status_fields(auth: &Value) -> ParsedAuthFields {
         uid: auth["uid"].as_str().unwrap_or("").trim().to_string(),
         nickname: auth["nickname"].as_str().unwrap_or("").trim().to_string(),
         avatar_url: auth["avatarUrl"].as_str().unwrap_or("").trim().to_string(),
+        live_room_id: auth["liveRoomId"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_string(),
     }
 }
 
@@ -229,6 +236,34 @@ impl StudioLiteApp {
         });
     }
 
+    /// Cek berkala ringan (20 detik, hanya saat login & tidak live dari
+    /// aplikasi ini): apakah akun login sedang live di tempat lain?
+    /// Hasilnya masuk apply_auth_json yang auto-nyambungkan overlay.
+    pub(super) fn poll_auto_live_if_needed(&mut self) {
+        if !self.logged_in || self.is_live || self.qr_token.is_some() {
+            return;
+        }
+        if self.last_auto_live_check.elapsed() < Duration::from_secs(20) {
+            return;
+        }
+        if self.auto_live_check_inflight.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.last_auto_live_check = Instant::now();
+        let Some(client) = self.bridge.clone() else {
+            self.auto_live_check_inflight.store(false, Ordering::SeqCst);
+            return;
+        };
+        let inflight = Arc::clone(&self.auto_live_check_inflight);
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            if let Ok(auth) = client.call("auth.getStatus", json!({}), Duration::from_secs(14)) {
+                let _ = tx.send(WorkerMsg::AuthUpdated(auth));
+            }
+            inflight.store(false, Ordering::SeqCst);
+        });
+    }
+
     pub(super) fn poll_qr_if_needed(&mut self) {
         let Some(token) = self.qr_token.clone() else {
             return;
@@ -343,6 +378,28 @@ impl StudioLiteApp {
                     if item.kind == LiveFeedKind::HostChat && item.avatar_url.is_empty() {
                         item.avatar_url = parsed.avatar_url.clone();
                     }
+                }
+            }
+        }
+        // Auto-nyambung overlay: akun yang login ternyata sedang live
+        // (live dimulai dari HP / aplikasi restart saat live) -> langsung
+        // sambungkan feed event ke room itu tanpa setting manual.
+        if parsed.logged_in && !self.is_live {
+            if !parsed.live_room_id.is_empty()
+                && parsed.live_room_id != self.auto_im_room_id
+            {
+                self.auto_im_room_id = parsed.live_room_id.clone();
+                self.live_feed.reset_for_new_room();
+                self.host_notices.begin_room(&parsed.live_room_id);
+                self.start_live_im_feed(parsed.live_room_id);
+            } else if parsed.live_room_id.is_empty() && !self.auto_im_room_id.is_empty() {
+                // Live akun login sudah selesai: putuskan feed otomatis.
+                self.auto_im_room_id.clear();
+                self.live_feed.connected = false;
+                if let Some(client) = self.bridge.clone() {
+                    thread::spawn(move || {
+                        let _ = client.call("im.stop", json!({}), Duration::from_secs(5));
+                    });
                 }
             }
         }
@@ -622,12 +679,14 @@ mod tests {
             "loggedIn": true,
             "uid": "  7012345  ",
             "nickname": "  hayzeed ",
-            "avatarUrl": " https://p16-sign.tiktokcdn.com/a.jpg "
+            "avatarUrl": " https://p16-sign.tiktokcdn.com/a.jpg ",
+            "liveRoomId": "  7312345678901234567  "
         }));
         assert!(signed_in.logged_in);
         assert_eq!(signed_in.uid, "7012345");
         assert_eq!(signed_in.nickname, "hayzeed");
         assert_eq!(signed_in.avatar_url, "https://p16-sign.tiktokcdn.com/a.jpg");
+        assert_eq!(signed_in.live_room_id, "7312345678901234567");
 
         let signed_out = parse_auth_status_fields(&json!({
             "loggedIn": false,

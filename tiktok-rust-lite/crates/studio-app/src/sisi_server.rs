@@ -57,7 +57,7 @@ pub const SISI_SERVER_PORT: u16 = 8767;
 const RING_CAPACITY: usize = 128;
 const MAX_CLIENTS: usize = 4;
 /// Overlay SSE clients have their own quota; /events keeps MAX_CLIENTS.
-const MAX_OVERLAY_CLIENTS: usize = 8;
+const MAX_OVERLAY_CLIENTS: usize = 32;
 const MAX_TEST_BODY_BYTES: usize = 4096;
 
 /// Overlay pages are third-party HTML/CSS/JS. Keep them same-origin: no
@@ -146,6 +146,16 @@ fn publish_overlay_simulated(event: Value) -> usize {
 /// must not re-fire old gift alerts.
 fn subscribe_overlay() -> Option<Receiver<Value>> {
     let mut hub = hub().lock().ok()?;
+    // Buang klien overlay yang halamannya sudah reload/tutup: sender
+    // yang receiver-nya mati langsung ketahuan dari try_send kosong.
+    // Tanpa ini kuota penuh oleh klien mati dan overlay baru tidak
+    // pernah nyambung (503) sampai ada event berikutnya.
+    hub.overlay_clients.retain(|tx| {
+        !matches!(
+            tx.try_send(json!({"kind": "_ping"})),
+            Err(TrySendError::Disconnected(_))
+        )
+    });
     if hub.overlay_clients.len() >= MAX_OVERLAY_CLIENTS {
         return None;
     }
@@ -1022,6 +1032,16 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[test]
+    fn overlay_subscribe_prunes_dead_clients() {
+        // Klien mati (halaman reload) tidak boleh menghabiskan kuota:
+        // subscribe berikutnya membuangnya, klien baru tetap dapat slot.
+        let dead = subscribe_overlay().expect("first subscribe");
+        drop(dead);
+        let alive = subscribe_overlay().expect("subscribe after dead client");
+        drop(alive);
     }
 
     #[test]

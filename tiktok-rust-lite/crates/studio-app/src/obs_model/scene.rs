@@ -1088,7 +1088,49 @@ impl ObsLayer {
             return;
         }
 
+        // A layer that filled the whole old canvas must fill the whole new
+        // canvas too. Fitting it "contain" instead left a black bar above
+        // and below the picture when the canvas grew taller (720x1280 ->
+        // 720x1600 full-phone portrait). HTML/text layers reflow into the
+        // new box; capture/media layers cover-crop like Fill to Canvas.
+        // Only for a modest aspect change (9:16 -> 9:20 full-phone). A
+        // landscape<->portrait flip keeps the old contain-fit behaviour.
+        let aspect_change = (w / h) / (old_w / old_h);
+        let filled_old_canvas = (0.66..=1.5).contains(&aspect_change)
+            && self.x.abs() <= 1.0
+            && self.y.abs() <= 1.0
+            && (self.width - old_w).abs() <= 1.0
+            && (self.height - old_h).abs() <= 1.0;
+        if filled_old_canvas && !self.ratio_locked {
+            match self.kind {
+                LayerKind::Browser
+                | LayerKind::AlertBox
+                | LayerKind::ViewerWishes
+                | LayerKind::Text
+                | LayerKind::Color
+                | LayerKind::NestedScene => {
+                    (self.x, self.y, self.width, self.height) = (0.0, 0.0, w, h);
+                    self.crop_left = 0.0;
+                    self.crop_right = 0.0;
+                    self.crop_top = 0.0;
+                    self.crop_bottom = 0.0;
+                }
+                _ => {
+                    // Lock blocks user transforms, not a canvas resize.
+                    let was_locked = self.locked;
+                    self.locked = false;
+                    self.fill_to_canvas(w, h);
+                    self.locked = was_locked;
+                }
+            }
+            return;
+        }
+
         let fitted = self.fits_canvas(old_w, old_h);
+        // Bottom-anchored overlays (ticker, chat) stay glued to the bottom
+        // edge when the canvas grows taller instead of floating mid-screen.
+        let bottom_anchored =
+            !fitted && h > old_h && ((self.y + self.height) - old_h).abs() <= 2.0;
         if fitted && !self.has_crop() && !self.ratio_locked {
             if self.kind == LayerKind::Color {
                 (self.x, self.y, self.width, self.height) = (0.0, 0.0, w, h);
@@ -1116,7 +1158,9 @@ impl ObsLayer {
                 self.y *= scale;
             }
         }
-        if fitted || moved_off {
+        if bottom_anchored {
+            self.y += h - old_h;
+        } else if fitted || moved_off {
             self.x = ((w - self.width) * 0.5).round();
             self.y = ((h - self.height) * 0.5).round();
         } else {
