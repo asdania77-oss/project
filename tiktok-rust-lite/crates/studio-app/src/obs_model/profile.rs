@@ -3,6 +3,33 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 
+/// One user-added soundboard button: a display name plus the audio file
+/// on this PC (wav/mp3/ogg/m4a/flac/wma/aac). Stored in the profile so
+/// the button survives restarts; the file itself is referenced, not copied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundboardCustomSound {
+    pub name: String,
+    pub path: String,
+}
+
+/// Automatic soundboard rule: when a matching gift arrives live, the
+/// chosen effect plays by itself. `effect` is a builtin soundboard id
+/// or `custom:<path>` for a user file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundboardGiftTrigger {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub gift_name: String,
+    #[serde(default)]
+    pub min_coins: u64,
+    pub effect: String,
+}
+
+fn default_soundboard_volume() -> f32 {
+    0.8
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameTag {
     pub id: String,
@@ -129,6 +156,14 @@ pub struct ObsProfile {
     pub show_preview_panel: bool,
     #[serde(default = "default_true")]
     pub show_live_feed: bool,
+    #[serde(default = "default_true")]
+    pub show_soundboard: bool,
+    #[serde(default = "default_soundboard_volume")]
+    pub soundboard_volume: f32,
+    #[serde(default)]
+    pub soundboard_custom: Vec<SoundboardCustomSound>,
+    #[serde(default)]
+    pub soundboard_gift_triggers: Vec<SoundboardGiftTrigger>,
     #[serde(default)]
     pub hidden_docks: [bool; 5],
     #[serde(default)]
@@ -340,6 +375,10 @@ impl Default for ObsProfile {
             compatibility_preview: false,
             show_preview_panel: true,
             show_live_feed: true,
+            show_soundboard: true,
+            soundboard_volume: default_soundboard_volume(),
+            soundboard_custom: Vec::new(),
+            soundboard_gift_triggers: Vec::new(),
             hidden_docks: [false; 5],
             dock_layout: DockLayout::default(),
             download_gift_images: true,

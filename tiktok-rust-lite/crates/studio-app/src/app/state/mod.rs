@@ -203,6 +203,7 @@ pub(in crate::app) enum WorkerMsg {
         path: String,
     },
     AlertBgImagePicked(String),
+    SoundboardFilePicked(String),
     AlertCardRendered {
         layer_id: String,
         path: String,
@@ -1167,6 +1168,7 @@ pub struct StudioLiteApp {
     pub(in crate::app) live_feed_popout_icon_applied: bool,
     pub(in crate::app) live_feed_popout_detached: bool,
     pub(in crate::app) last_alert_sound_at: Option<Instant>,
+    pub(in crate::app) soundboard_trigger_last: Vec<Option<Instant>>,
     pub(in crate::app) live_chat_draft: String,
     pub(in crate::app) live_chat_sending: bool,
     pub(in crate::app) avatar_worker_tx: mpsc::SyncSender<ImageRequest>,
@@ -1585,6 +1587,7 @@ impl StudioLiteApp {
             live_feed_popout_icon_applied: false,
             live_feed_popout_detached: false,
             last_alert_sound_at: None,
+            soundboard_trigger_last: Vec::new(),
             live_chat_draft: String::new(),
             live_chat_sending: false,
             avatar_worker_tx,

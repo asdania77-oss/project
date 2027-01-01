@@ -30,6 +30,7 @@ pub(super) struct ExtensionHub {
     pub catalog_loaded: bool,
     pub catalog_error: String,
     pub catalog_busy: Option<String>,
+    pub catalog_scanned_at: String,
     pub catalog_was_open: bool,
     pub(super) cancel: Arc<AtomicBool>,
 }

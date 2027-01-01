@@ -48,7 +48,7 @@ fn default_dock_state_for_layout(
         transitions_split,
         vec![StudioDockTab::SceneTransitions],
     );
-    let [left, _audio] = tree.split_right(left, audio_split, vec![StudioDockTab::AudioMixer]);
+    let [left, _audio] = tree.split_right(left, audio_split, vec![StudioDockTab::AudioMixer, StudioDockTab::Soundboard]);
     tree.split_right(left, sources_split, vec![StudioDockTab::Sources]);
     dock_state
 }
@@ -174,6 +174,7 @@ impl TabViewer for StudioDockTabViewer<'_> {
             | StudioDockTab::Sources
             | StudioDockTab::AudioMixer
             | StudioDockTab::SceneTransitions
+            | StudioDockTab::Soundboard
             | StudioDockTab::Controls => {
                 egui::Frame::new()
                     .fill(BG_DOCK)
@@ -188,6 +189,7 @@ impl TabViewer for StudioDockTabViewer<'_> {
                             StudioDockTab::SceneTransitions => {
                                 self.app.ui_dock_scene_transitions(ui, rect)
                             }
+                            StudioDockTab::Soundboard => self.app.ui_dock_soundboard(ui, rect),
                             StudioDockTab::Controls => self.app.ui_dock_controls(ui, rect),
                             _ => unreachable!(),
                         }

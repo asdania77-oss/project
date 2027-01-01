@@ -353,6 +353,10 @@ impl StudioLiteApp {
                 self.save_profile();
             }
         }
+        if checked(ui, "Soundboard", self.profile.show_soundboard) {
+            self.profile.show_soundboard = !self.profile.show_soundboard;
+            self.save_profile();
+        }
         if checked(ui, "Live Feed", self.profile.show_live_feed) {
             self.feed_css_editor = None;
             self.profile.show_live_feed = !self.profile.show_live_feed;
@@ -383,6 +387,7 @@ impl StudioLiteApp {
             self.profile.hidden_docks = [false; 5];
             self.profile.show_preview_panel = true;
             self.profile.show_live_feed = true;
+            self.profile.show_soundboard = true;
             self.profile.mixer_layout = AudioMixerLayout::Horizontal;
             if self.live_feed_popped_out {
                 self.toggle_feed_popout();

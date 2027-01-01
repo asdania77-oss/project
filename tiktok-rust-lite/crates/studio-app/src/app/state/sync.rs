@@ -1299,6 +1299,26 @@ impl StudioLiteApp {
         });
     }
 
+    pub(in crate::app) fn spawn_native_soundboard_picker(&self) {
+        let tx = self.tx.clone();
+        let ctx = self.egui_ctx.clone();
+        thread::spawn(move || {
+            let ps_cmd = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = 'Audio (*.wav;*.mp3;*.ogg;*.m4a;*.flac;*.wma;*.aac)|*.wav;*.mp3;*.ogg;*.m4a;*.flac;*.wma;*.aac|All files (*.*)|*.*'; if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }";
+            let mut cmd = Command::new(studio_core::engine_updater::windows_powershell_exe());
+            studio_core::hide_console_window(&mut cmd);
+            if let Ok(out) = cmd
+                .args(["-NoProfile", "-NonInteractive", "-Sta", "-Command", ps_cmd])
+                .output()
+            {
+                let picked = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !picked.is_empty() {
+                    let _ = tx.send(WorkerMsg::SoundboardFilePicked(picked));
+                    ctx.request_repaint();
+                }
+            }
+        });
+    }
+
     pub(in crate::app) fn spawn_native_alert_bg_picker(&self) {
         let tx = self.tx.clone();
         thread::spawn(move || {

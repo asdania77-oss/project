@@ -743,6 +743,11 @@ impl StudioLiteApp {
     /// never ship their own installer.
     fn start_catalog_install(&mut self, plugin: studio_core::extensions::CatalogPlugin) {
         if self.hub.user_busy || self.hub.catalog_busy.is_some() {
+            // Never fail silently (owner bug 2027-01-01: reinstall click
+            // did nothing, no error shown).
+            self.hub.user_message =
+                "Masih ada proses pasang/download lain yang jalan. Tunggu sebentar, lalu klik lagi."
+                    .to_string();
             return;
         }
         self.hub.catalog_busy = Some(plugin.id.clone());
@@ -773,14 +778,21 @@ impl StudioLiteApp {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Plugin Overlay")
+                        RichText::new("Plugin DWDA")
                             .strong()
                             .size(15.0)
                             .color(TEXT_PRIMARY),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
-                            .add_enabled(!self.hub.catalog_loading, egui::Button::new("Muat Ulang"))
+                            .add_enabled(
+                                !self.hub.catalog_loading,
+                                egui::Button::new("🔄 Refresh / Scan Plugin Terbaru")
+                                    .fill(OBS_BLUE_SELECTED),
+                            )
+                            .on_hover_text(
+                                "Baca ulang katalog plugin DWDA. Plugin baru/update langsung tampil, tanpa update aplikasi.",
+                            )
                             .clicked()
                         {
                             self.start_catalog_fetch();
@@ -790,9 +802,10 @@ impl StudioLiteApp {
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new(
-                        "Overlay siap pakai buat live kamu. Klik Download / Pasang, \
-                         aplikasi yang mengunduh dan memasangnya. Sesudah terpasang, \
-                         tambahkan lewat menu Sources > PLUGIN OVERLAY.",
+                        "Plugin buatan DWDA. Plugin baru cukup klik Refresh / Scan — \
+                         langsung tampil di sini, tanpa update aplikasi. Klik \
+                         Download / Pasang, aplikasi yang mengunduh dan memasangnya. \
+                         Sesudah terpasang, tambahkan lewat menu Sources > PLUGIN OVERLAY.",
                     )
                     .size(12.0)
                     .color(TEXT_SECONDARY),
@@ -816,13 +829,26 @@ impl StudioLiteApp {
                 } else if self.hub.catalog_loaded && self.hub.catalog.is_empty() {
                     ui.small("Katalog plugin masih kosong.");
                 }
+                if !self.hub.catalog_scanned_at.is_empty() && !self.hub.catalog_loading {
+                    ui.small(&self.hub.catalog_scanned_at);
+                }
+                if !self.hub.user_message.is_empty() {
+                    ui.label(
+                        RichText::new(&self.hub.user_message)
+                            .size(12.0)
+                            .color(STATE_AMBER),
+                    );
+                    ui.add_space(4.0);
+                }
                 let catalog = self.hub.catalog.clone();
                 for plugin in &catalog {
-                    let installed = self
+                    let installed_version: Option<String> = self
                         .hub
                         .user_exts
                         .iter()
-                        .find(|ext| ext.id == plugin.id && ext.present);
+                        .find(|ext| ext.id == plugin.id && ext.present)
+                        .map(|ext| ext.version.clone());
+                    let installed = installed_version.as_deref();
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         let mut title = plugin.name.clone();
@@ -831,10 +857,35 @@ impl StudioLiteApp {
                         }
                         ui.label(RichText::new(title).strong().size(13.0));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if installed.is_some() {
-                                ui.label(
-                                    RichText::new("Terpasang").color(STATE_EMERALD).size(12.0),
-                                );
+                            match installed {
+                                Some(ext_version)
+                                    if !plugin.version.is_empty()
+                                        && ext_version != plugin.version =>
+                                {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "UPDATE tersedia (terpasang {ext_version})"
+                                        ))
+                                        .color(STATE_AMBER)
+                                        .size(12.0)
+                                        .strong(),
+                                    );
+                                }
+                                Some(_) => {
+                                    ui.label(
+                                        RichText::new("Terpasang")
+                                            .color(STATE_EMERALD)
+                                            .size(12.0),
+                                    );
+                                }
+                                None => {
+                                    ui.label(
+                                        RichText::new("BARU / belum terpasang")
+                                            .color(OBS_BLUE_SELECTED)
+                                            .size(12.0)
+                                            .strong(),
+                                    );
+                                }
                             }
                         });
                     });
@@ -853,18 +904,19 @@ impl StudioLiteApp {
                         });
                     } else if installed.is_some() {
                         ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(
-                                    idle && !self.hub.user_busy,
-                                    egui::Button::new("Hapus"),
-                                )
-                                .clicked()
-                            {
+                            if ui.button("Hapus").clicked() {
+                                if !idle {
+                                    self.hub.user_message = "Lagi live/recording/engine sibuk — hapus plugin sesudah live selesai.".to_string();
+                                } else if self.hub.user_busy {
+                                    self.hub.user_message = "Masih ada proses lain yang jalan. Tunggu sebentar.".to_string();
+                                } else {
                                 match studio_core::extensions::remove_extension(
                                     &self.userdata_dir(),
                                     &plugin.id,
                                 ) {
                                     Ok(()) => {
+                                        self.hub.user_busy = false;
+                                        self.hub.catalog_busy = None;
                                         let userdata = self.userdata_dir();
                                         self.hub.refresh_user_extensions(&userdata);
                                         self.hub.user_message =
@@ -872,25 +924,34 @@ impl StudioLiteApp {
                                     }
                                     Err(e) => self.hub.user_message = e,
                                 }
+                                }
                             }
-                            if ui
-                                .add_enabled(
-                                    idle && !self.hub.user_busy,
-                                    egui::Button::new("Pasang Ulang"),
-                                )
-                                .clicked()
-                            {
-                                self.start_catalog_install(plugin.clone());
+                            let update_label = match installed {
+                                Some(ext_version)
+                                    if !plugin.version.is_empty()
+                                        && ext_version != plugin.version =>
+                                {
+                                    format!("Update ke {}", plugin.version)
+                                }
+                                _ => "Pasang Ulang".to_string(),
+                            };
+                            if ui.button(update_label).clicked() {
+                                if !idle {
+                                    self.hub.user_message = "Lagi live/recording/engine sibuk — pasang plugin sesudah live selesai.".to_string();
+                                } else {
+                                    self.start_catalog_install(plugin.clone());
+                                }
                             }
                         });
                     } else if ui
-                        .add_enabled(
-                            idle && !self.hub.user_busy,
-                            egui::Button::new("Download / Pasang").fill(OBS_BLUE_SELECTED),
-                        )
+                        .add(egui::Button::new("Download / Pasang").fill(OBS_BLUE_SELECTED))
                         .clicked()
                     {
-                        self.start_catalog_install(plugin.clone());
+                        if !idle {
+                            self.hub.user_message = "Lagi live/recording/engine sibuk — pasang plugin sesudah live selesai.".to_string();
+                        } else {
+                            self.start_catalog_install(plugin.clone());
+                        }
                     }
                 }
             });

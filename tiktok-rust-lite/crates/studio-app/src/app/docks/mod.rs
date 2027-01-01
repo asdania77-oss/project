@@ -4,6 +4,7 @@ mod audio_mixer;
 mod live_feed;
 pub(in crate::app) use live_feed::FeedCssEditor;
 mod panels;
+mod soundboard;
 pub(crate) use panels::{default_dock_state, load_dock_workspace};
 mod widgets;
 
@@ -25,10 +26,11 @@ pub(crate) enum StudioDockTab {
     SceneTransitions,
     Controls,
     LiveFeed,
+    Soundboard,
 }
 
 impl StudioDockTab {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Preview,
         Self::Scenes,
         Self::Sources,
@@ -36,6 +38,7 @@ impl StudioDockTab {
         Self::SceneTransitions,
         Self::Controls,
         Self::LiveFeed,
+        Self::Soundboard,
     ];
 
     fn title(self) -> &'static str {
@@ -47,6 +50,7 @@ impl StudioDockTab {
             Self::SceneTransitions => "Scene Transitions",
             Self::Controls => "Controls",
             Self::LiveFeed => "Live Feed",
+            Self::Soundboard => "Soundboard",
         }
     }
 
@@ -59,6 +63,7 @@ impl StudioDockTab {
             Self::SceneTransitions => !profile.hidden_docks[3],
             Self::Controls => !profile.hidden_docks[4],
             Self::LiveFeed => profile.show_live_feed,
+            Self::Soundboard => profile.show_soundboard,
         }
     }
 
@@ -71,6 +76,7 @@ impl StudioDockTab {
             Self::SceneTransitions => profile.hidden_docks[3] = !open,
             Self::Controls => profile.hidden_docks[4] = !open,
             Self::LiveFeed => profile.show_live_feed = open,
+            Self::Soundboard => profile.show_soundboard = open,
         }
     }
 }

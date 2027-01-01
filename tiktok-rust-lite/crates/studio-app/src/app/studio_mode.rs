@@ -1502,6 +1502,24 @@ impl StudioLiteApp {
                         &self.profile.live_feed_settings,
                     );
                 }
+                WorkerMsg::SoundboardFilePicked(path) => {
+                    let name = std::path::Path::new(&path)
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| "Suara Saya".to_string());
+                    if !self
+                        .profile
+                        .soundboard_custom
+                        .iter()
+                        .any(|e| e.path == path)
+                    {
+                        self.profile
+                            .soundboard_custom
+                            .push(crate::obs_model::SoundboardCustomSound { name, path });
+                        self.save_profile();
+                    }
+                }
                 WorkerMsg::AlertBgImagePicked(path) => {
                     self.profile.live_feed_settings.alert_bg_image_path = path;
                     self.alert_bg_cached_image = None;
@@ -2123,6 +2141,10 @@ impl StudioLiteApp {
                     self.hub.catalog_loading = false;
                     match result {
                         Ok(plugins) => {
+                            self.hub.catalog_scanned_at = format!(
+                                "Scan terakhir: {} plugin ditemukan.",
+                                plugins.len()
+                            );
                             self.hub.catalog = plugins;
                             self.hub.catalog_loaded = true;
                             self.hub.catalog_error.clear();
@@ -2269,6 +2291,12 @@ impl StudioLiteApp {
                     if gift_added > 0 {
                         self.save_profile();
                         self.sync_gift_overlays(false);
+                    }
+                    if was_live && added > 0 {
+                        let items: Vec<_> = appended_feed_items(&self.live_feed, added)
+                            .map(|index| self.live_feed.items[index].clone())
+                            .collect();
+                        self.fire_soundboard_gift_triggers(&items);
                     }
                     // Visual & audio alerts only fire when at least one visible Alert Box source
                     // exists in the active scene with that event kind enabled.

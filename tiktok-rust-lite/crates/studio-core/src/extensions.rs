@@ -625,8 +625,11 @@ pub fn parse_plugin_catalog(bytes: &[u8]) -> Result<Vec<CatalogPlugin>, String> 
 /// Fetches the plug-in catalog. Called only when the Extension Hub opens
 /// or the user taps retry/refresh — never polled.
 pub fn fetch_plugin_catalog(cancel: &AtomicBool) -> Result<Vec<CatalogPlugin>, String> {
+    // Cache-buster: a Refresh/Scan must see plug-ins published minutes
+    // ago, not a CDN-cached catalog.
+    let url = format!("{PLUGIN_CATALOG_URL}?t={}", now_unix());
     let (status, bytes) = crate::engine_updater::winhttp_client::https_get_bytes_user_url(
-        PLUGIN_CATALOG_URL,
+        &url,
         MAX_CATALOG_BYTES,
         Some(cancel),
         |_| {},
