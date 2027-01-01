@@ -234,7 +234,12 @@ impl StudioLiteApp {
                 && !widget_focused
                 && self.studio_mode
             {
-                if self.profile.active_scene_idx != self.program_scene_idx_safe() {
+                // Same scene in Preview and Program still needs the
+                // transition when Preview edits are dirty: that is how
+                // added overlay/window sources reach Program.
+                if self.profile.active_scene_idx != self.program_scene_idx_safe()
+                    || self.scene_dirty
+                {
                     self.execute_studio_transition();
                 }
                 continue;

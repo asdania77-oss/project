@@ -2667,7 +2667,20 @@ impl StudioLiteApp {
         } else {
             Sense::click_and_drag()
         };
-        let (vp_resp, painter) = ui.allocate_painter(viewport_rect.size(), sense);
+        // Reserve the whole viewport for painting, but only let the
+        // Preview pane capture clicks/drags in Studio Mode. Allocating
+        // click_and_drag over the full width put an invisible canvas
+        // interact on top of the Transition column and Program pane,
+        // so clicking Transition could be swallowed by the canvas and
+        // Preview edits never reached Program.
+        let (allocated_rect, _) = ui.allocate_exact_size(viewport_rect.size(), Sense::hover());
+        let painter = ui.painter_at(allocated_rect);
+        let interact_rect = if self.studio_mode {
+            preview_vp_rect
+        } else {
+            allocated_rect
+        };
+        let vp_resp = ui.interact(interact_rect, ui.id().with("obs_stage"), sense);
         painter.rect(
             preview_vp_rect,
             CornerRadius::same(5),
