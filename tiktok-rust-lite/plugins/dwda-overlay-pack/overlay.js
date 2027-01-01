@@ -50,8 +50,8 @@
   if (THEMES.indexOf(theme) === -1) theme = 'pink';
   document.body.dataset.theme = theme;
   var BGS = ['transparent', 'dark', 'blue', 'purple', 'glass', 'accent'];
-  var bg = (params.get('bg') || 'transparent').toLowerCase();
-  if (BGS.indexOf(bg) === -1) bg = 'transparent';
+  var bg = (params.get('bg') || 'default').toLowerCase();
+  if (bg !== 'default' && BGS.indexOf(bg) === -1) bg = 'default';
   document.body.dataset.bg = bg;
   var FONTS = ['modern', 'impact', 'rounded', 'mono', 'serif', 'condensed'];
   var font = (params.get('font') || 'modern').toLowerCase();

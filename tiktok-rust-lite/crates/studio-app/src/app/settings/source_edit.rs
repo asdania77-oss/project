@@ -208,6 +208,13 @@ impl StudioLiteApp {
                     overlay_test_clicked |=
                         crate::app::overlay_plugins::ui_overlay_test_button(ui, layer);
                 }
+                if is_overlay_anim_layer {
+                    overlay_anim_changed |=
+                        crate::app::overlay_plugins::ui_overlay_appearance_settings(
+                            ui,
+                            &mut overlay_anim,
+                        );
+                }
                 if is_gift_goal_layer {
                     gift_goal_target_changed |= crate::app::overlay_plugins::ui_gift_goal_settings(
                         ui,

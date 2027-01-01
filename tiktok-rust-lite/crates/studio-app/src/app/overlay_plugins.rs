@@ -1166,6 +1166,14 @@ impl Default for OverlayAnimSettings {
     }
 }
 
+fn url_param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
+    url.split_once('?')?.1.split('&').find_map(|pair| {
+        pair.split_once('=')
+            .filter(|(k, _)| *k == key)
+            .map(|(_, v)| v)
+    })
+}
+
 impl OverlayAnimSettings {
     pub(super) fn from_layer(layer: &ObsLayer) -> Self {
         let anim = layer.payload.get("dwdaAnim");
@@ -1179,17 +1187,17 @@ impl OverlayAnimSettings {
             exit: valid_anim(get("exit").and_then(|v| v.as_str()), &ANIM_EXIT, "shrink"),
             idle: valid_anim(get("idle").and_then(|v| v.as_str()), &ANIM_IDLE, "glow"),
             theme: valid_anim(
-                get("theme").and_then(|v| v.as_str()),
+                get("theme").and_then(|v| v.as_str()).or_else(|| url_param(&layer.source_key, "theme")),
                 &OVERLAY_THEMES,
                 "pink",
             ),
             bg: valid_anim(
-                get("bg").and_then(|v| v.as_str()),
+                get("bg").and_then(|v| v.as_str()).or_else(|| url_param(&layer.source_key, "bg")),
                 &OVERLAY_BG,
                 "transparent",
             ),
             font: valid_anim(
-                get("font").and_then(|v| v.as_str()),
+                get("font").and_then(|v| v.as_str()).or_else(|| url_param(&layer.source_key, "font")),
                 &OVERLAY_FONT,
                 "modern",
             ),
@@ -1239,13 +1247,22 @@ impl OverlayAnimSettings {
 /// True for layers that carry overlay animation settings: installed
 /// plug-ins (incl. Target Gift) and frames.
 pub(super) fn is_overlay_anim_layer(layer: &ObsLayer) -> bool {
-    layer.payload.get("dwdaPlugin").is_some() || is_frame_layer(layer)
+    layer.payload.get("dwdaPlugin").is_some()
+        || layer.payload.get("dwdaShow").is_some()
+        || is_frame_layer(layer)
+        // Layer lama / hasil tambah manual: URL overlay lokal tetap
+        // dikenali biar Properties-nya ada Warna tema/Background/Font.
+        || layer.source_key.contains("127.0.0.1:8767/overlay/")
+        || layer.source_key.contains("127.0.0.1:8767/plugin/")
 }
 
 /// True only for installed overlay plug-in layers (not frames): these
 /// get the "Tes Overlay" button in Properties.
 pub(super) fn is_overlay_plugin_layer(layer: &ObsLayer) -> bool {
     layer.payload.get("dwdaPlugin").is_some()
+        || layer.payload.get("dwdaShow").is_some()
+        || layer.source_key.contains("127.0.0.1:8767/overlay/")
+        || layer.source_key.contains("127.0.0.1:8767/plugin/")
 }
 
 /// Which solo overlay a plug-in layer shows (`?show=...`), from the
@@ -1508,26 +1525,57 @@ pub(super) fn ui_overlay_anim_settings(
         &mut settings.idle,
         &ANIM_IDLE,
     );
-    combo(
-        ui,
-        "Warna tema:",
-        "overlay_theme",
-        &mut settings.theme,
-        &OVERLAY_THEMES,
+    changed
+}
+
+/// Tampilan block at the TOP of every overlay plug-in layer's
+/// Properties (Branding Roda Teks, Aktivitas Live, Alert, Top 3,
+/// Target Gift, Chat, Tulisan Berjalan, plug-in lain): Warna tema /
+/// Background / Font dropdowns, applied on Done via ?theme=&bg=&font=.
+pub(super) fn ui_overlay_appearance_settings(
+    ui: &mut egui::Ui,
+    settings: &mut OverlayAnimSettings,
+) -> bool {
+    let mut changed = false;
+    ui.separator();
+    ui.label(
+        RichText::new("Tampilan Overlay")
+            .strong()
+            .size(13.0)
+            .color(TEXT_PRIMARY),
     );
-    combo(
-        ui,
-        "Background:",
-        "overlay_bg",
-        &mut settings.bg,
-        &OVERLAY_BG,
-    );
-    combo(
-        ui,
-        "Font:",
-        "overlay_font",
-        &mut settings.font,
-        &OVERLAY_FONT,
+    let mut combo = |ui: &mut egui::Ui,
+                     label: &str,
+                     salt: &str,
+                     value: &mut String,
+                     options: &[(&str, &str)]| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(label).size(12.0));
+            let current = options
+                .iter()
+                .find(|(id, _)| *id == value.as_str())
+                .map(|(_, text)| *text)
+                .unwrap_or(value.as_str());
+            egui::ComboBox::from_id_salt(salt)
+                .selected_text(current)
+                .width(240.0)
+                .show_ui(ui, |ui| {
+                    for (id, text) in options {
+                        if ui.selectable_label(value == id, *text).clicked() && value != id {
+                            *value = (*id).to_string();
+                            changed = true;
+                        }
+                    }
+                });
+        });
+    };
+    combo(ui, "Warna tema:", "overlay_theme", &mut settings.theme, &OVERLAY_THEMES);
+    combo(ui, "Background:", "overlay_bg", &mut settings.bg, &OVERLAY_BG);
+    combo(ui, "Font:", "overlay_font", &mut settings.font, &OVERLAY_FONT);
+    ui.label(
+        RichText::new("Klik Done buat menerapkan ke overlay ini.")
+            .color(TEXT_MUTED)
+            .size(11.0),
     );
     changed
 }

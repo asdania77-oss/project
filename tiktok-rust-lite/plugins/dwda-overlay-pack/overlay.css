@@ -20,7 +20,8 @@ body[data-theme="gold"]   { --accent: #ffd700; }
 body[data-theme="cyan"]   { --accent: #00e5ff; }
 
 /* ---------- background + font pilihan Properties (?bg= ?font=) ---------- */
-body { --panel-bg: transparent; }
+body { --panel-bg: rgba(12,12,24,.72); }
+body[data-bg="transparent"] { --panel-bg: transparent; }
 body[data-bg="dark"]   { --panel-bg: rgba(8,8,18,.88); }
 body[data-bg="blue"]   { --panel-bg: linear-gradient(165deg, rgba(24,32,86,.94), rgba(10,14,48,.96)); }
 body[data-bg="purple"] { --panel-bg: linear-gradient(165deg, rgba(52,16,92,.94), rgba(20,8,48,.96)); }
@@ -94,7 +95,7 @@ body[data-font="condensed"] { font-family: "Arial Narrow", Arial, sans-serif; }
 /* ---------- panels ---------- */
 .panel {
   position: fixed; z-index: 20;
-  background: rgba(12,12,24,.72); border: .3vmin solid rgba(255,255,255,.25);
+  background: var(--panel-bg, rgba(12,12,24,.72)); border: .3vmin solid rgba(255,255,255,.25);
   border-radius: 2.4vmin; padding: 2vmin 2.6vmin;
   backdrop-filter: blur(.6vmin);
   animation: panel-in .5s cubic-bezier(.2,1.2,.4,1) backwards;
@@ -472,6 +473,7 @@ body.solo[data-show="alert"] #alert-text { font-size: 5.6vmin; }
 #branding {
   position: fixed; left: 2vmin; top: 16vmin; z-index: 20;
   width: 58vmin; height: 52vmin; pointer-events: none;
+  background: var(--panel-bg); border-radius: 3vmin;
 }
 #branding-wheel {
   position: relative; width: 100%; height: 100%;
@@ -494,7 +496,7 @@ body.solo[data-show="alert"] #alert-text { font-size: 5.6vmin; }
     0 0 5vmin color-mix(in srgb, var(--accent) 55%, transparent),
     0 .35vmin 1.1vmin rgba(0,0,0,.85);
 }
-body.solo[data-show="branding"] #branding { inset: 0; width: auto; height: auto; }
+body.solo[data-show="branding"] #branding { inset: 0; width: auto; height: auto; border-radius: 4vmin; }
 body.solo[data-show="branding"] .brand-item { font-size: 10vmin; }
 
 /* ---------- Aktivitas Live: roda teks (video acuan Dudu) ----------
@@ -554,3 +556,14 @@ body.solo[data-show="activity"] .act-avatar { width: 11vw; height: 11vw; }
 body.solo[data-show="activity"] .act-initials { font-size: 5vw; }
 body.solo[data-show="activity"] .act-dot { width: 4vw; height: 4vw; }
 body.solo[data-show="activity"] .act-empty { font-size: 6vw; }
+
+/* Background pilihan Properties berlaku SEMUA overlay */
+body:not([data-bg="transparent"]) #alert-card { background: var(--panel-bg); }
+body:not([data-bg="transparent"]) #ticker { background: var(--panel-bg); }
+body:not([data-bg="transparent"]) .chat-msg { background: var(--panel-bg); }
+body:not([data-bg="transparent"]) .top3-empty { background: var(--panel-bg); }
+body[data-bg="glass"] #branding, body[data-bg="glass"] .panel,
+body[data-bg="glass"] #alert-card, body[data-bg="glass"] #ticker { backdrop-filter: blur(1.2vmin); }
+#top3 { background: var(--panel-bg); border-radius: 3vmin; }
+body[data-bg="transparent"] #top3, body[data-bg="default"] #top3,
+body[data-bg="default"] #branding, body[data-bg="default"] #activity { background: transparent; }
