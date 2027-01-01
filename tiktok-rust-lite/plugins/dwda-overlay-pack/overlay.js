@@ -7,7 +7,7 @@
  *     activity = daftar aktivitas bergulir di samping: komen, gift,
  *     follow, share, repost, bergabung, tap-tap, subscribe)
  *   ?goal=1000&goalLabel=Target+Gift         (target dalam diamond)
- *   ?ticker=Teks+pengumuman                  (tulisan berjalan)
+ *   ?ticker=Teks+pengumuman&tickerSpeed=1.5  (tulisan berjalan + kecepatan 0.25-3x, dari Properties)
  *   ?brand=TEKS1|TEKS2|...                  (isi roda branding, 4-10 baris)
  *   ?theme=blue|purple|pink|green|orange|red|gold|cyan (warna tema)
  *   ?bg=transparent|dark|blue|purple|glass|accent (background)
@@ -131,6 +131,9 @@
     'Selamat datang di live! Tap-tap layar, follow, dan kirim gift untuk mendukung host 💖';
   // Dua salinan identik supaya loop marquee CSS (-50%) mulus tanpa lompat.
   var tickerTrack = document.getElementById('ticker-track');
+  // Kecepatan dari Properties: 1x = 22 detik per putaran (CSS bawaan).
+  var tickerSpeed = Math.min(3, Math.max(0.25, parseFloat(params.get('tickerSpeed')) || 1));
+  tickerTrack.style.animationDuration = 22 / tickerSpeed + 's';
   for (var t = 0; t < 2; t++) {
     var half = document.createElement('span');
     half.className = 'ticker-half';

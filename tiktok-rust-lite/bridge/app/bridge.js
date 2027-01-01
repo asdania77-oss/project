@@ -98,6 +98,7 @@ const {
   buildVisualFilterPayload,
   layerBackgroundBlurAmount,
   layerColorKeySpec,
+  layerChromaKeySpec,
   normalizeAecOption,
   normalizeAudioMonitorType,
   resolveEffectiveVisualMonitorType,
@@ -1908,6 +1909,7 @@ const {
   createBrowserVisualLayer,
   createChromiumCameraVisualLayer,
   createChromiumColorKeyVisualLayer,
+  createChromiumCaptureKeyVisualLayer,
 } = createBrowserSourceRuntime({
   BROWSER_DEBUG_LOG_KEEP_BYTES,
   BROWSER_DEBUG_LOG_MAX_BYTES,
@@ -1946,6 +1948,12 @@ async function createVisualForLayer(layer, canvasW, canvasH, fps, liveSources = 
   const kind = String(layer.kind || 'monitor').trim().toLowerCase();
   const payload = layer.payload && typeof layer.payload === 'object' ? layer.payload : {};
 
+  if ((kind === 'game' || kind === 'window') && layerChromaKeySpec(layer)) {
+    const { windowParam, matchedLive } = liveSources.target;
+    const created = await createChromiumCaptureKeyVisualLayer(layer,
+      { hwnd: windowParam?.hwnd, title: windowParam?.title || layer.name }, canvasW, canvasH, fps);
+    return { ...created, windowParam, matchedLive };
+  }
   if (kind === 'game') {
     const { windowParam, matchedLive } = liveSources.target;
     windowParam.showCursor = layer.showCursor !== false;
@@ -2406,6 +2414,10 @@ async function createVisualForLayer(layer, canvasW, canvasH, fps, liveSources = 
     Number(monitorParam.rect.height) > 0
   ) {
     effectiveMonitorLayer.sourceHeight = Number(monitorParam.rect.height);
+  }
+  if (layerChromaKeySpec(layer)) {
+    return createChromiumCaptureKeyVisualLayer(effectiveMonitorLayer,
+      { screen: true, displayId: monitorParam?.did, index: Number(payload?.index) || 0 }, canvasW, canvasH, fps);
   }
   const uniAttr = buildVisualUniAttrFromLayer(effectiveMonitorLayer, canvasW, canvasH, fps, 3);
   let preferredMonitorType = monitorType || (process.env.TTL_FORCE_WGC_MONITOR === '1' ? 2 : 1);
@@ -3235,7 +3247,7 @@ async function syncVisualFiltersForEntry(entry, rawFilters) {
   // paint path, not MediaSDK: push slider changes as new uniforms /
   // spec instead of recreating the source. Toggling the key on/off
   // changes the layer signature and recreates through the right route.
-  const colorKeySpec = layerColorKeySpec({ filters: rawFilters });
+  const colorKeySpec = layerChromaKeySpec({ filters: rawFilters });
   if (colorKeySpec && entry.layer?.id !== undefined) {
     const rec = state.browserWindows.get(String(entry.layer.id));
     if (rec?.colorKey && typeof rec.setColorKey === 'function') {
@@ -3249,6 +3261,7 @@ async function syncVisualFiltersForEntry(entry, rawFilters) {
     if (!spec || typeof spec !== 'object') continue;
     const fid = String(spec.id || '').trim();
     if (!fid) continue;
+    if (entry.colorKey && String(spec.kind || '').toLowerCase() === 'chroma_key') continue;
     const built = buildVisualFilterPayload(spec);
     if (!built) continue;
     desiredIds.add(fid);

@@ -1260,6 +1260,10 @@ impl StudioLiteApp {
                                         ("Magenta", [255, 0, 255, 255]),
                                         ("Hitam", [0, 0, 0, 255]),
                                         ("Putih", [255, 255, 255, 255]),
+                                        ("Abu", [128, 128, 128, 255]),
+                                        ("Merah", [255, 0, 0, 255]),
+                                        ("Cyan", [0, 255, 255, 255]),
+                                        ("Kuning", [255, 255, 0, 255]),
                                     ] {
                                         if ui.small_button(lbl).clicked() {
                                             flt.color = rgb;
@@ -1270,8 +1274,8 @@ impl StudioLiteApp {
                                 ui.label(
                                     RichText::new(
                                         "Pilih warna latar yang mau dihilangkan — \
-                                         hijau/biru, atau hitam/putih buat video \
-                                         latar hitam/putih. Naikkan Similarity \
+                                         warna apa pun: hijau/biru/putih/abu/dll, \
+                                         atau klik kotak warna buat ambil warna persis (eyedropper). Naikkan Similarity \
                                          klo latar belum hilang bersih.",
                                     )
                                     .color(TEXT_MUTED)

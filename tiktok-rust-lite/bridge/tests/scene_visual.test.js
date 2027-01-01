@@ -17,6 +17,9 @@ const {
   buildVisualFilterPayload,
   buildColorKeyMediaHtml,
   buildCameraCaptureHtml,
+  layerChromaKeySpec,
+  matchDesktopCaptureSource,
+  buildCaptureKeyHtml,
 } = require('../app/protocol/scene_visual.js');
 // ipc_browser needs protobufjs (installed in the staged bridge runtime,
 // not in a bare checkout); the signature test skips without it.
@@ -322,4 +325,26 @@ test('color-key pages carry the RGB-distance shader and spec', () => {
   assert.match(cam, /background:transparent/);
   // Blur wins over keying; no key canvas then.
   assert.doesNotMatch(buildCameraCaptureHtml(18, spec), /id="k"/);
+});
+
+test('native capture chroma: any color spec, source match, capture page', () => {
+  for (const rgb of [[0,255,0],[255,255,255],[128,128,128],[0,0,255],[200,30,90]]) {
+    const spec = layerChromaKeySpec({ filters: [keyFilter(0, rgb)] });
+    assert.deepEqual(spec.keyColorRgb, rgb);
+    assert.equal(colorKeyCoverage(rgb[0], rgb[1], rgb[2], spec), 0);
+  }
+  assert.equal(layerChromaKeySpec({ filters: [keyFilter(0,[0,255,0],{enabled:false})] }), null);
+  const sources = [
+    { id: 'screen:0:0', name: 'Entire screen', display_id: '111' },
+    { id: 'window:0x1a2b:0', name: 'Avatar' },
+    { id: 'screen:1:0', name: 'Screen 2', display_id: '222' },
+  ];
+  assert.equal(matchDesktopCaptureSource(sources, { hwnd: 0x1a2b }).name, 'Avatar');
+  assert.equal(matchDesktopCaptureSource(sources, { title: 'avatar' }).id, 'window:0x1a2b:0');
+  assert.equal(matchDesktopCaptureSource(sources, { screen: true, displayId: '222' }).id, 'screen:1:0');
+  assert.equal(matchDesktopCaptureSource(sources, { screen: true, index: 1 }).id, 'screen:1:0');
+  const html = buildCaptureKeyHtml(layerChromaKeySpec({filters:[keyFilter(0,[0,255,0])]}), 'window:0x1a2b:0', 1280, 720, 30);
+  assert.match(html, /chromeMediaSource:"desktop"/);
+  assert.match(html, /window:0x1a2b:0/);
+  assert.match(html, /background:transparent/);
 });

@@ -5,9 +5,9 @@
     "height": 1280,
     "id": "dwda-overlay-pack",
     "name": "DWDA Overlay Pack",
-    "sha256": "7c4dd10ce8d08dda3bb0b515382455a56c7f3d605f2a811502cd18548883f69b",
+    "sha256": "d641def9708ff0c7937c24b0e56b9a20419535d4a4c30aee83641147a4aff35b",
     "url": "https://raw.githubusercontent.com/asdania77-oss/dwda-overlay-plugins/main/dwda-overlay-pack.zip",
-    "version": "1.5.1",
+    "version": "1.5.2",
     "width": 720,
     "kind": "overlay",
     "capabilities": [

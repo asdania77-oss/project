@@ -90,6 +90,14 @@ impl StudioLiteApp {
             .map(crate::app::overlay_plugins::branding_texts_from_layer)
             .unwrap_or_default();
         let mut branding_texts_changed = false;
+        // Tulisan Berjalan: editable text + speed in this popup.
+        let is_ticker_layer = overlay_plugin_show
+            .as_ref()
+            .is_some_and(|show| show.as_deref() == Some("ticker"));
+        let mut ticker_settings = overlay_anim_layer
+            .map(crate::app::overlay_plugins::ticker_settings_from_layer)
+            .unwrap_or_default();
+        let mut ticker_settings_changed = false;
 
         // The properties window can cover the entire canvas. Show the actual generated card here too.
         let preview_file = self
@@ -207,6 +215,13 @@ impl StudioLiteApp {
                         &mut gift_goal_target,
                         &mut gift_goal_reset,
                     );
+                }
+                if is_ticker_layer {
+                    ticker_settings_changed |=
+                        crate::app::overlay_plugins::ui_ticker_settings(
+                            ui,
+                            &mut ticker_settings,
+                        );
                 }
                 if is_branding_layer {
                     branding_texts_changed |=
@@ -1688,6 +1703,9 @@ impl StudioLiteApp {
         }
         if clicked_done_props && overlay_anim_changed {
             self.apply_overlay_anim_settings(&edit_id, &overlay_anim);
+        }
+        if clicked_done_props && ticker_settings_changed {
+            self.apply_ticker_settings(&edit_id, &ticker_settings);
         }
         if clicked_done_props && branding_texts_changed {
             self.apply_branding_texts(&edit_id, &branding_texts);

@@ -1108,6 +1108,60 @@ function normalizeColorKeySpec(spec) {
   };
 }
 
+// Any-color chroma spec (green/blue/magenta/white/gray/...): native
+// capture (window/game/monitor) is keyed by RGB distance in Chromium,
+// because MediaSDK chroma on those textures left the background up.
+function normalizeChromaKeySpec(spec) {
+  if (!spec || typeof spec !== 'object') return null;
+  if (String(spec.kind || '').trim().toLowerCase() !== 'chroma_key') return null;
+  if (spec.enabled === false) return null;
+  const keyColorRgb = colorKeyRgbFromSpec(spec);
+  if (!keyColorRgb) return null;
+  return { keyColorRgb,
+    similarity: clampFinite(spec.similarity, 0, 100, 35),
+    smoothness: clampFinite(spec.smoothness, 0, 100, 8),
+    opacity: clampFinite(spec.opacity, 0, 100, 100),
+    contrast: clampFinite(spec.contrast, -100, 100, 0),
+    brightness: clampFinite(spec.brightness, -100, 100, 0) };
+}
+function layerChromaKeySpec(layer) {
+  const filters = Array.isArray(layer?.filters) ? layer.filters : [];
+  for (const f of filters) { const s = normalizeChromaKeySpec(f); if (s) return s; }
+  return null;
+}
+// Match an Electron desktopCapturer source for a native capture layer:
+// window/game by HWND embedded in source id (window:0xHWND:0), then
+// exact title; monitor by display_id, then index.
+function matchDesktopCaptureSource(sources, want = {}) {
+  const list = Array.isArray(sources) ? sources : [];
+  const hwnd = Number(want.hwnd) || 0;
+  if (hwnd > 0) {
+    const hex = '0x' + hwnd.toString(16);
+    const byHwnd = list.find((s) => String(s?.id || '').toLowerCase().includes(':' + hex + ':'));
+    if (byHwnd) return byHwnd;
+  }
+  const title = String(want.title || '').trim().toLowerCase();
+  if (title) {
+    const byTitle = list.find((s) => String(s?.name || '').trim().toLowerCase() === title);
+    if (byTitle) return byTitle;
+  }
+  if (want.displayId !== undefined && want.displayId !== null && String(want.displayId) !== '') {
+    const byDisplay = list.find((s) => String(s?.display_id ?? '') === String(want.displayId));
+    if (byDisplay) return byDisplay;
+  }
+  const screens = list.filter((s) => String(s?.id || '').startsWith('screen:'));
+  if (screens.length && Number.isInteger(want.index)) return screens[want.index] || screens[0];
+  return screens[0] || null;
+}
+function buildCaptureKeyHtml(spec, sourceId = '', w = 3840, h = 2160, fps = 30) {
+  return ['<!doctype html><html><head><meta charset="utf-8">',
+    '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent}canvas{width:100%;height:100%;display:block}</style>',
+    '</head><body><video id="s" autoplay muted playsinline style="display:none"></video><canvas id="k"></canvas><script>',
+    'window.__ttlKeySource=document.getElementById("s");window.__ttlKeyCanvas=document.getElementById("k");',
+    `window.__ttlKeySpec=${JSON.stringify(spec || {})};window.__ttlKeyIsVideo=true;`,
+    'window.__ttlStartCapture=async(sourceId,w,h,fps)=>{try{const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{mandatory:{chromeMediaSource:"desktop",chromeMediaSourceId:sourceId,maxWidth:w||3840,maxHeight:h||2160,maxFrameRate:fps||30}}});window.__ttlKeySource.srcObject=stream;await window.__ttlKeySource.play().catch(()=>{});const t=Date.now()+6000;while(Date.now()<t){if(window.__ttlKeySource.videoWidth>=16)return{ok:true,width:window.__ttlKeySource.videoWidth,height:window.__ttlKeySource.videoHeight};await new Promise(r=>setTimeout(r,40));}return{ok:false,error:"capture timeout"};}catch(e){return{ok:false,error:String(e&&e.message||e)};}};',
+    colorKeyPageScript(), sourceId ? `window.__ttlStartCapture(${JSON.stringify(sourceId)},${Math.round(w)||3840},${Math.round(h)||2160},${Math.round(fps)||30});` : '', '</script></body></html>'].join('\n');
+}
 function layerColorKeySpec(layer) {
   const filters = Array.isArray(layer?.filters) ? layer.filters : [];
   for (const f of filters) {
@@ -2411,6 +2465,10 @@ module.exports = {
   layerBackgroundBlurAmount,
   normalizeColorKeySpec,
   layerColorKeySpec,
+  normalizeChromaKeySpec,
+  layerChromaKeySpec,
+  matchDesktopCaptureSource,
+  buildCaptureKeyHtml,
   colorKeyCoverage,
   applyColorKeyToBgra,
   buildColorKeyMediaHtml,

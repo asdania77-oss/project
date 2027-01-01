@@ -416,6 +416,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
       throw new Error('Invalid browser source URL. Paste the full http:// or https:// overlay link.');
     }
     ensureBrowserSourceSession();
+    if (payload?.captureKey) ensureCameraCaptureSession();
     const clientId = String(layer.id || 'browser');
     destroyBrowserSource(clientId);
 
@@ -511,7 +512,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
         transparent: true,
         backgroundColor: '#00000000',
         webPreferences: {
-          partition: BROWSER_SOURCE_PARTITION,
+          partition: payload?.captureKey ? CAMERA_CAPTURE_PARTITION : BROWSER_SOURCE_PARTITION,
           offscreen,
           contextIsolation: true,
           nodeIntegration: false,
@@ -535,7 +536,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
       // Achromatic color key: the native capture texture never exposes
       // pixels to the bridge, so keying happens on the paint-path
       // bitmap before PNG encode (see flushFrame). Force that path.
-      const colorKeySpec = sceneVisual.layerColorKeySpec(layer);
+      const colorKeySpec = payload?.captureKey ? sceneVisual.layerChromaKeySpec(layer) : sceneVisual.layerColorKeySpec(layer);
       if (!colorKeySpec && typeof electron?.webContents.captureServiceName === 'function' &&
           fs.existsSync(captureDll) && fs.existsSync(plugin)) {
         win = openWindow(false, initialCapW, initialCapH);
@@ -2260,12 +2261,48 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
     }
   }
 
+  // Window/game/monitor capture with any-color chroma key: capture the
+  // native window/screen through Chromium desktopCapturer and key it in
+  // the WebGL page (RGB distance), since MediaSDK chroma on native
+  // capture textures left green/white/gray/blue backgrounds up.
+  async function createChromiumCaptureKeyVisualLayer(layer, want, canvasW, canvasH, fps) {
+    const spec = sceneVisual.layerChromaKeySpec(layer);
+    if (!spec) throw new Error('No chroma key on layer');
+    const dc = electron?.desktopCapturer;
+    if (!dc?.getSources) throw new Error('Desktop capture unavailable for chroma key');
+    const types = want?.screen ? ['screen'] : ['window', 'screen'];
+    const sources = await dc.getSources({ types, thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false });
+    const source = sceneVisual.matchDesktopCaptureSource(sources, want || {});
+    if (!source?.id) throw new Error('Chroma key capture target not found. Reselect the window/display in Properties.');
+    const winW = Math.max(16, Math.min(3840, Math.round(Number(layer.sourceWidth) || 1280)));
+    const winH = Math.max(16, Math.min(2160, Math.round(Number(layer.sourceHeight) || 720)));
+    const tokenPath = `/capkey/${crypto.randomBytes(16).toString('hex')}`;
+    const server = http.createServer((req, res) => {
+      if (req.method === 'GET' && req.url === tokenPath) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(sceneVisual.buildCaptureKeyHtml(spec, source.id, winW, winH, fps));
+      } else { res.writeHead(404); res.end(); }
+    });
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+    const localUrl = `http://127.0.0.1:${server.address().port}${tokenPath}`;
+    try {
+      const created = await createBrowserVisualLayer(
+        { ...layer, sourceWidth: winW, sourceHeight: winH },
+        { url: localUrl, captureKey: true, muted: true }, canvasW, canvasH, fps);
+      const rec = state.browserWindows.get(String(layer.id));
+      if (rec) rec.closeServer = () => { try { server.close(); } catch {} };
+      return { ...created, method: 'capture_chroma_key', colorKey: true, matchedLive: true,
+        sourceWidth: winW, sourceHeight: winH, captureWidth: winW, captureHeight: winH };
+    } catch (err) { try { server.close(); } catch {} throw err; }
+  }
+
   return {
     destroyBrowserSource,
     destroyAllBrowserSources,
     createBrowserVisualLayer,
     createChromiumCameraVisualLayer,
     createChromiumColorKeyVisualLayer,
+    createChromiumCaptureKeyVisualLayer,
   };
 }
 

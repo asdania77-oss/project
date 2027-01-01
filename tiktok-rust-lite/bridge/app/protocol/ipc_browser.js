@@ -6,7 +6,7 @@ const net = require('node:net');
 const path = require('node:path');
 const protobuf = require('protobufjs');
 const { PROTO_TO_OBJECT_OPTS } = require('./stream_audio.js');
-const { layerColorKeySpec } = require('./scene_visual.js');
+const { layerColorKeySpec, layerChromaKeySpec } = require('./scene_visual.js');
 
 function createProtoCodec(protoJsonPath) {
   const raw = JSON.parse(fs.readFileSync(protoJsonPath, 'utf8'));
@@ -525,7 +525,7 @@ function buildSceneLayerSignature(layer) {
     // ls_camera/native browser capture), so toggling it must recreate
     // the visual. Only presence is signed: key color / similarity /
     // smoothness slider changes are pushed live as uniforms/spec.
-    colorKey: layerColorKeySpec(layer) ? 1 : 0,
+    colorKey: (['window','game','monitor'].includes(normKind) ? layerChromaKeySpec(layer) : layerColorKeySpec(layer)) ? 1 : 0,
   });
 }
 

@@ -1599,6 +1599,22 @@ mod tests {
         );
     }
 
+
+    #[test]
+    fn ticker_url_replaces_text_and_speed_preserving_params() {
+        let settings = TickerSettings { text: "Halo dunia & teman!".into(), speed: 1.5 };
+        let url = ticker_url(
+            "http://127.0.0.1:8767/overlay/dwda-overlay-pack/index.html?show=ticker&ticker=OLD&tickerSpeed=9&theme=blue",
+            &settings,
+        );
+        assert_eq!(url, "http://127.0.0.1:8767/overlay/dwda-overlay-pack/index.html?show=ticker&theme=blue&ticker=Halo%20dunia%20%26%20teman%21&tickerSpeed=1.5");
+        // Empty text falls back to the default; speed clamps.
+        let empty = TickerSettings { text: "  ".into(), speed: 99.0 };
+        let url = ticker_url("http://x/index.html?show=ticker", &empty);
+        assert!(url.contains("ticker=Selamat%20datang"));
+        assert!(url.ends_with("tickerSpeed=3"));
+    }
+
     #[test]
     fn anim_settings_round_trip_through_url_and_payload() {
         let settings = OverlayAnimSettings {
@@ -1647,6 +1663,140 @@ mod tests {
         layer_payload["dwdaAnim"] = settings.to_payload();
         assert_eq!(layer_payload["dwdaAnim"]["enter"], "left");
     }
+}
+
+
+/// Tulisan Berjalan (ticker) settings (owner request 2027-01-01):
+/// free text + scroll speed, editable in the layer Properties,
+/// stored in the payload (`dwdaTickerText` / `dwdaTickerSpeed`,
+/// saved with the profile) and passed as `?ticker=...&tickerSpeed=...`.
+pub(super) const TICKER_DEFAULT_TEXT: &str =
+    "Selamat datang di live! Tap-tap layar, follow, dan kirim gift untuk mendukung host 💖";
+pub(super) const TICKER_MAX_CHARS: usize = 300;
+
+#[derive(Clone, PartialEq)]
+pub(super) struct TickerSettings {
+    pub text: String,
+    /// Scroll speed multiplier: 1.0 = normal, 0.25 slow .. 3.0 fast.
+    pub speed: f32,
+}
+
+impl Default for TickerSettings {
+    fn default() -> Self {
+        Self { text: TICKER_DEFAULT_TEXT.into(), speed: 1.0 }
+    }
+}
+
+pub(super) fn ticker_settings_from_layer(layer: &ObsLayer) -> TickerSettings {
+    let text = layer
+        .payload
+        .get("dwdaTickerText")
+        .and_then(|v| v.as_str())
+        .map(|t| t.chars().take(TICKER_MAX_CHARS).collect::<String>())
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| TICKER_DEFAULT_TEXT.into());
+    let speed = layer
+        .payload
+        .get("dwdaTickerSpeed")
+        .and_then(|v| v.as_f64())
+        .map(|v| (v as f32).clamp(0.25, 3.0))
+        .unwrap_or(1.0);
+    TickerSettings { text, speed }
+}
+
+/// Rewrite an overlay URL's `ticker` + `tickerSpeed` params,
+/// preserving the rest (show/theme/bg/font/anim...).
+pub(super) fn ticker_url(url: &str, settings: &TickerSettings) -> String {
+    let (base, query) = url.split_once('?').unwrap_or((url, ""));
+    let mut params: Vec<String> = query
+        .split('&')
+        .filter(|pair| {
+            !pair.is_empty()
+                && !matches!(pair.split('=').next(), Some("ticker") | Some("tickerSpeed"))
+        })
+        .map(str::to_string)
+        .collect();
+    let text: String = settings.text.trim().chars().take(TICKER_MAX_CHARS).collect();
+    let text = if text.is_empty() { TICKER_DEFAULT_TEXT.to_string() } else { text };
+    params.push(format!("ticker={}", percent_encode(&text)));
+    params.push(format!("tickerSpeed={}", settings.speed.clamp(0.25, 3.0)));
+    format!("{base}?{}", params.join("&"))
+}
+
+impl StudioLiteApp {
+    /// Applies edited Tulisan Berjalan text/speed from Properties:
+    /// persist in the layer payload (profile) and reload the layer
+    /// URL so the overlay changes right away.
+    pub(super) fn apply_ticker_settings(&mut self, layer_id: &str, settings: &TickerSettings) {
+        let Some(layer) = self
+            .active_scene_mut()
+            .layers
+            .iter_mut()
+            .find(|l| l.id == layer_id)
+        else {
+            return;
+        };
+        let url = ticker_url(&layer.source_key.clone(), settings);
+        layer.source_key = url.clone();
+        if let Some(obj) = layer.payload.as_object_mut() {
+            obj.insert("url".into(), json!(url));
+            obj.insert("dwdaTickerText".into(), json!(settings.text.trim()));
+            obj.insert(
+                "dwdaTickerSpeed".into(),
+                json!(settings.speed.clamp(0.25, 3.0)),
+            );
+        }
+        self.browser_loading_layers
+            .insert(layer_id.to_string(), Instant::now());
+        self.mark_scene_dirty();
+        if !self.studio_mode {
+            self.trigger_scene_sync();
+        }
+        self.save_profile();
+    }
+}
+
+/// "Tulisan Berjalan" editor in Properties: free-text box + speed
+/// slider. Edits locals; caller applies on Done (Cancel discards).
+pub(super) fn ui_ticker_settings(ui: &mut egui::Ui, settings: &mut TickerSettings) -> bool {
+    let mut changed = false;
+    ui.separator();
+    ui.label(
+        RichText::new("Tulisan Berjalan — Edit Teks")
+            .strong()
+            .size(13.0)
+            .color(TEXT_PRIMARY),
+    );
+    ui.label(
+        RichText::new("Ketik teksnya di sini, klik Done, langsung berubah di overlay.")
+            .color(TEXT_MUTED)
+            .size(11.0),
+    );
+    changed |= ui
+        .add(
+            egui::TextEdit::multiline(&mut settings.text)
+                .desired_width(ui.available_width())
+                .desired_rows(3)
+                .char_limit(TICKER_MAX_CHARS)
+                .hint_text("Teks tulisan berjalan..."),
+        )
+        .changed();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Kecepatan jalan:").size(12.0));
+        changed |= ui
+            .add(
+                egui::Slider::new(&mut settings.speed, 0.25..=3.0)
+                    .suffix("x")
+                    .fixed_decimals(2),
+            )
+            .changed();
+        ui.label(
+            RichText::new("1x = normal, makin besar makin cepat")
+                .color(TEXT_MUTED)
+                .size(11.0),
+        );
+    });
+    changed
 }
 
 /// Branding Roda Teks defaults (owner request 2027-01-01, after the
