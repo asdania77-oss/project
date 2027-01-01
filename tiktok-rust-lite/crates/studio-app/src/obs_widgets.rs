@@ -51,7 +51,7 @@ pub enum AddSourceChoice {
     /// (chat/gift/follow/share/repost/join/like) via the DWDA pack.
     Activity,
     /// One DWDA pack overlay per layer ("alert" | "topgifter" |
-    /// "chat" | "ticker"), sized to its own content.
+    /// "chat" | "ticker" | "branding"), sized to its own content.
     PackOverlay(&'static str),
 }
 
@@ -71,6 +71,7 @@ pub fn source_add_menu_label(choice: &AddSourceChoice) -> &'static str {
         AddSourceChoice::PackOverlay("topgifter") => "Top Gifter",
         AddSourceChoice::PackOverlay("chat") => "Chat Overlay",
         AddSourceChoice::PackOverlay("ticker") => "Tulisan Berjalan",
+        AddSourceChoice::PackOverlay("branding") => "Branding Roda Teks",
         AddSourceChoice::PackOverlay(_) => "Plugin Overlay",
     }
 }
@@ -402,6 +403,11 @@ pub fn sources_add_popup_menu(
                             AddSourceChoice::PackOverlay("ticker"),
                             "Tulisan Berjalan",
                             "Tulisan pengumuman berjalan di bawah: klik langsung masuk scene, ukuran pas isinya",
+                        ),
+                        (
+                            AddSourceChoice::PackOverlay("branding"),
+                            "Branding Roda Teks",
+                            "Teks branding berputar kayak roda, yang di tengah menyala besar: klik langsung masuk scene, teksnya bisa diedit di Properties",
                         ),
                     ] {
                         if !source_add_menu_matches(&choice, section, &filter) {

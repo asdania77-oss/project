@@ -72,7 +72,10 @@ fn synthesize_laugh_wav() -> Vec<u8> {
             samples.push((wave * env * 0.30 * i16::MAX as f32) as i16);
         }
         // Short breath gap between bursts.
-        samples.extend(std::iter::repeat_n(0i16, (sample_rate as f32 * 0.045) as usize));
+        samples.extend(std::iter::repeat_n(
+            0i16,
+            (sample_rate as f32 * 0.045) as usize,
+        ));
     }
     let data_bytes = (samples.len() * 2) as u32;
     let mut wav = Vec::with_capacity(44 + data_bytes as usize);
@@ -126,7 +129,11 @@ fn scale_wav_volume(wav: &[u8], volume: f32) -> Vec<u8> {
 mod win_play {
     #[link(name = "winmm")]
     unsafe extern "system" {
-        pub fn PlaySoundW(psz_sound: *const u16, hmod: *mut std::ffi::c_void, fdw_sound: u32) -> i32;
+        pub fn PlaySoundW(
+            psz_sound: *const u16,
+            hmod: *mut std::ffi::c_void,
+            fdw_sound: u32,
+        ) -> i32;
         pub fn mciSendStringW(
             lpsz_command: *const u16,
             lpsz_return_string: *mut u16,
@@ -237,11 +244,8 @@ pub(in crate::app) fn stop_soundboard() {
     {
         // SAFETY: PlaySoundW(NULL, NULL, SND_PURGE) stops current playback.
         unsafe {
-            let _ = win_play::PlaySoundW(
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                win_play::SND_PURGE,
-            );
+            let _ =
+                win_play::PlaySoundW(std::ptr::null(), std::ptr::null_mut(), win_play::SND_PURGE);
             let close_all = studio_core::win32_util::wide_null_str("close all");
             let _ = win_play::mciSendStringW(
                 close_all.as_ptr(),
@@ -373,7 +377,10 @@ impl StudioLiteApp {
                 for (i, entry) in custom.iter().enumerate() {
                     ui.horizontal(|ui| {
                         if ui
-                            .add_sized([146.0, 34.0], egui::Button::new(format!("▶ {}", entry.name)))
+                            .add_sized(
+                                [146.0, 34.0],
+                                egui::Button::new(format!("▶ {}", entry.name)),
+                            )
                             .clicked()
                         {
                             play_soundboard_file(&entry.path, volume);
@@ -414,21 +421,23 @@ impl StudioLiteApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new("🎁 Trigger Gift Otomatis").strong());
             if ui.button("➕ Aturan").clicked() {
-                self.profile
-                    .soundboard_gift_triggers
-                    .push(crate::obs_model::SoundboardGiftTrigger {
+                self.profile.soundboard_gift_triggers.push(
+                    crate::obs_model::SoundboardGiftTrigger {
                         enabled: true,
                         gift_name: String::new(),
                         min_coins: 0,
                         effect: "tepuk-tangan".to_string(),
-                    });
+                    },
+                );
                 self.save_profile();
             }
         });
         ui.label(
-            RichText::new("Gift masuk yang cocok langsung bunyi sendiri. Nama gift kosong = semua gift.")
-                .small()
-                .weak(),
+            RichText::new(
+                "Gift masuk yang cocok langsung bunyi sendiri. Nama gift kosong = semua gift.",
+            )
+            .small()
+            .weak(),
         );
         // Effect choices: builtins + custom files.
         let mut choices: Vec<(String, String)> = BUILTIN_SOUNDS

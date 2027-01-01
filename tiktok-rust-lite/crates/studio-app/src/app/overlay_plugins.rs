@@ -289,7 +289,6 @@ impl StudioLiteApp {
         }
     }
 
-
     /// Sources > PLUGIN OVERLAY > Aktivitas Live. 3D rolling wheel of
     /// every live event (chat, gift, follow, share, repost, join,
     /// like/tap-tap, subscribe) with the actor's real avatar, via the
@@ -367,7 +366,6 @@ impl StudioLiteApp {
         }
     }
 
-
     /// Sources > PLUGIN OVERLAY > Alert / Top Gifter / Chat Overlay /
     /// Tulisan Berjalan: one DWDA pack overlay per layer (`?show=...`),
     /// sized to its own content (the pack fills the layer in solo mode
@@ -380,6 +378,7 @@ impl StudioLiteApp {
             "topgifter" => ("Top Gifter", 380, 300),
             "chat" => ("Chat Overlay", 460, 420),
             "ticker" => ("Tulisan Berjalan", 720, 72),
+            "branding" => ("Branding Roda Teks", 520, 440),
             _ => return,
         };
         if let Some(id) = self
@@ -387,8 +386,7 @@ impl StudioLiteApp {
             .layers
             .iter()
             .find(|l| {
-                l.name == name
-                    || l.payload.get("dwdaShow").and_then(|v| v.as_str()) == Some(show)
+                l.name == name || l.payload.get("dwdaShow").and_then(|v| v.as_str()) == Some(show)
             })
             .map(|l| l.id.clone())
         {
@@ -436,6 +434,10 @@ impl StudioLiteApp {
             "chat" => {
                 layer.x = 16.0;
                 layer.y = (ch - layer.height - 96.0).max(0.0);
+            }
+            "branding" => {
+                layer.x = 16.0;
+                layer.y = (ch * 0.32).max(0.0);
             }
             "ticker" => {
                 layer.x = 0.0;
@@ -954,6 +956,103 @@ impl StudioLiteApp {
                         }
                     }
                 }
+
+                // Theme cards per overlay (like the RVTik dashboard):
+                // one card per DWDA overlay, Theme button cycles the
+                // accent colour and applies it to that overlay's
+                // layer(s) in the scene right away.
+                let pack_installed = self
+                    .hub
+                    .user_exts
+                    .iter()
+                    .any(|ext| ext.id == "dwda-overlay-pack" && ext.present);
+                if pack_installed {
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.label(
+                        RichText::new("Overlay DWDA — Theme")
+                            .strong()
+                            .size(13.0)
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.label(
+                        RichText::new(
+                            "Klik Theme buat ganti warna aksen overlay itu.                              Overlay yang belum dipasang di scene: tambahkan dulu                              lewat Sources > PLUGIN OVERLAY.",
+                        )
+                        .size(11.0)
+                        .color(TEXT_MUTED),
+                    );
+                    ui.add_space(4.0);
+                    let mut theme_click: Option<(&'static str, &'static str, &'static str)> = None;
+                    ui.horizontal_wrapped(|ui| {
+                        for (show, label) in [
+                            ("branding", "Branding Roda Teks"),
+                            ("alert", "Alert Gift/Follow/Share"),
+                            ("topgifter", "Top Gifter"),
+                            ("top3", "Top 3 Pemberi Hadiah"),
+                            ("goal", "Target Gift"),
+                            ("activity", "Aktivitas Live"),
+                            ("chat", "Chat Overlay"),
+                            ("ticker", "Tulisan Berjalan"),
+                        ] {
+                            let current = self.overlay_theme_of_show(show);
+                            let current_label = current
+                                .as_deref()
+                                .and_then(|id| {
+                                    OVERLAY_THEMES
+                                        .iter()
+                                        .find(|(tid, _)| *tid == id)
+                                        .map(|(_, text)| *text)
+                                })
+                                .unwrap_or("-");
+                            egui::Frame::new()
+                                .fill(BG_SURFACE)
+                                .stroke(Stroke::new(1.0_f32, BORDER_CONTROL))
+                                .corner_radius(7)
+                                .inner_margin(10)
+                                .show(ui, |ui| {
+                                    ui.set_width(190.0);
+                                    ui.label(RichText::new(label).strong().size(12.5));
+                                    ui.label(
+                                        RichText::new(if current.is_some() {
+                                            format!("Tema: {current_label}")
+                                        } else {
+                                            "Belum dipasang di scene".to_string()
+                                        })
+                                        .size(11.0)
+                                        .color(TEXT_MUTED),
+                                    );
+                                    if ui
+                                        .add_enabled(
+                                            current.is_some(),
+                                            egui::Button::new(format!(
+                                                "Theme: {current_label} \u{25b8}"
+                                            )),
+                                        )
+                                        .clicked()
+                                    {
+                                        let idx = OVERLAY_THEMES
+                                            .iter()
+                                            .position(|(id, _)| {
+                                                Some(*id) == current.as_deref()
+                                            })
+                                            .unwrap_or(0);
+                                        let (next_id, next_label) =
+                                            OVERLAY_THEMES[(idx + 1) % OVERLAY_THEMES.len()];
+                                        theme_click = Some((show, next_id, next_label));
+                                    }
+                                });
+                        }
+                    });
+                    if let Some((show, theme_id, theme_label)) = theme_click {
+                        let changed = self.apply_overlay_theme_to_show(show, theme_id);
+                        self.hub.user_message = if changed > 0 {
+                            format!("Tema overlay diganti jadi {theme_label}.")
+                        } else {
+                            "Overlay itu belum dipasang di scene.".to_string()
+                        };
+                    }
+                }
             });
         ui.add_space(7.0);
     }
@@ -972,7 +1071,26 @@ pub(super) struct OverlayAnimSettings {
     pub enter: String,
     pub exit: String,
     pub idle: String,
+    /// Accent colour theme for this overlay layer ("blue" | "purple" |
+    /// "pink" | "green" | "orange" | "red"), picked in Properties or
+    /// from the Theme cards in Extension Hub.
+    pub theme: String,
+    pub bg: String,
+    pub font: String,
 }
+
+/// Accent colour themes every DWDA pack overlay understands
+/// (`?theme=...`): (id, label).
+pub(super) const OVERLAY_THEMES: [(&str, &str); 8] = [
+    ("blue", "Biru"),
+    ("purple", "Ungu"),
+    ("pink", "Pink"),
+    ("green", "Hijau"),
+    ("orange", "Oranye"),
+    ("red", "Merah"),
+    ("gold", "Emas"),
+    ("cyan", "Cyan"),
+];
 
 pub(super) const ANIM_ENTER: [(&str, &str); 7] = [
     ("pop", "Membesar + mantul"),
@@ -991,6 +1109,22 @@ pub(super) const ANIM_EXIT: [(&str, &str); 7] = [
     ("top", "Geser ke atas"),
     ("fade", "Memudar keluar"),
     ("zoom", "Zoom membesar lalu hilang"),
+];
+pub(super) const OVERLAY_BG: [(&str, &str); 6] = [
+    ("transparent", "Transparan"),
+    ("dark", "Gelap"),
+    ("blue", "Biru gelap (kayak video)"),
+    ("purple", "Ungu gelap"),
+    ("glass", "Kaca buram"),
+    ("accent", "Ikut warna tema"),
+];
+pub(super) const OVERLAY_FONT: [(&str, &str); 6] = [
+    ("modern", "Modern (Segoe UI)"),
+    ("impact", "Tebal miring (Impact)"),
+    ("rounded", "Bulat (Verdana)"),
+    ("mono", "Mono (Consolas)"),
+    ("serif", "Serif (Georgia)"),
+    ("condensed", "Ramping (Arial Narrow)"),
 ];
 pub(super) const ANIM_IDLE: [(&str, &str); 4] = [
     ("glow", "Glow berdenyut"),
@@ -1013,6 +1147,9 @@ impl Default for OverlayAnimSettings {
             enter: "pop".into(),
             exit: "shrink".into(),
             idle: "glow".into(),
+            theme: "pink".into(),
+            bg: "transparent".into(),
+            font: "modern".into(),
         }
     }
 }
@@ -1029,6 +1166,21 @@ impl OverlayAnimSettings {
             enter: valid_anim(get("enter").and_then(|v| v.as_str()), &ANIM_ENTER, "pop"),
             exit: valid_anim(get("exit").and_then(|v| v.as_str()), &ANIM_EXIT, "shrink"),
             idle: valid_anim(get("idle").and_then(|v| v.as_str()), &ANIM_IDLE, "glow"),
+            theme: valid_anim(
+                get("theme").and_then(|v| v.as_str()),
+                &OVERLAY_THEMES,
+                "pink",
+            ),
+            bg: valid_anim(
+                get("bg").and_then(|v| v.as_str()),
+                &OVERLAY_BG,
+                "transparent",
+            ),
+            font: valid_anim(
+                get("font").and_then(|v| v.as_str()),
+                &OVERLAY_FONT,
+                "modern",
+            ),
         }
     }
 
@@ -1038,6 +1190,9 @@ impl OverlayAnimSettings {
             "enter": self.enter,
             "exit": self.exit,
             "idle": self.idle,
+            "theme": self.theme,
+            "bg": self.bg,
+            "font": self.font,
         })
     }
 
@@ -1051,7 +1206,7 @@ impl OverlayAnimSettings {
                 !pair.is_empty()
                     && !matches!(
                         pair.split('=').next().unwrap_or_default(),
-                        "dur" | "enter" | "exit" | "idle"
+                        "dur" | "enter" | "exit" | "idle" | "theme" | "bg" | "font"
                     )
             })
             .map(str::to_string)
@@ -1062,6 +1217,9 @@ impl OverlayAnimSettings {
         params.push(format!("enter={}", self.enter));
         params.push(format!("exit={}", self.exit));
         params.push(format!("idle={}", self.idle));
+        params.push(format!("theme={}", self.theme));
+        params.push(format!("bg={}", self.bg));
+        params.push(format!("font={}", self.font));
         format!("{base}?{}", params.join("&"))
     }
 }
@@ -1097,7 +1255,13 @@ pub(super) fn overlay_show_of(layer: &ObsLayer) -> Option<String> {
     let query = layer.source_key.split_once('?')?.1;
     query.split('&').find_map(|pair| {
         pair.strip_prefix("show=")
-            .map(|v| v.split(',').next().unwrap_or_default().trim().to_lowercase())
+            .map(|v| {
+                v.split(',')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_lowercase()
+            })
             .filter(|v| !v.is_empty())
     })
 }
@@ -1151,9 +1315,7 @@ pub(super) fn send_overlay_test(show: Option<String>) {
                 std::thread::sleep(std::time::Duration::from_millis(400));
             }
             let body = event.to_string();
-            let Ok(mut stream) =
-                std::net::TcpStream::connect(("127.0.0.1", 8767))
-            else {
+            let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", 8767)) else {
                 return;
             };
             let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
@@ -1334,6 +1496,27 @@ pub(super) fn ui_overlay_anim_settings(
         &mut settings.idle,
         &ANIM_IDLE,
     );
+    combo(
+        ui,
+        "Warna tema:",
+        "overlay_theme",
+        &mut settings.theme,
+        &OVERLAY_THEMES,
+    );
+    combo(
+        ui,
+        "Background:",
+        "overlay_bg",
+        &mut settings.bg,
+        &OVERLAY_BG,
+    );
+    combo(
+        ui,
+        "Font:",
+        "overlay_font",
+        &mut settings.font,
+        &OVERLAY_FONT,
+    );
     changed
 }
 
@@ -1371,10 +1554,7 @@ mod tests {
         assert_eq!(kinds(Some("goal")), ["gift"]);
         assert_eq!(kinds(Some("top3")), ["gift"]);
         assert_eq!(kinds(Some("chat")), ["chat"]);
-        assert_eq!(
-            kinds(Some("activity")),
-            ["chat", "gift", "follow", "share"]
-        );
+        assert_eq!(kinds(Some("activity")), ["chat", "gift", "follow", "share"]);
         assert_eq!(kinds(None), ["gift"]);
         // Only kinds the /overlay/test endpoint whitelists.
         for show in [None, Some("alert"), Some("chat"), Some("activity")] {
@@ -1388,12 +1568,35 @@ mod tests {
     }
 
     #[test]
+    fn branding_texts_clamp_to_min4_max10_and_encode() {
+        // 2 lines pad up to 4 with defaults; empties dropped.
+        let padded = clamp_branding_texts(&["SATU".into(), " ".into(), "DUA".into()]);
+        assert_eq!(padded.len(), 4);
+        assert_eq!(padded[0], "SATU");
+        // 12 lines cap at 10.
+        let many: Vec<String> = (0..12).map(|i| format!("T{i}")).collect();
+        assert_eq!(clamp_branding_texts(&many).len(), 10);
+        // URL: brand param replaced, other params preserved, encoded.
+        let url = branding_url(
+            "http://127.0.0.1:8767/overlay/dwda-overlay-pack/index.html?show=branding&brand=OLD&theme=purple",
+            &["DWDA DEV".into(), "LIVE GAME".into()],
+        );
+        assert_eq!(
+            url,
+            "http://127.0.0.1:8767/overlay/dwda-overlay-pack/index.html?show=branding&theme=purple&brand=DWDA%20DEV%7CLIVE%20GAME"
+        );
+    }
+
+    #[test]
     fn anim_settings_round_trip_through_url_and_payload() {
         let settings = OverlayAnimSettings {
             duration_sec: 5.0,
             enter: "left".into(),
             exit: "fade".into(),
             idle: "float".into(),
+            theme: "purple".into(),
+            bg: "dark".into(),
+            font: "impact".into(),
         };
         // Other params survive; stale anim params are replaced.
         let url = settings.apply_to_url(
@@ -1401,7 +1604,7 @@ mod tests {
         );
         assert_eq!(
             url,
-            "http://127.0.0.1:8767/overlay/dwda-overlay-pack/index.html?show=goal&goal=1000&dur=5&enter=left&exit=fade&idle=float"
+            "http://127.0.0.1:8767/overlay/dwda-overlay-pack/index.html?show=goal&goal=1000&dur=5&enter=left&exit=fade&idle=float&theme=purple&bg=dark&font=impact"
         );
         // Duration 0 = always shown: no dur param.
         let always = OverlayAnimSettings::default();
@@ -1420,14 +1623,220 @@ mod tests {
             enter: valid_anim(Some("bogus"), &ANIM_ENTER, "pop"),
             exit: valid_anim(Some("left"), &ANIM_EXIT, "shrink"),
             idle: valid_anim(Some("shine"), &ANIM_IDLE, "glow"),
+            theme: valid_anim(Some("bogus"), &OVERLAY_THEMES, "pink"),
+            bg: valid_anim(Some("bogus"), &OVERLAY_BG, "transparent"),
+            font: valid_anim(Some("bogus"), &OVERLAY_FONT, "modern"),
         };
         assert_eq!(parsed.duration_sec, 120.0);
         assert_eq!(parsed.enter, "pop");
         assert_eq!(parsed.exit, "left");
         assert_eq!(parsed.idle, "shine");
+        assert_eq!(parsed.theme, "pink");
         layer_payload["dwdaAnim"] = settings.to_payload();
         assert_eq!(layer_payload["dwdaAnim"]["enter"], "left");
     }
+}
+
+/// Branding Roda Teks defaults (owner request 2027-01-01, after the
+/// RVTik Stream example): rotating wheel texts, editable 4-10 lines
+/// in the layer Properties, stored in the payload
+/// (`dwdaBrandingTexts`) and passed as `?brand=A|B|C`.
+pub(super) const BRANDING_DEFAULT_TEXTS: [&str; 6] = [
+    "DWDA DEV",
+    "LIVE GAME",
+    "JASA APLIKASI",
+    "ANDROID NATIVE",
+    "WEBSITE",
+    "DESKTOP",
+];
+pub(super) const BRANDING_MIN_TEXTS: usize = 4;
+pub(super) const BRANDING_MAX_TEXTS: usize = 10;
+
+/// Clamp edited branding texts to the 4-10 rule: trim, drop empties,
+/// cap each line, keep at most 10, pad with defaults up to 4.
+pub(super) fn clamp_branding_texts(texts: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = texts
+        .iter()
+        .map(|t| t.trim().chars().take(40).collect::<String>())
+        .filter(|t| !t.is_empty())
+        .take(BRANDING_MAX_TEXTS)
+        .collect();
+    for def in BRANDING_DEFAULT_TEXTS {
+        if out.len() >= BRANDING_MIN_TEXTS {
+            break;
+        }
+        if !out.iter().any(|t| t == def) {
+            out.push(def.to_string());
+        }
+    }
+    out
+}
+
+pub(super) fn branding_texts_from_layer(layer: &ObsLayer) -> Vec<String> {
+    let stored: Vec<String> = layer
+        .payload
+        .get("dwdaBrandingTexts")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    if stored.is_empty() {
+        BRANDING_DEFAULT_TEXTS
+            .iter()
+            .map(|t| t.to_string())
+            .collect()
+    } else {
+        clamp_branding_texts(&stored)
+    }
+}
+
+fn percent_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Rewrite an overlay URL's `brand` param, preserving the rest.
+pub(super) fn branding_url(url: &str, texts: &[String]) -> String {
+    let (base, query) = url.split_once('?').unwrap_or((url, ""));
+    let mut params: Vec<String> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty() && pair.split('=').next() != Some("brand"))
+        .map(str::to_string)
+        .collect();
+    let joined = texts
+        .iter()
+        .map(|t| percent_encode(t))
+        .collect::<Vec<_>>()
+        .join("%7C");
+    params.push(format!("brand={joined}"));
+    format!("{base}?{}", params.join("&"))
+}
+
+impl StudioLiteApp {
+    /// Applies edited Branding Roda Teks lines from Properties:
+    /// persist in the layer payload and reload the layer URL.
+    pub(super) fn apply_branding_texts(&mut self, layer_id: &str, texts: &[String]) {
+        let texts = clamp_branding_texts(texts);
+        let Some(layer) = self
+            .active_scene_mut()
+            .layers
+            .iter_mut()
+            .find(|l| l.id == layer_id)
+        else {
+            return;
+        };
+        let url = branding_url(&layer.source_key.clone(), &texts);
+        layer.source_key = url.clone();
+        if let Some(obj) = layer.payload.as_object_mut() {
+            obj.insert("url".into(), json!(url));
+            obj.insert("dwdaBrandingTexts".into(), json!(texts));
+        }
+        self.browser_loading_layers
+            .insert(layer_id.to_string(), Instant::now());
+        self.mark_scene_dirty();
+        if !self.studio_mode {
+            self.trigger_scene_sync();
+        }
+        self.save_profile();
+    }
+
+    /// Theme cards (Extension Hub): apply an accent theme to every
+    /// layer of one overlay kind in the active scene. Returns how
+    /// many layers changed (0 = overlay not in the scene yet).
+    pub(super) fn apply_overlay_theme_to_show(&mut self, show: &str, theme: &str) -> usize {
+        let ids: Vec<String> = self
+            .active_scene()
+            .layers
+            .iter()
+            .filter(|l| is_overlay_plugin_layer(l) && overlay_show_of(l).as_deref() == Some(show))
+            .map(|l| l.id.clone())
+            .collect();
+        for id in &ids {
+            let mut settings = self
+                .active_scene()
+                .layers
+                .iter()
+                .find(|l| &l.id == id)
+                .map(OverlayAnimSettings::from_layer)
+                .unwrap_or_default();
+            settings.theme = theme.to_string();
+            self.apply_overlay_anim_settings(id, &settings);
+        }
+        ids.len()
+    }
+
+    /// Current accent theme of the first layer of one overlay kind.
+    pub(super) fn overlay_theme_of_show(&self, show: &str) -> Option<String> {
+        self.active_scene()
+            .layers
+            .iter()
+            .find(|l| is_overlay_plugin_layer(l) && overlay_show_of(l).as_deref() == Some(show))
+            .map(|l| OverlayAnimSettings::from_layer(l).theme)
+    }
+}
+
+/// "Input Teks" editor for Branding Roda Teks in Properties: one
+/// field per line, add/remove rows, min 4 / max 10 enforced by the
+/// buttons. Edits locals; caller applies on Done.
+pub(super) fn ui_branding_texts_settings(ui: &mut egui::Ui, texts: &mut Vec<String>) -> bool {
+    let mut changed = false;
+    ui.separator();
+    ui.label(
+        RichText::new("Branding Roda Teks — Input Teks")
+            .strong()
+            .size(13.0)
+            .color(TEXT_PRIMARY),
+    );
+    ui.label(
+        RichText::new(
+            "Teksnya berputar kayak roda, yang di tengah menyala besar.              Minimal 4 baris, maksimal 10 baris.",
+        )
+        .color(TEXT_MUTED)
+        .size(11.0),
+    );
+    let mut remove_at: Option<usize> = None;
+    for i in 0..texts.len() {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{}.", i + 1)).size(12.0));
+            changed |= ui
+                .add(
+                    egui::TextEdit::singleline(&mut texts[i])
+                        .desired_width(280.0)
+                        .char_limit(40),
+                )
+                .changed();
+            if ui
+                .add_enabled(texts.len() > BRANDING_MIN_TEXTS, egui::Button::new("Hapus"))
+                .clicked()
+            {
+                remove_at = Some(i);
+            }
+        });
+    }
+    if let Some(i) = remove_at {
+        texts.remove(i);
+        changed = true;
+    }
+    if ui
+        .add_enabled(
+            texts.len() < BRANDING_MAX_TEXTS,
+            egui::Button::new("+ Tambah Teks"),
+        )
+        .clicked()
+    {
+        texts.push(String::new());
+        changed = true;
+    }
+    changed
 }
 
 /// Target Gift settings block inside the layer Properties popup

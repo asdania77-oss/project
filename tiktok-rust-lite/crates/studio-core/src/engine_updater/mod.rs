@@ -287,7 +287,9 @@ fn cdn_pack_ready(rt: &Path, pack_id: &str) -> bool {
             .map(|entries| {
                 entries.flatten().any(|entry| {
                     let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                    name.ends_with(".pak") && name != "en-us.pak" && runtime_file_ready(&entry.path())
+                    name.ends_with(".pak")
+                        && name != "en-us.pak"
+                        && runtime_file_ready(&entry.path())
                 })
             })
             .unwrap_or(false),
@@ -450,7 +452,10 @@ pub fn install_cdn_pack(
         move_staged_camera_file(&stage.join(rel), &dst, pack.title)?;
     }
     if !cdn_pack_ready(&rt, pack.id) {
-        return Err(format!("{} was not found in the engine package", pack.title));
+        return Err(format!(
+            "{} was not found in the engine package",
+            pack.title
+        ));
     }
     Ok(())
 }
@@ -1723,13 +1728,25 @@ mod tests {
             "browser-source",
             "resources/app/electron/sdk/lib/MediaSDK_V2/plugins/browser_visual_source.dll"
         ));
-        assert!(classify_cdn_pack_file("browser-source", "capture_service_client.dll"));
+        assert!(classify_cdn_pack_file(
+            "browser-source",
+            "capture_service_client.dll"
+        ));
         assert!(classify_cdn_pack_file("language-pack", "locales/id.pak"));
-        assert!(!classify_cdn_pack_file("language-pack", "locales/en-US.pak"));
-        assert!(!classify_cdn_pack_file("language-pack", "locales/sub/fr.pak"));
+        assert!(!classify_cdn_pack_file(
+            "language-pack",
+            "locales/en-US.pak"
+        ));
+        assert!(!classify_cdn_pack_file(
+            "language-pack",
+            "locales/sub/fr.pak"
+        ));
         assert!(!classify_cdn_pack_file("scene-transitions", "lynx.dll"));
         assert!(!classify_cdn_pack_file("unknown-pack", "locales/id.pak"));
-        assert!(!classify_cdn_pack_file("language-pack", "../locales/id.pak"));
+        assert!(!classify_cdn_pack_file(
+            "language-pack",
+            "../locales/id.pak"
+        ));
 
         // Optional Mobile Casting pack classifier
         assert!(classify_mobile_casting_file(

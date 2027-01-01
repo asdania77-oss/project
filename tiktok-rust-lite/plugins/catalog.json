@@ -1,13 +1,13 @@
 [
   {
-    "description": "Paket overlay live DWDA: alert gift, follow, dan share beranimasi dengan partikel dan suara pop, papan top gifter, Top 3 pemberi hadiah bermahkota dengan avatar asli, target gift, tulisan berjalan pengumuman, chat overlay, dan Aktivitas Live: balok-balok 3D ngeroll berputar terus kayak roda di samping layar berisi komen, gift, follow, share, repost, bergabung, dan tap-tap dengan avatar asli. Waktu tampil, cara datang/pergi, dan efek saat tetap tampil bisa diatur per overlay di Properties. Satu plugin banyak pilihan.",
+    "description": "Paket overlay live DWDA: alert gift/follow/share beranimasi, top gifter, Top 3 pemberi hadiah bermahkota dengan avatar asli, target gift, tulisan berjalan, chat overlay, Aktivitas Live roda teks berputar terus (baris tengah paling gede+nyala, atas/bawah kecil miring memudar; isi otomatis gift/follow/share/komen/join/tap-tap dengan avatar asli), dan Branding Roda Teks. Warna tema, background, dan font bisa dipilih per overlay di Properties. Satu plugin, banyak pilihan.",
     "entry": "index.html",
     "height": 1280,
     "id": "dwda-overlay-pack",
     "name": "DWDA Overlay Pack",
-    "sha256": "9ea48c5860c848c19bede6f1d984fa5794d976bb93024e7dab3563d1525b02c5",
+    "sha256": "7c4dd10ce8d08dda3bb0b515382455a56c7f3d605f2a811502cd18548883f69b",
     "url": "https://raw.githubusercontent.com/asdania77-oss/dwda-overlay-plugins/main/dwda-overlay-pack.zip",
-    "version": "1.4.1",
+    "version": "1.5.1",
     "width": 720
   }
 ]

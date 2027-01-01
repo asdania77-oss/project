@@ -269,7 +269,16 @@ pub(crate) mod winhttp_client {
             OwnedHandle(h)
         };
 
-        request_once(&session, url, range, cancel, on_chunk, MAX_REDIRECT_HOPS, max_bytes, restrict_redirects)
+        request_once(
+            &session,
+            url,
+            range,
+            cancel,
+            on_chunk,
+            MAX_REDIRECT_HOPS,
+            max_bytes,
+            restrict_redirects,
+        )
     }
 
     /// Issues one HTTPS GET (with an optional Range header) through WinHTTP. Automatic 3xx
@@ -376,7 +385,16 @@ pub(crate) mod winhttp_client {
                 ));
             }
             let next_url = follow_redirect_target(url, req.0, &host, restrict_redirects)?;
-            return request_once(session, &next_url, range, cancel, on_chunk, hops_left - 1, max_bytes, restrict_redirects);
+            return request_once(
+                session,
+                &next_url,
+                range,
+                cancel,
+                on_chunk,
+                hops_left - 1,
+                max_bytes,
+                restrict_redirects,
+            );
         }
 
         // Do not buffer a whole installer when a server ignores the Range header.

@@ -48,7 +48,11 @@ fn default_dock_state_for_layout(
         transitions_split,
         vec![StudioDockTab::SceneTransitions],
     );
-    let [left, _audio] = tree.split_right(left, audio_split, vec![StudioDockTab::AudioMixer, StudioDockTab::Soundboard]);
+    let [left, _audio] = tree.split_right(
+        left,
+        audio_split,
+        vec![StudioDockTab::AudioMixer, StudioDockTab::Soundboard],
+    );
     tree.split_right(left, sources_split, vec![StudioDockTab::Sources]);
     dock_state
 }

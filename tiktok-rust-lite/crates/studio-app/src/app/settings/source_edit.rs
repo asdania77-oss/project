@@ -82,6 +82,14 @@ impl StudioLiteApp {
             .map(crate::app::overlay_plugins::overlay_show_of);
         let is_overlay_plugin_layer = overlay_plugin_show.is_some();
         let mut overlay_test_clicked = false;
+        // Branding Roda Teks: editable wheel texts in this popup.
+        let is_branding_layer = overlay_plugin_show
+            .as_ref()
+            .is_some_and(|show| show.as_deref() == Some("branding"));
+        let mut branding_texts = overlay_anim_layer
+            .map(crate::app::overlay_plugins::branding_texts_from_layer)
+            .unwrap_or_default();
+        let mut branding_texts_changed = false;
 
         // The properties window can cover the entire canvas. Show the actual generated card here too.
         let preview_file = self
@@ -199,6 +207,13 @@ impl StudioLiteApp {
                         &mut gift_goal_target,
                         &mut gift_goal_reset,
                     );
+                }
+                if is_branding_layer {
+                    branding_texts_changed |=
+                        crate::app::overlay_plugins::ui_branding_texts_settings(
+                            ui,
+                            &mut branding_texts,
+                        );
                 }
                 if is_overlay_anim_layer {
                     overlay_anim_changed |= crate::app::overlay_plugins::ui_overlay_anim_settings(
@@ -1674,12 +1689,13 @@ impl StudioLiteApp {
         if clicked_done_props && overlay_anim_changed {
             self.apply_overlay_anim_settings(&edit_id, &overlay_anim);
         }
+        if clicked_done_props && branding_texts_changed {
+            self.apply_branding_texts(&edit_id, &branding_texts);
+        }
         if overlay_test_clicked {
             // POST /overlay/test on a background thread; the event is
             // stamped simulated:true and labelled SIMULASI on screen.
-            crate::app::overlay_plugins::send_overlay_test(
-                overlay_plugin_show.clone().flatten(),
-            );
+            crate::app::overlay_plugins::send_overlay_test(overlay_plugin_show.clone().flatten());
             ctx.request_repaint();
         }
         if group_changed {

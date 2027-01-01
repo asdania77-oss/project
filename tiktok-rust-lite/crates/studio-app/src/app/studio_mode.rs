@@ -2141,10 +2141,8 @@ impl StudioLiteApp {
                     self.hub.catalog_loading = false;
                     match result {
                         Ok(plugins) => {
-                            self.hub.catalog_scanned_at = format!(
-                                "Scan terakhir: {} plugin ditemukan.",
-                                plugins.len()
-                            );
+                            self.hub.catalog_scanned_at =
+                                format!("Scan terakhir: {} plugin ditemukan.", plugins.len());
                             self.hub.catalog = plugins;
                             self.hub.catalog_loaded = true;
                             self.hub.catalog_error.clear();

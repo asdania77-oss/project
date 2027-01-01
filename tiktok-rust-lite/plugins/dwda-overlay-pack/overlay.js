@@ -1,12 +1,17 @@
 'use strict';
 /* DWDA Overlay Pack — alert gift/follow/share, top gifter, target gift,
  * tulisan berjalan, chat overlay. Satu plugin, banyak pilihan:
- *   ?show=alert,topgifter,top3,goal,ticker,chat,activity (default: semua nyala;
+ *   ?show=alert,topgifter,top3,goal,ticker,chat,activity,branding (default: semua nyala;
+ *     branding = roda teks berputar, tengah menyala besar;
  *     top3 = podium 3 pemberi hadiah bermahkota + avatar asli;
  *     activity = daftar aktivitas bergulir di samping: komen, gift,
  *     follow, share, repost, bergabung, tap-tap, subscribe)
  *   ?goal=1000&goalLabel=Target+Gift         (target dalam diamond)
  *   ?ticker=Teks+pengumuman                  (tulisan berjalan)
+ *   ?brand=TEKS1|TEKS2|...                  (isi roda branding, 4-10 baris)
+ *   ?theme=blue|purple|pink|green|orange|red|gold|cyan (warna tema)
+ *   ?bg=transparent|dark|blue|purple|glass|accent (background)
+ *   ?font=modern|impact|rounded|mono|serif|condensed
  *   ?test=1                                  (demo simulasi otomatis)
  *   ?dur=5&enter=left&exit=fade&idle=float   (animasi dari Properties:
  *     dur = detik tampil, 0/kosong = selalu tampil / bawaan alert;
@@ -30,7 +35,7 @@
     document.body.classList.add('solo');
     document.body.dataset.show = show[0];
   }
-  ['alert', 'topgifter', 'top3', 'goal', 'ticker', 'chat', 'activity'].forEach(function (name) {
+  ['alert', 'topgifter', 'top3', 'goal', 'ticker', 'chat', 'activity', 'branding'].forEach(function (name) {
     if (!enabled(name)) {
       var el = document.getElementById(name);
       if (el) el.classList.add('hidden');
@@ -38,6 +43,20 @@
   });
 
   var reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* ---- tema warna aksen per overlay (Properties / kartu Theme) ---- */
+  var THEMES = ['blue', 'purple', 'pink', 'green', 'orange', 'red', 'gold', 'cyan'];
+  var theme = (params.get('theme') || 'pink').toLowerCase();
+  if (THEMES.indexOf(theme) === -1) theme = 'pink';
+  document.body.dataset.theme = theme;
+  var BGS = ['transparent', 'dark', 'blue', 'purple', 'glass', 'accent'];
+  var bg = (params.get('bg') || 'transparent').toLowerCase();
+  if (BGS.indexOf(bg) === -1) bg = 'transparent';
+  document.body.dataset.bg = bg;
+  var FONTS = ['modern', 'impact', 'rounded', 'mono', 'serif', 'condensed'];
+  var font = (params.get('font') || 'modern').toLowerCase();
+  if (FONTS.indexOf(font) === -1) font = 'modern';
+  document.body.dataset.font = font;
 
   /* ---- pengaturan animasi dari Properties aplikasi ---- */
   function pickParam(name, allowed, fallback) {
@@ -91,8 +110,13 @@
         applyExit(el, function () { el.classList.add('hidden'); });
       }, anim.dur * 1000);
     }
+    // Roda Aktivitas Live: nyalakan lagi putarannya tiap overlay
+    // ditampilkan (mis. sesudah sembunyi karena durasi habis).
+    if (name === 'activity' && actReady) startActivitySpin();
+    if (name === 'branding' && typeof startBrandingSpin === 'function') startBrandingSpin();
   }
-  ['topgifter', 'top3', 'goal', 'chat', 'ticker', 'activity'].forEach(function (name) {
+  var actReady = false; // true sesudah bagian Aktivitas Live siap
+  ['topgifter', 'top3', 'goal', 'chat', 'ticker', 'activity', 'branding'].forEach(function (name) {
     if (!enabled(name)) return;
     var el = document.getElementById(name);
     if (el) el.classList.remove('hidden');
@@ -425,6 +449,10 @@
     var meta = ACT_META[ev.kind] || { icon: '•', cls: 'act-other' };
     row.className = 'act-row ' + meta.cls;
     row.textContent = '';
+    var dot = document.createElement('span');
+    dot.className = 'act-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    row.appendChild(dot);
     row.appendChild(activityAvatar(ev));
     var body = document.createElement('div');
     body.className = 'act-body';
@@ -448,78 +476,126 @@
   // Susun balok mengikuti lengkung roda + putaran terus-menerus:
   // roda berputar pelan tanpa henti (bukan cuma saat event masuk),
   // balok bergantian lewat posisi depan/tengah lalu berputar ke
-  // belakang atas dan kembali lagi. Event baru masuk di posisi depan
-  // lalu ikut putaran. Ringan: maks 8 balok, transform/opacity saja,
-  // satu rAF yang berhenti klo daftar kosong/tersembunyi.
-  // Putaran mati hanya klo prefers-reduced-motion atau Dudu memilih
-  // efek idle "Tanpa efek" di Properties.
-  var ACT_ROW_VMIN = 9.7; // tinggi balok + jarak antar balok (perkiraan vmin)
-  var ACT_SLOT_MS = 3000; // satu balok lewat depan tiap ±3 detik: pelan, tidak pusing
+  // belakang atas dan kembali lagi. Event baru ngeroll masuk ke
+  // depan tanpa me-reset fase roda (reset bikin roda kelihatan diam
+  // klo event datang beruntun, mis. 4 event tes sekaligus).
+  // Ringan: maks 8 balok, transform/opacity saja, satu interval
+  // 33ms yang berhenti klo daftar kosong/overlay sembunyi.
+  // Putaran roda adalah fitur utama overlay ini (pesanan Dudu:
+  // selalu berputar), jadi TIDAK dimatikan oleh efek idle
+  // "Tanpa efek" maupun prefers-reduced-motion Windows — dua hal
+  // itu dulu bikin balok tampil diam total tanpa keterangan.
+  // Efek idle tetap mengatur glow/float/shine wadahnya saja.
+  // Penggeraknya setInterval, bukan requestAnimationFrame: di
+  // browser source offscreen rAF bisa tidak pernah jalan, interval
+  // tetap jalan (paling lambat ter-throttle 1 detik, fase tetap
+  // maju mengikuti waktu asli jadi tetap kelihatan ngeroll).
+  var ACT_SLOT_MS = 2400; // satu balok lewat depan tiap ±2,4 detik
   var actPhase = 0;       // posisi putaran roda (dalam satuan slot)
-  var actRaf = null;
+  var actAlign = 0;       // sisa putaran cepat biar balok baru sampai depan
+  var actTimer = null;
   var actLastTs = null;
+  var actPitchPx = 0;     // jarak antar balok terukur (px), bukan tebakan vmin
   function activitySpinning() {
-    return enabled('activity') && !reducedMotion && anim.idle !== 'none';
+    return enabled('activity');
+  }
+  function measureActivityPitch(list) {
+    var live = [...list.children].filter(function (el) {
+      return el.dataset && el.dataset.kind && !el.classList.contains('fading');
+    });
+    if (live.length >= 2) {
+      var pitch = Math.abs(live[1].offsetTop - live[0].offsetTop);
+      if (pitch > 4) actPitchPx = pitch;
+    } else if (live.length === 1 && live[0].offsetHeight > 4) {
+      actPitchPx = live[0].offsetHeight * 1.15;
+    }
+    if (!actPitchPx) actPitchPx = Math.max(28, window.innerHeight * 0.09);
+    return actPitchPx;
   }
   function layoutActivity(list, phaseOverride) {
+    // Roda teks persis video acuan: satu baris di tengah paling gede
+    // + nyala (titik indikator ikut menyala), baris atas/bawahnya
+    // makin kecil, miring rotateX mengikuti lengkung roda, memudar.
     var live = [...list.children].filter(function (el) {
       return el.dataset && el.dataset.kind && !el.classList.contains('fading');
     });
     var n = live.length;
+    if (!n) return;
+    var box = document.getElementById('activity');
+    var height = (list.clientHeight || (box && box.clientHeight) || window.innerHeight * 0.5);
+    var pitch = Math.max(26, height / 4.6); // 5 baris kelihatan: tengah +-2
     var phase = typeof phaseOverride === 'number' ? phaseOverride : actPhase;
     live.forEach(function (el, i) {
-      var slot = n - 1 - i; // 0 = terbaru
+      var slot = n - 1 - i; // 0 = event terbaru
       el.classList.toggle('act-old', slot > 4);
-      if (!activitySpinning() && typeof phaseOverride !== 'number') {
-        // Diam: susunan roda statis, terbaru tegak di depan bawah.
-        var a = Math.min(64, slot * 16);
-        el.style.transform = reducedMotion ? '' :
-          'rotateX(' + a + 'deg) translateZ(-' + (slot * 3.4) + 'vmin) scale(' +
-          Math.max(0.82, 1 - slot * 0.03) + ')';
-        el.style.opacity = reducedMotion ? '' : String(Math.max(0.25, 1 - slot * 0.14));
-        el.style.zIndex = String(20 - slot);
-        return;
+      var off;
+      if (n === 1) {
+        // Satu baris pun tetap ngayun halus di tengah, tidak diam mati.
+        off = Math.sin(phase * Math.PI * 2) * 0.12;
+      } else {
+        off = slot - (phase % n);
+        off = ((off % n) + n) % n;
+        if (off > n / 2) off -= n; // -n/2..n/2, 0 = tengah
       }
-      // Posisi melingkar di roda: p=0 depan/tengah bawah, p naik ke
-      // belakang atas, lewat ujung belakang membungkus kembali ke depan.
-      var p = slot - (n > 1 ? phase % n : 0);
-      if (p < -0.5) p += n;
-      var angle = Math.max(-72, Math.min(72, p * 16));
-      var depth = Math.abs(p) * 3.4;
-      var scale = Math.max(0.8, 1 - Math.abs(p) * 0.03);
-      var y = (slot - p) * ACT_ROW_VMIN; // geser mengikuti lengkung roda
+      var a = Math.abs(off);
+      var scale = Math.max(0.52, 1.3 - a * 0.27);
       el.style.transform =
-        'translateY(' + y.toFixed(2) + 'vmin) rotateX(' + angle.toFixed(1) +
-        'deg) translateZ(-' + depth.toFixed(2) + 'vmin) scale(' + scale.toFixed(3) + ')';
-      // Memudar di ujung belakang roda sebelum membungkus ke depan.
-      var fade = p > n - 1.5 ? Math.max(0, (n - 0.5 - p)) : 1;
-      el.style.opacity = String(Math.max(0.12, (1 - Math.abs(p) * 0.13) * fade));
-      el.style.zIndex = String(20 - Math.round(Math.abs(p)));
+        'translateY(calc(-50% + ' + (off * pitch).toFixed(1) + 'px)) rotateX(' +
+        (-off * 18).toFixed(1) + 'deg) scale(' + scale.toFixed(3) + ')';
+      el.style.opacity = String(Math.max(0, 1 - a * 0.36));
+      el.style.zIndex = String(20 - Math.round(a));
+      el.classList.toggle('act-center', a < 0.5);
     });
   }
-  function tickActivity(ts) {
-    actRaf = null;
+  function stopActivitySpin() {
+    if (actTimer) clearInterval(actTimer);
+    actTimer = null;
+    actLastTs = null;
+  }
+  function tickActivity() {
     var list = document.getElementById('activity-list');
     var box = document.getElementById('activity');
     if (!list || !activitySpinning() || (box && box.classList.contains('hidden'))) {
-      actLastTs = null;
-      return; // berhenti; dinyalakan lagi saat event baru masuk
+      stopActivitySpin(); // dinyalakan lagi saat overlay tampil/event baru
+      return;
     }
     var live = [...list.children].filter(function (el) {
       return el.dataset && el.dataset.kind && !el.classList.contains('fading');
     });
-    if (live.length < 2) { actLastTs = null; return; }
-    if (actLastTs === null) actLastTs = ts;
-    actPhase += Math.min(100, ts - actLastTs) / ACT_SLOT_MS;
-    actLastTs = ts;
+    if (!live.length) { stopActivitySpin(); return; }
+    var now = performance.now();
+    if (actLastTs === null) actLastTs = now;
+    // Fase maju mengikuti waktu asli (cap 1 detik buat jaga-jaga
+    // interval ter-throttle), jadi roda tidak pernah melambat diam.
+    var dt = Math.min(1000, Math.max(0, now - actLastTs));
+    actLastTs = now;
+    actPhase += dt / ACT_SLOT_MS;
+    // Balok baru: roda muter maju lebih cepat sampai balok baru
+    // sampai posisi depan (fase kelipatan jumlah balok), tanpa
+    // lompat/reset — event beruntun bikin roda terus ngeroll,
+    // bukan snap balik ke posisi diam.
+    if (actAlign > 0) {
+      var extra = Math.min(actAlign, (dt / 1000) * 1.6);
+      actPhase += extra;
+      actAlign -= extra;
+    }
     layoutActivity(list);
-    actRaf = requestAnimationFrame(tickActivity);
   }
   function startActivitySpin() {
-    if (actRaf || !activitySpinning()) return;
+    if (actTimer || !activitySpinning()) return;
     actLastTs = null;
-    actRaf = requestAnimationFrame(tickActivity);
+    actTimer = setInterval(tickActivity, 33);
+    tickActivity(); // langsung gerak, tidak nunggu interval pertama
   }
+  window.addEventListener('resize', function () {
+    var list = document.getElementById('activity-list');
+    if (list && enabled('activity')) {
+      actPitchPx = 0;
+      measureActivityPitch(list);
+      layoutActivity(list);
+    }
+  });
+  actReady = true;
   function addActivity(ev) {
     if (!enabled('activity') || !ACT_META[ev.kind]) return;
     var list = document.getElementById('activity-list');
@@ -543,7 +619,7 @@
         setTimeout(function () {
           existingLike.classList.remove('act-bump');
           layoutActivity(list);
-        }, reducedMotion ? 0 : 480);
+        }, 480);
         startActivitySpin();
         showPersistent('activity');
         return;
@@ -557,16 +633,16 @@
     row.dataset.user = userKey;
     if (ev.kind === 'like') row.dataset.count = String(Number(ev.count) || 1);
     fillActivityRow(row, ev);
-    if (!reducedMotion) {
-      // Balok baru mulai dari bawah roda, miring ke depan, lalu
-      // berputar masuk ke slot depan saat layout dipasang.
-      row.style.transform = 'rotateX(-72deg) translateY(7vmin) translateZ(-6vmin) scale(.92)';
-      row.style.opacity = '0';
-    }
-    row.classList.add('act-enter'); // transisi hanya saat masuk/pergi,
-    list.appendChild(row);          // putaran terus digerakkan rAF
-    void row.offsetWidth; // kunci posisi awal roda sebelum berputar masuk
-    setTimeout(function () { row.classList.remove('act-enter'); }, 680);
+    // Balok baru mulai transparan, lalu roda muter maju (actAlign)
+    // sampai balok baru di posisi depan: balok lama tidak lompat,
+    // fase roda tidak di-reset, putaran jalan terus.
+    // Tanpa kelas transisi transform: transisi yang di-restart tiap
+    // tick interval bikin balok kelihatan membeku.
+    row.style.opacity = '0';
+    list.appendChild(row);
+    void row.offsetWidth; // kunci opacity awal sebelum layout dipasang
+    actPitchPx = 0;
+    measureActivityPitch(list);
     // Batas balok: yang paling lama berputar pergi ke belakang atas.
     var live = [...list.children].filter(function (el) {
       return el.dataset && el.dataset.kind && !el.classList.contains('fading');
@@ -574,18 +650,119 @@
     while (live.length > ACT_MAX) {
       var old = live.shift();
       old.classList.add('fading', 'act-enter');
-      if (!reducedMotion) {
-        old.style.transform = 'rotateX(82deg) translateY(-4vmin) translateZ(-16vmin) scale(.8)';
-        old.style.opacity = '0';
-      }
+      old.style.transform = 'rotateX(82deg) translateY(-4vmin) translateZ(-16vmin) scale(.8)';
+      old.style.opacity = '0';
       (function (el) {
-        setTimeout(function () { el.remove(); }, reducedMotion ? 0 : EXIT_MS + 140);
+        setTimeout(function () { el.remove(); }, EXIT_MS + 140);
       })(old);
     }
-    actPhase = 0; // balok baru tampil di depan, lalu ikut putaran roda
+    var liveNow = [...list.children].filter(function (el) {
+      return el.dataset && el.dataset.kind && !el.classList.contains('fading');
+    }).length;
+    actAlign = liveNow > 1 ? (liveNow - (actPhase % liveNow)) % liveNow : 0;
     layoutActivity(list);
+    showPersistent('activity'); // sekalian menyalakan putaran roda
     startActivitySpin();
-    showPersistent('activity');
+  }
+
+
+  /* ---------------- branding roda teks ---------------- */
+  // Teks-teks (4-10 baris, bisa diedit di Properties) tersusun kayak
+  // roda vertikal: bergeser otomatis gantian, yang di tengah menyala
+  // besar warna tema, tetangganya miring memudar mengikuti lengkung.
+  // Ringan: maks 10 teks, transform/opacity saja, interval 33ms yang
+  // berhenti klo overlay sembunyi (durasi habis). Putaran adalah
+  // fungsi utama overlay ini, jadi jalan terus seperti roda Aktivitas.
+  var BRAND_DEFAULTS = ['DWDA DEV', 'LIVE GAME', 'JASA APLIKASI',
+                        'ANDROID NATIVE', 'WEBSITE', 'DESKTOP'];
+  function parseBrandTexts(raw) {
+    var texts = String(raw || '').split('|')
+      .map(function (s) { return s.trim().slice(0, 40); })
+      .filter(Boolean)
+      .slice(0, 10);
+    // Minimal 4 baris: kurang dari itu dilengkapi bawaan yang belum ada.
+    for (var i = 0; texts.length < 4 && i < BRAND_DEFAULTS.length; i++) {
+      if (texts.indexOf(BRAND_DEFAULTS[i]) === -1) texts.push(BRAND_DEFAULTS[i]);
+    }
+    return texts.length ? texts : BRAND_DEFAULTS.slice();
+  }
+  var brandTexts = parseBrandTexts(params.get('brand'));
+  var brandWheel = document.getElementById('branding-wheel');
+  var brandItems = brandTexts.map(function (text) {
+    var el = document.createElement('div');
+    el.className = 'brand-item';
+    el.textContent = text;
+    if (brandWheel) brandWheel.appendChild(el);
+    return el;
+  });
+  var BRAND_STEP_MS = 2200; // satu teks di tengah tiap ±2,2 detik
+  var brandPhase = 0;       // posisi roda (satuan baris, boleh pecahan)
+  var brandTimer = null;
+  var brandLastTs = null;
+  function layoutBranding(phaseOverride) {
+    var n = brandItems.length;
+    if (!n || !brandWheel) return;
+    var phase = typeof phaseOverride === 'number' ? phaseOverride : brandPhase;
+    // Pitch mengikuti tinggi wadah: 5 baris kelihatan (tengah +-2).
+    var pitch = Math.max(24, brandWheel.clientHeight / 4.6);
+    brandItems.forEach(function (el, i) {
+      var off = i - phase;
+      off = ((off % n) + n) % n;
+      if (off > n / 2) off -= n; // -n/2..n/2, 0 = tengah
+      var a = Math.abs(off);
+      // Teks panjang diperkecil otomatis biar tidak kepotong samping.
+      if (!el.dataset.fit) {
+        var w = el.scrollWidth;
+        el.dataset.fit = w > 0
+          ? String(Math.min(1, (brandWheel.clientWidth * 0.94) / w))
+          : '1';
+      }
+      var scale = Math.max(0.55, 1.28 - a * 0.26) * Number(el.dataset.fit);
+      el.style.transform =
+        'translateY(calc(-50% + ' + (off * pitch).toFixed(1) + 'px)) rotateX(' +
+        (-off * 17).toFixed(1) + 'deg) scale(' + scale.toFixed(3) + ')';
+      el.style.opacity = String(Math.max(0, 1 - a * 0.34));
+      el.style.zIndex = String(20 - Math.round(a));
+      el.classList.toggle('brand-center', a < 0.5);
+    });
+  }
+  function tickBranding() {
+    var box = document.getElementById('branding');
+    if (!enabled('branding') || (box && box.classList.contains('hidden'))) {
+      stopBrandingSpin(); // dinyalakan lagi saat overlay tampil lagi
+      return;
+    }
+    var now = performance.now();
+    if (brandLastTs === null) brandLastTs = now;
+    var dt = Math.min(1000, Math.max(0, now - brandLastTs));
+    brandLastTs = now;
+    // Diam di tengah sebentar, lalu geser halus ke teks berikutnya:
+    // 55% waktu diam, sisanya bergerak dengan easing.
+    var t = (now % BRAND_STEP_MS) / BRAND_STEP_MS;
+    var move = t < 0.55 ? 0 : (t - 0.55) / 0.45;
+    var eased = move * move * (3 - 2 * move); // smoothstep
+    brandPhase = Math.floor(now / BRAND_STEP_MS) + eased;
+    layoutBranding();
+  }
+  function stopBrandingSpin() {
+    if (brandTimer) clearInterval(brandTimer);
+    brandTimer = null;
+    brandLastTs = null;
+  }
+  function startBrandingSpin() {
+    if (brandTimer || !enabled('branding')) return;
+    brandLastTs = null;
+    brandTimer = setInterval(tickBranding, 33);
+    tickBranding();
+  }
+  window.addEventListener('resize', function () {
+    if (!enabled('branding')) return;
+    brandItems.forEach(function (el) { delete el.dataset.fit; });
+    layoutBranding();
+  });
+  if (enabled('branding')) {
+    layoutBranding(0);
+    startBrandingSpin();
   }
 
   /* ---------------- chat ---------------- */
@@ -852,8 +1029,11 @@
   // simulasi dipicu dari Properties di aplikasi lewat POST /overlay/test.
   // Untuk uji otomatis (DOM-stub): pengaturan yang sedang dipakai.
   window.__dwdaAnim = anim;
+  window.__dwdaBranding = { texts: brandTexts, theme: theme, bg: bg, font: font, parse: parseBrandTexts,
+    layout: layoutBranding, phase: function () { return brandPhase; },
+    tick: tickBranding, timerOn: function () { return !!brandTimer; } };
   window.__dwdaTop3 = { render: renderTop3, gifters: gifters, handleEvent: handleEvent };
-  window.__dwdaActivity = { add: addActivity, text: activityText, max: ACT_MAX, layout: layoutActivity, spinning: activitySpinning, phase: function () { return actPhase; } };
+  window.__dwdaActivity = { add: addActivity, text: activityText, max: ACT_MAX, layout: layoutActivity, spinning: activitySpinning, phase: function () { return actPhase; }, tick: tickActivity, timerOn: function () { return !!actTimer; } };
   if (params.get('test') === '1') {
     setTimeout(runDemo, 800);
     setInterval(runDemo, 5000);
