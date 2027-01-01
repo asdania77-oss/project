@@ -129,7 +129,7 @@ jobs:
             "assets\tiktok-rust-lite-logo.png",
             "NOTICE",
             "target\release\tiktok-rust-lite.exe",
-            "target\release\TikTok-Rust-Lite-Setup-v1.6.25.exe"
+            "target\release\TikTok-Rust-Lite-Setup-v1.6.26.exe"
           )
           foreach ($rel in $required) {
             if (-not (Test-Path $rel)) { Write-Host "::error::Missing package file: $rel"; Get-ChildItem target\release -Filter *.exe -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "target\\release contains: $($_.Name)" }; exit 1 }
@@ -149,5 +149,5 @@ jobs:
           name: tiktok-rust-lite-windows
           path: |
             tiktok-rust-lite/target/release/tiktok-rust-lite.exe
-            tiktok-rust-lite/target/release/TikTok-Rust-Lite-Setup-v1.6.25.exe
+            tiktok-rust-lite/target/release/TikTok-Rust-Lite-Setup-v1.6.26.exe
           if-no-files-found: error
