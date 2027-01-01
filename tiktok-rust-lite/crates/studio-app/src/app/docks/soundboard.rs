@@ -1,100 +1,72 @@
 use super::*;
 
-/// Built-in soundboard effects. Audio is CC0 (Wyzowl SFX kit + Soundza
-/// soundkit, see ~/workspace/sfx-assets) trimmed/normalized to 22.05 kHz
-/// mono WAV and embedded in the exe; "ketawa" is synthesized at runtime.
-/// Playback goes to the default Windows output device, which the live
-/// captures through the Desktop Audio (speaker) channel — so the effect
-/// reaches viewers when Desktop Audio is present and not muted.
-pub(in crate::app) struct BuiltinSound {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub wav: Option<&'static [u8]>,
-}
-
-macro_rules! sb {
-    ($id:literal, $label:literal, $file:literal) => {
-        BuiltinSound {
-            id: $id,
-            label: $label,
-            wav: Some(include_bytes!(concat!(
-                "../../../assets/soundboard/",
-                $file
-            ))),
-        }
-    };
-}
-
-pub(in crate::app) const BUILTIN_SOUNDS: &[BuiltinSound] = &[
-    BuiltinSound {
-        id: "ketawa",
-        label: "😂 Ketawa",
-        wav: None,
-    },
-    sb!("tepuk-tangan", "👏 Tepuk Tangan", "tepuk-tangan.wav"),
-    sb!("sorak-stadion", "📣 Sorak Stadion", "sorak-stadion.wav"),
-    sb!("drumroll", "🥁 Drumroll", "drumroll.wav"),
-    sb!("trompet", "🎺 Trompet Fanfare", "trompet.wav"),
-    sb!("menang", "🏆 Menang", "menang.wav"),
-    sb!("gagal", "🎭 Gagal Wah-Wah", "gagal.wav"),
-    sb!("koin", "🪙 Koin Berjatuhan", "koin.wav"),
-    sb!("lonceng", "🔔 Lonceng", "lonceng.wav"),
-    sb!("kembang-api", "🎆 Kembang Api", "kembang-api.wav"),
-    sb!("confetti", "🎉 Confetti", "confetti.wav"),
-    sb!("pesta", "🥳 Pesta", "pesta.wav"),
-    sb!("boom", "💥 Boom", "boom.wav"),
-    sb!("whoosh", "💨 Whoosh", "whoosh.wav"),
-    sb!("riser", "📈 Riser Tegang", "riser.wav"),
-];
-
+/// Soundboard effects come from an installed DWDA plug-in pack
+/// (Extension Hub > Plugin DWDA, kind "soundboard": extension.json +
+/// sounds.json + audio files), never embedded in the app, so effects
+/// update by updating the plug-in alone. The app is only the host:
+/// dock UI, custom user sounds, gift triggers, playback to the default
+/// output device (captured live through Desktop Audio).
 pub(in crate::app) const CUSTOM_EFFECT_PREFIX: &str = "custom:";
 
-/// Adult male-ish chuckle: five "ha" bursts, ~115 Hz falling pitch,
-/// harmonic stack with a formant-ish emphasis. Synthesized, no asset.
-fn synthesize_laugh_wav() -> Vec<u8> {
-    let sample_rate: u32 = 22_050;
-    let mut samples: Vec<i16> = Vec::new();
-    for burst in 0..5 {
-        let dur = 0.16 - burst as f32 * 0.012;
-        let count = (sample_rate as f32 * dur) as usize;
-        let f0 = 128.0 - burst as f32 * 7.0;
-        for i in 0..count {
-            let t = i as f32 / sample_rate as f32;
-            let frac = i as f32 / count.max(1) as f32;
-            let pitch = f0 * (1.0 - 0.18 * frac);
-            let phase = 2.0 * std::f32::consts::PI * pitch * t;
-            let wave = phase.sin()
-                + 0.55 * (2.0 * phase).sin()
-                + 0.38 * (3.0 * phase).sin()
-                + 0.22 * (5.0 * phase).sin()
-                + 0.12 * (7.0 * phase).sin();
-            let env = (frac * 9.0).min(1.0) * (1.0 - frac).powf(1.3);
-            samples.push((wave * env * 0.30 * i16::MAX as f32) as i16);
+#[derive(Debug, Clone)]
+pub(in crate::app) struct PluginSound {
+    pub id: String,
+    pub label: String,
+    pub path: String,
+}
+
+fn load_plugin_sounds(userdata: &std::path::Path) -> Vec<PluginSound> {
+    let mut out = Vec::new();
+    for ext in studio_core::extensions::list_installed_extensions(userdata) {
+        if !ext.present || !ext.kind.eq_ignore_ascii_case("soundboard") {
+            continue;
         }
-        // Short breath gap between bursts.
-        samples.extend(std::iter::repeat_n(
-            0i16,
-            (sample_rate as f32 * 0.045) as usize,
-        ));
+        let dir = studio_core::extensions::extensions_dir(userdata).join(&ext.id);
+        let Ok(raw) = std::fs::read(dir.join("sounds.json")) else { continue };
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&raw) else { continue };
+        let Some(items) = value.get("sounds").and_then(|v| v.as_array()) else { continue };
+        for item in items {
+            let (Some(id), Some(file)) = (
+                item.get("id").and_then(|v| v.as_str()),
+                item.get("file").and_then(|v| v.as_str()),
+            ) else { continue };
+            // Plain relative file names only, inside the pack folder.
+            if file.contains(['/', '\\', ':']) || file.starts_with('.') {
+                continue;
+            }
+            let path = dir.join(file);
+            if !path.is_file() || out.iter().any(|s: &PluginSound| s.id == id) {
+                continue;
+            }
+            out.push(PluginSound {
+                id: id.to_string(),
+                label: item
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(id)
+                    .to_string(),
+                path: path.to_string_lossy().into_owned(),
+            });
+        }
     }
-    let data_bytes = (samples.len() * 2) as u32;
-    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&sample_rate.to_le_bytes());
-    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_bytes.to_le_bytes());
-    for s in samples {
-        wav.extend_from_slice(&s.to_le_bytes());
+    out
+}
+
+/// Cached plug-in effects, refreshed at most every 3 seconds so
+/// installing/removing/updating the plug-in shows up without restart
+/// and without touching the disk every frame.
+pub(in crate::app) fn plugin_sounds(userdata: &std::path::Path) -> Vec<PluginSound> {
+    use std::sync::Mutex;
+    static CACHE: Mutex<Option<(std::time::Instant, Vec<PluginSound>)>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, sounds)) = &*cache {
+        if at.elapsed() < std::time::Duration::from_secs(3) {
+            return sounds.clone();
+        }
     }
-    wav
+    let sounds = load_plugin_sounds(userdata);
+    *cache = Some((std::time::Instant::now(), sounds.clone()));
+    sounds
 }
 
 /// Scales 16-bit PCM samples inside a WAV byte buffer (data chunk only).
@@ -257,17 +229,24 @@ pub(in crate::app) fn stop_soundboard() {
     }
 }
 
-/// Resolves an effect id (builtin id or `custom:<path>`) and plays it.
-pub(in crate::app) fn play_soundboard_effect(effect: &str, volume: f32) {
+/// Resolves an effect id and plays it: user replacement file first,
+/// then the installed soundboard plug-in's file, then `custom:<path>`.
+pub(in crate::app) fn play_soundboard_effect(
+    effect: &str,
+    volume: f32,
+    userdata: &std::path::Path,
+    overrides: &[crate::obs_model::SoundboardEffectOverride],
+) {
     if let Some(path) = effect.strip_prefix(CUSTOM_EFFECT_PREFIX) {
         play_soundboard_file(path, volume);
         return;
     }
-    if let Some(sound) = BUILTIN_SOUNDS.iter().find(|s| s.id == effect) {
-        match sound.wav {
-            Some(bytes) => play_soundboard_wav(bytes.to_vec(), volume),
-            None => play_soundboard_wav(synthesize_laugh_wav(), volume),
-        }
+    if let Some(o) = overrides.iter().find(|o| o.effect_id == effect) {
+        play_soundboard_file(&o.path, volume);
+        return;
+    }
+    if let Some(sound) = plugin_sounds(userdata).iter().find(|s| s.id == effect) {
+        play_soundboard_file(&sound.path, volume);
     }
 }
 
@@ -286,6 +265,48 @@ pub(in crate::app) fn gift_trigger_matches(
     }
     let needle = rule.gift_name.trim().to_ascii_lowercase();
     needle.is_empty() || gift_name.to_ascii_lowercase().contains(&needle)
+}
+
+
+/// Common TikTok gifts (name, coins) offered in the trigger dropdown so
+/// the user picks instead of typing. Values are the usual catalogue
+/// prices; gifts actually seen live are listed above these with the
+/// exact coin value observed.
+pub(in crate::app) const KNOWN_TIKTOK_GIFTS: &[(&str, u64)] = &[
+    ("Rose", 1), ("TikTok", 1), ("GG", 1), ("Ice Cream Cone", 1),
+    ("Finger Heart", 5), ("Perfume", 20), ("Doughnut", 30),
+    ("Paper Crane", 99), ("Sunglasses", 199), ("Heart Me", 5),
+    ("Love You", 5), ("Hand Heart", 100), ("Money Gun", 500),
+    ("Galaxy", 1000), ("Confetti", 100), ("Cap", 99),
+    ("Boxing Gloves", 299), ("Motorcycle", 2988), ("Sports Car", 7000),
+    ("Lion", 29999), ("TikTok Universe", 34999), ("Universe", 34999),
+    ("Castle", 20000), ("Planet", 15000), ("Rocket", 20000),
+    ("Whale", 2150), ("Corgi", 299), ("Panda Hug", 299),
+    ("Music Play", 399), ("Star", 99), ("Fireworks", 1088),
+    ("Private Jet", 4888), ("Yacht", 7499), ("Diamond", 2999),
+    ("Crown", 1999), ("Treasure Box", 500), ("Balloon", 10),
+    ("Birthday Cake", 299), ("Champagne", 299), ("Disco Ball", 1000),
+];
+
+/// Merges seen-live gifts (first, marked) with the known catalogue,
+/// de-duplicated case-insensitively. Returns (name, coins, seen_live).
+pub(in crate::app) fn gift_dropdown_options(
+    seen: &[crate::obs_model::SoundboardSeenGift],
+) -> Vec<(String, u64, bool)> {
+    let mut out: Vec<(String, u64, bool)> = Vec::new();
+    for g in seen {
+        if !g.name.trim().is_empty()
+            && !out.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(&g.name))
+        {
+            out.push((g.name.clone(), g.coins, true));
+        }
+    }
+    for (name, coins) in KNOWN_TIKTOK_GIFTS {
+        if !out.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(name)) {
+            out.push((name.to_string(), *coins, false));
+        }
+    }
+    out
 }
 
 impl StudioLiteApp {
@@ -342,23 +363,109 @@ impl StudioLiteApp {
         egui::ScrollArea::vertical()
             .id_salt("soundboard_scroll")
             .show(ui, |ui| {
-                let cols = ((ui.available_width() / 150.0).floor() as usize).clamp(1, 4);
+                let userdata = userdata_dir(&self.project_root);
+                let sounds = plugin_sounds(&userdata);
+                if sounds.is_empty() {
+                    ui.label(
+                        RichText::new(
+                            "🔌 Plugin Soundboard belum terpasang. Pasang di Extension Hub > Plugin DWDA > DWDA Soundboard, nanti efeknya muncul di sini. Update efek cukup update plugin-nya, tanpa update aplikasi.",
+                        )
+                        .color(Color32::from_rgb(0xf5, 0xc2, 0x42)),
+                    );
+                }
+                let hidden = self.profile.soundboard_hidden_effects.clone();
+                let overrides = self.profile.soundboard_effect_overrides.clone();
+                let mut hide_id: Option<String> = None;
+                let mut restore_id: Option<String> = None;
+                let mut reset_id: Option<String> = None;
+                let visible: Vec<_> = sounds
+                    .iter()
+                    .filter(|s| !hidden.contains(&s.id))
+                    .collect();
+                let cols = ((ui.available_width() / 210.0).floor() as usize).clamp(1, 3);
                 egui::Grid::new("soundboard_grid")
                     .num_columns(cols)
                     .spacing([6.0, 6.0])
                     .show(ui, |ui| {
-                        for (i, sound) in BUILTIN_SOUNDS.iter().enumerate() {
-                            if ui
-                                .add_sized([146.0, 34.0], egui::Button::new(sound.label))
-                                .clicked()
-                            {
-                                play_soundboard_effect(sound.id, volume);
-                            }
+                        for (i, sound) in visible.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                let replaced =
+                                    overrides.iter().any(|o| o.effect_id == sound.id);
+                                if ui
+                                    .add_sized(
+                                        [146.0, 34.0],
+                                        egui::Button::new(if replaced {
+                                            format!("{} ✎", sound.label)
+                                        } else {
+                                            sound.label.clone()
+                                        }),
+                                    )
+                                    .clicked()
+                                {
+                                    play_soundboard_effect(
+                                        &sound.id,
+                                        volume,
+                                        &userdata,
+                                        &overrides,
+                                    );
+                                }
+                                if ui
+                                    .button("🔁")
+                                    .on_hover_text("Ganti file efek ini")
+                                    .clicked()
+                                {
+                                    self.spawn_native_soundboard_picker_for(Some(
+                                        sound.id.clone(),
+                                    ));
+                                }
+                                if replaced
+                                    && ui
+                                        .button("↩")
+                                        .on_hover_text("Balik ke file plugin")
+                                        .clicked()
+                                {
+                                    reset_id = Some(sound.id.clone());
+                                }
+                                if ui
+                                    .button("🗑")
+                                    .on_hover_text("Hapus efek ini")
+                                    .clicked()
+                                {
+                                    hide_id = Some(sound.id.clone());
+                                }
+                            });
                             if (i + 1) % cols == 0 {
                                 ui.end_row();
                             }
                         }
                     });
+                let hidden_sounds: Vec<_> =
+                    sounds.iter().filter(|s| hidden.contains(&s.id)).collect();
+                if !hidden_sounds.is_empty() {
+                    ui.label(RichText::new("Efek dihapus:").small().weak());
+                    for sound in hidden_sounds {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&sound.label).small().weak());
+                            if ui.button("↩ Munculkan lagi").clicked() {
+                                restore_id = Some(sound.id.clone());
+                            }
+                        });
+                    }
+                }
+                if let Some(id) = hide_id {
+                    self.profile.soundboard_hidden_effects.push(id);
+                    self.save_profile();
+                }
+                if let Some(id) = restore_id {
+                    self.profile.soundboard_hidden_effects.retain(|h| h != &id);
+                    self.save_profile();
+                }
+                if let Some(id) = reset_id {
+                    self.profile
+                        .soundboard_effect_overrides
+                        .retain(|o| o.effect_id != id);
+                    self.save_profile();
+                }
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Suara Saya").strong());
@@ -434,15 +541,17 @@ impl StudioLiteApp {
         });
         ui.label(
             RichText::new(
-                "Gift masuk yang cocok langsung bunyi sendiri. Nama gift kosong = semua gift.",
+                "Gift masuk yang cocok langsung bunyi sendiri. Pilih gift dari dropdown — ★ = pernah masuk live kamu, otomatis ketambah.",
             )
             .small()
             .weak(),
         );
         // Effect choices: builtins + custom files.
-        let mut choices: Vec<(String, String)> = BUILTIN_SOUNDS
+        let userdata = userdata_dir(&self.project_root);
+        let mut choices: Vec<(String, String)> = plugin_sounds(&userdata)
             .iter()
-            .map(|s| (s.id.to_string(), s.label.to_string()))
+            .filter(|s| !self.profile.soundboard_hidden_effects.contains(&s.id))
+            .map(|s| (s.id.clone(), s.label.clone()))
             .collect();
         for entry in &self.profile.soundboard_custom {
             choices.push((
@@ -460,28 +569,59 @@ impl StudioLiteApp {
                     self.profile.soundboard_gift_triggers[i].enabled = enabled;
                     changed = true;
                 }
-                let mut gift = rule.gift_name.clone();
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut gift)
-                            .hint_text("Nama gift (mis. Rose)")
-                            .desired_width(110.0),
-                    )
-                    .changed()
-                {
-                    self.profile.soundboard_gift_triggers[i].gift_name = gift;
-                    changed = true;
-                }
-                ui.label("min");
-                let mut coins = rule.min_coins;
-                if ui
-                    .add(egui::DragValue::new(&mut coins).range(0..=1_000_000))
-                    .changed()
-                {
-                    self.profile.soundboard_gift_triggers[i].min_coins = coins;
-                    changed = true;
-                }
-                ui.label("koin →");
+                let gift_options = gift_dropdown_options(&self.profile.soundboard_seen_gifts);
+                let selected = if rule.gift_name.trim().is_empty() {
+                    "🎁 Semua gift".to_string()
+                } else {
+                    match gift_options
+                        .iter()
+                        .find(|(n, _, _)| n.eq_ignore_ascii_case(rule.gift_name.trim()))
+                    {
+                        Some((n, coins, seen)) => format!(
+                            "{} {} — {} koin",
+                            if *seen { "★" } else { "🎁" },
+                            n,
+                            coins
+                        ),
+                        None => rule.gift_name.clone(),
+                    }
+                };
+                egui::ComboBox::from_id_salt(("sb_trigger_gift", i))
+                    .selected_text(selected)
+                    .width(170.0)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(rule.gift_name.trim().is_empty(), "🎁 Semua gift")
+                            .clicked()
+                        {
+                            self.profile.soundboard_gift_triggers[i].gift_name = String::new();
+                            self.profile.soundboard_gift_triggers[i].min_coins = 0;
+                            changed = true;
+                        }
+                        for (name, coins, seen) in &gift_options {
+                            let label = format!(
+                                "{} {} — {} koin{}",
+                                if *seen { "★" } else { "🎁" },
+                                name,
+                                coins,
+                                if *seen { " (pernah masuk)" } else { "" }
+                            );
+                            if ui
+                                .selectable_label(
+                                    rule.gift_name.eq_ignore_ascii_case(name),
+                                    label,
+                                )
+                                .clicked()
+                            {
+                                self.profile.soundboard_gift_triggers[i].gift_name =
+                                    name.clone();
+                                // Coins come from TikTok automatically.
+                                self.profile.soundboard_gift_triggers[i].min_coins = *coins;
+                                changed = true;
+                            }
+                        }
+                    });
+                ui.label(format!("{} koin →", rule.min_coins));
                 let current_label = choices
                     .iter()
                     .find(|(id, _)| *id == rule.effect)
@@ -517,6 +657,40 @@ impl StudioLiteApp {
         &mut self,
         items: &[crate::obs_model::LiveFeedItem],
     ) {
+        // Remember every gift seen live so it appears in the dropdown.
+        let mut seen_changed = false;
+        for item in items {
+            if item.kind != LiveFeedKind::Gift || item.gift_name.trim().is_empty() {
+                continue;
+            }
+            match self
+                .profile
+                .soundboard_seen_gifts
+                .iter_mut()
+                .find(|g| g.name.eq_ignore_ascii_case(item.gift_name.trim()))
+            {
+                Some(g) => {
+                    if item.diamonds > 0 && g.coins != item.diamonds {
+                        g.coins = item.diamonds;
+                        seen_changed = true;
+                    }
+                }
+                None => {
+                    self.profile.soundboard_seen_gifts.insert(
+                        0,
+                        crate::obs_model::SoundboardSeenGift {
+                            name: item.gift_name.trim().to_string(),
+                            coins: item.diamonds,
+                        },
+                    );
+                    seen_changed = true;
+                }
+            }
+        }
+        self.profile.soundboard_seen_gifts.truncate(60);
+        if seen_changed {
+            self.save_profile();
+        }
         if self.profile.soundboard_gift_triggers.is_empty() {
             return;
         }
@@ -537,7 +711,12 @@ impl StudioLiteApp {
                     self.soundboard_trigger_last.resize(i + 1, None);
                 }
                 self.soundboard_trigger_last[i] = Some(std::time::Instant::now());
-                play_soundboard_effect(&rule.effect, volume);
+                play_soundboard_effect(
+                    &rule.effect,
+                    volume,
+                    &userdata_dir(&self.project_root),
+                    &self.profile.soundboard_effect_overrides,
+                );
             }
         }
     }
@@ -548,18 +727,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builtin_sounds_are_valid_wav() {
-        assert!(BUILTIN_SOUNDS.len() >= 12);
-        for sound in BUILTIN_SOUNDS {
-            if let Some(wav) = sound.wav {
-                assert_eq!(&wav[0..4], b"RIFF", "{}", sound.id);
-                assert_eq!(&wav[8..12], b"WAVE", "{}", sound.id);
-                assert!(wav.len() > 10_000, "{}", sound.id);
-            }
-        }
-        let laugh = synthesize_laugh_wav();
-        assert_eq!(&laugh[0..4], b"RIFF");
-        assert!(laugh.len() > 20_000);
+    fn plugin_sounds_load_from_pack() {
+        let dir = std::env::temp_dir().join(format!("sb-plugin-test-{}", std::process::id()));
+        let pack = dir.join("extensions").join("dwda-soundboard");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(pack.join("tepuk.wav"), b"RIFFxxxxWAVE").unwrap();
+        std::fs::write(
+            pack.join("sounds.json"),
+            br#"{"sounds":[{"id":"tepuk","label":"Tepuk","file":"tepuk.wav"},{"id":"jahat","label":"X","file":"../evil.wav"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("extensions").join("installed.json"),
+            br#"{"extensions":[{"id":"dwda-soundboard","name":"DWDA Soundboard","kind":"soundboard","source":"test","installed_unix":0,"file_count":2,"total_bytes":1,"zip_md5":""}]}"#,
+        )
+        .unwrap();
+        let sounds = load_plugin_sounds(&dir);
+        assert_eq!(sounds.len(), 1);
+        assert_eq!(sounds[0].id, "tepuk");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gift_dropdown_seen_first_no_dupes() {
+        let seen = vec![
+            crate::obs_model::SoundboardSeenGift { name: "rose".into(), coins: 1 },
+            crate::obs_model::SoundboardSeenGift { name: "Gift Aneh".into(), coins: 42 },
+        ];
+        let opts = gift_dropdown_options(&seen);
+        assert_eq!(opts[0].0, "rose");
+        assert!(opts[0].2);
+        assert_eq!(opts[1].0, "Gift Aneh");
+        assert_eq!(opts.iter().filter(|(n, _, _)| n.eq_ignore_ascii_case("rose")).count(), 1);
+        assert!(opts.iter().any(|(n, c, _)| n == "Lion" && *c == 29999));
+        assert!(opts.len() >= 30);
     }
 
     #[test]

@@ -1,0 +1,79 @@
+{
+  "sounds": [
+    {
+      "id": "ketawa",
+      "label": "😂 Ketawa",
+      "file": "ketawa.wav"
+    },
+    {
+      "id": "tepuk-tangan",
+      "label": "👏 Tepuk Tangan",
+      "file": "tepuk-tangan.wav"
+    },
+    {
+      "id": "sorak-stadion",
+      "label": "📣 Sorak Stadion",
+      "file": "sorak-stadion.wav"
+    },
+    {
+      "id": "drumroll",
+      "label": "🥁 Drumroll",
+      "file": "drumroll.wav"
+    },
+    {
+      "id": "trompet",
+      "label": "🎺 Trompet Fanfare",
+      "file": "trompet.wav"
+    },
+    {
+      "id": "menang",
+      "label": "🏆 Menang",
+      "file": "menang.wav"
+    },
+    {
+      "id": "gagal",
+      "label": "🎭 Gagal Wah-Wah",
+      "file": "gagal.wav"
+    },
+    {
+      "id": "koin",
+      "label": "🪙 Koin Berjatuhan",
+      "file": "koin.wav"
+    },
+    {
+      "id": "lonceng",
+      "label": "🔔 Lonceng",
+      "file": "lonceng.wav"
+    },
+    {
+      "id": "kembang-api",
+      "label": "🎆 Kembang Api",
+      "file": "kembang-api.wav"
+    },
+    {
+      "id": "confetti",
+      "label": "🎉 Confetti",
+      "file": "confetti.wav"
+    },
+    {
+      "id": "pesta",
+      "label": "🥳 Pesta",
+      "file": "pesta.wav"
+    },
+    {
+      "id": "boom",
+      "label": "💥 Boom",
+      "file": "boom.wav"
+    },
+    {
+      "id": "whoosh",
+      "label": "💨 Whoosh",
+      "file": "whoosh.wav"
+    },
+    {
+      "id": "riser",
+      "label": "📈 Riser Tegang",
+      "file": "riser.wav"
+    }
+  ]
+}

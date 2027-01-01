@@ -1,0 +1,7 @@
+{
+  "id": "dwda-soundboard",
+  "name": "DWDA Soundboard",
+  "version": "1.0.0",
+  "description": "Plugin soundboard DWDA: 15 efek suara live (ketawa, tepuk tangan, sorak, drumroll, trompet, dll). Efek bisa dihapus/diganti file-nya di panel Soundboard, trigger otomatis per gift TikTok.",
+  "kind": "soundboard"
+}

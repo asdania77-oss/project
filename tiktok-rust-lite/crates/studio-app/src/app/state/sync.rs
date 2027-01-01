@@ -1300,6 +1300,10 @@ impl StudioLiteApp {
     }
 
     pub(in crate::app) fn spawn_native_soundboard_picker(&self) {
+        self.spawn_native_soundboard_picker_for(None);
+    }
+
+    pub(in crate::app) fn spawn_native_soundboard_picker_for(&self, replace_effect: Option<String>) {
         let tx = self.tx.clone();
         let ctx = self.egui_ctx.clone();
         thread::spawn(move || {
@@ -1312,7 +1316,10 @@ impl StudioLiteApp {
             {
                 let picked = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 if !picked.is_empty() {
-                    let _ = tx.send(WorkerMsg::SoundboardFilePicked(picked));
+                    let _ = tx.send(match replace_effect {
+                        Some(id) => WorkerMsg::SoundboardReplacePicked(id, picked),
+                        None => WorkerMsg::SoundboardFilePicked(picked),
+                    });
                     ctx.request_repaint();
                 }
             }

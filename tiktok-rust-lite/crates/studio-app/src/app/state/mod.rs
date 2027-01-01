@@ -204,6 +204,7 @@ pub(in crate::app) enum WorkerMsg {
     },
     AlertBgImagePicked(String),
     SoundboardFilePicked(String),
+    SoundboardReplacePicked(String, String),
     AlertCardRendered {
         layer_id: String,
         path: String,

@@ -682,10 +682,16 @@ pub fn install_catalog_plugin(
         }
     }
     let installed = install_zip_bytes(userdata, &bytes, &url, &plugin.id)?;
-    if installed.id != plugin.id
-        || !installed.kind.eq_ignore_ascii_case("overlay")
-        || installed.entry.is_empty()
-    {
+    let kind_ok = if plugin.kind.eq_ignore_ascii_case("soundboard") {
+        installed.kind.eq_ignore_ascii_case("soundboard")
+            && extensions_dir(userdata)
+                .join(&installed.id)
+                .join("sounds.json")
+                .is_file()
+    } else {
+        installed.kind.eq_ignore_ascii_case("overlay") && !installed.entry.is_empty()
+    };
+    if installed.id != plugin.id || !kind_ok {
         let _ = remove_extension(userdata, &installed.id);
         return Err(format!(
             "Plugin '{}' ditolak: isi paket tidak sesuai katalog.",

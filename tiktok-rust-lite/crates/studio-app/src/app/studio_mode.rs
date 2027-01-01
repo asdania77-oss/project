@@ -1520,6 +1520,15 @@ impl StudioLiteApp {
                         self.save_profile();
                     }
                 }
+                WorkerMsg::SoundboardReplacePicked(effect_id, path) => {
+                    self.profile
+                        .soundboard_effect_overrides
+                        .retain(|o| o.effect_id != effect_id);
+                    self.profile.soundboard_effect_overrides.push(
+                        crate::obs_model::SoundboardEffectOverride { effect_id, path },
+                    );
+                    self.save_profile();
+                }
                 WorkerMsg::AlertBgImagePicked(path) => {
                     self.profile.live_feed_settings.alert_bg_image_path = path;
                     self.alert_bg_cached_image = None;

@@ -26,6 +26,22 @@ pub struct SoundboardGiftTrigger {
     pub effect: String,
 }
 
+/// A gift actually seen arriving in this user's live, remembered so the
+/// soundboard trigger dropdown can offer it without manual typing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundboardSeenGift {
+    pub name: String,
+    #[serde(default)]
+    pub coins: u64,
+}
+
+/// User replacement file for one soundboard plug-in effect.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundboardEffectOverride {
+    pub effect_id: String,
+    pub path: String,
+}
+
 fn default_soundboard_volume() -> f32 {
     0.8
 }
@@ -164,6 +180,15 @@ pub struct ObsProfile {
     pub soundboard_custom: Vec<SoundboardCustomSound>,
     #[serde(default)]
     pub soundboard_gift_triggers: Vec<SoundboardGiftTrigger>,
+    /// Gifts seen in live, newest first, for the trigger dropdown.
+    #[serde(default)]
+    pub soundboard_seen_gifts: Vec<SoundboardSeenGift>,
+    /// Plug-in effect ids the user deleted from the soundboard.
+    #[serde(default)]
+    pub soundboard_hidden_effects: Vec<String>,
+    /// Plug-in effects whose file the user replaced with their own.
+    #[serde(default)]
+    pub soundboard_effect_overrides: Vec<SoundboardEffectOverride>,
     #[serde(default)]
     pub hidden_docks: [bool; 5],
     #[serde(default)]
@@ -379,6 +404,9 @@ impl Default for ObsProfile {
             soundboard_volume: default_soundboard_volume(),
             soundboard_custom: Vec::new(),
             soundboard_gift_triggers: Vec::new(),
+            soundboard_seen_gifts: Vec::new(),
+            soundboard_hidden_effects: Vec::new(),
+            soundboard_effect_overrides: Vec::new(),
             hidden_docks: [false; 5],
             dock_layout: DockLayout::default(),
             download_gift_images: true,

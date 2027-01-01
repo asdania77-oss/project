@@ -9,5 +9,14 @@
     "url": "https://raw.githubusercontent.com/asdania77-oss/dwda-overlay-plugins/main/dwda-overlay-pack.zip",
     "version": "1.5.1",
     "width": 720
+  },
+  {
+    "description": "Plugin soundboard DWDA: 15 efek suara live (ketawa, tepuk tangan, sorak stadion, drumroll, trompet, menang, gagal, koin, lonceng, kembang api, confetti, pesta, boom, whoosh, riser). Pasang dari sini, efek muncul di panel Soundboard, bisa dihapus/diganti file-nya, dan bisa bunyi otomatis saat gift TikTok tertentu masuk. Update efek cukup update plugin ini.",
+    "id": "dwda-soundboard",
+    "kind": "soundboard",
+    "name": "DWDA Soundboard",
+    "sha256": "5e3a20803a17b7217ec06e2289b772e44fcaa08be975e99b7a788f69dae739ae",
+    "url": "https://raw.githubusercontent.com/asdania77-oss/dwda-overlay-plugins/main/dwda-soundboard-pack.zip",
+    "version": "1.0.0"
   }
 ]
