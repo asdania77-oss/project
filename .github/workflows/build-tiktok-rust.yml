@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - "tiktok-rust-lite/**"
+      - "tiktok-rust-lite-source.zip"
       - ".github/workflows/build-tiktok-rust.yml"
 
 permissions:
@@ -24,14 +25,7 @@ jobs:
         shell: pwsh
         working-directory: .
         run: |
-          # Source files in the repo are canonical; the archive is only a
-          # bootstrap. Extracting it over the tree would revert newer
-          # commits (e.g. the /game Browser Source endpoint).
-          if (-not (Test-Path tiktok-rust-lite\Cargo.toml)) {
-            Expand-Archive -Path tiktok-rust-lite-source.zip -DestinationPath . -Force
-          } else {
-            Write-Host "Repo source present; skipping archive extract."
-          }
+          Expand-Archive -Path tiktok-rust-lite-source.zip -DestinationPath . -Force
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add tiktok-rust-lite
@@ -138,7 +132,7 @@ jobs:
             "target\release\TikTok-Rust-Lite-Setup-v1.6.12.exe"
           )
           foreach ($rel in $required) {
-            if (-not (Test-Path $rel)) { Write-Host "::error::Missing package file: $rel"; exit 1 }
+            if (-not (Test-Path $rel)) { Write-Host "::error::Missing package file: $rel"; Get-ChildItem target\release -Filter *.exe -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "target\\release contains: $($_.Name)" }; exit 1 }
           }
           Get-ChildItem bridge\app -Recurse -Filter *.js |
             Where-Object { $_.FullName -notmatch 'node_modules' } |
