@@ -848,7 +848,8 @@
       handleEvent(Object.assign({ simulated: true }, ev));
     });
   }
-  document.getElementById('test-btn').addEventListener('click', runDemo);
+  // Tombol Test tidak ditampilkan di overlay (biar tidak ikut ke penonton);
+  // simulasi dipicu dari Properties di aplikasi lewat POST /overlay/test.
   // Untuk uji otomatis (DOM-stub): pengaturan yang sedang dipakai.
   window.__dwdaAnim = anim;
   window.__dwdaTop3 = { render: renderTop3, gifters: gifters, handleEvent: handleEvent };

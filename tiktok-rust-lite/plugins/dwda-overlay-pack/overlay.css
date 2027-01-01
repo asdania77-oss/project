@@ -141,14 +141,6 @@ html, body {
 .ticker-half { padding-right: 6vmin; }
 @keyframes ticker-move { to { transform: translateX(-50%); } }
 
-/* ---------- test button ---------- */
-#test-btn {
-  position: fixed; right: 2vmin; bottom: 9vmin; z-index: 60;
-  font-size: 2.4vmin; font-weight: 700; cursor: pointer;
-  color: #222; background: #ffd700; border: none; border-radius: 1.6vmin;
-  padding: 1.2vmin 2.4vmin; opacity: .85;
-}
-#test-btn:hover { opacity: 1; }
 
 @media (prefers-reduced-motion: reduce) {
   #alert-card.leave, #alert-name, .chat-msg,
@@ -446,4 +438,3 @@ body.solo[data-show="alert"] #alert-icon { font-size: 26vmin; }
 body.solo[data-show="alert"] #alert-card.big #alert-icon { font-size: 32vmin; }
 body.solo[data-show="alert"] #alert-name { font-size: 8vmin; }
 body.solo[data-show="alert"] #alert-text { font-size: 5.6vmin; }
-body.solo[data-show="alert"] #test-btn { bottom: 2vmin; }

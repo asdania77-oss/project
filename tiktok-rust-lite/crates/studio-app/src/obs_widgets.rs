@@ -112,6 +112,13 @@ pub fn source_add_menu_visible(
     }
 }
 
+/// PLUGIN OVERLAY section (built-in DWDA overlays + installed plug-ins)
+/// only exists while an overlay plug-in is installed. Removing the pack
+/// in Extension Hub must remove the whole list from Sources.
+pub fn plugin_overlay_section_visible(installed_overlay_plugins: usize) -> bool {
+    installed_overlay_plugins > 0
+}
+
 pub fn source_add_menu_matches(choice: &AddSourceChoice, section: &str, query: &str) -> bool {
     let filter = query.trim().to_ascii_lowercase();
     if filter.is_empty() {
@@ -321,7 +328,26 @@ pub fn sources_add_popup_menu(
                         )
                     })
                     .collect();
-                if !visible_plugins.is_empty()
+                if !plugin_overlay_section_visible(overlay_plugins.len()) {
+                    // No overlay plug-in installed (e.g. pack removed in
+                    // Extension Hub): hide the whole overlay list, leave
+                    // only a hint where to install one.
+                    if filter.is_empty()
+                        || "plugin overlay extension hub pasang"
+                            .split_whitespace()
+                            .any(|w| w.contains(filter.as_str()))
+                    {
+                        ui.add_space(5.0);
+                        ui.label(
+                            egui::RichText::new(section)
+                                .size(10.5)
+                                .strong()
+                                .color(Color32::from_rgb(151, 175, 218)),
+                        );
+                        ui.weak("Pasang plugin overlay di Extension Hub.");
+                        any = true;
+                    }
+                } else if !visible_plugins.is_empty()
                     || filter.is_empty()
                     || source_add_menu_matches(&AddSourceChoice::GiftGoal, section, &filter)
                     || source_add_menu_matches(&AddSourceChoice::TopGifters, section, &filter)
@@ -340,7 +366,7 @@ pub fn sources_add_popup_menu(
                             .color(Color32::from_rgb(151, 175, 218)),
                     );
                     any = true;
-                    // Built-in overlays, always available from Sources.
+                    // Built-in DWDA overlays: only while a plug-in is installed.
                     for (choice, label, hint) in [
                         (
                             AddSourceChoice::GiftGoal,
@@ -940,6 +966,8 @@ mod tests {
             height: 360,
         });
         assert!(source_add_menu_visible(&plugin, |_| false));
+        assert!(!plugin_overlay_section_visible(0));
+        assert!(plugin_overlay_section_visible(1));
         assert!(source_add_menu_matches(&plugin, "PLUGIN OVERLAY", ""));
         assert!(source_add_menu_matches(&plugin, "PLUGIN OVERLAY", "gift"));
         assert!(source_add_menu_matches(&plugin, "PLUGIN OVERLAY", "plugin"));
