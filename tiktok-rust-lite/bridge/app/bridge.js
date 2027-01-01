@@ -97,6 +97,7 @@ const {
   normalizeBoostedUsersResponse,
   buildVisualFilterPayload,
   layerBackgroundBlurAmount,
+  layerColorKeySpec,
   normalizeAecOption,
   normalizeAudioMonitorType,
   resolveEffectiveVisualMonitorType,
@@ -1906,6 +1907,7 @@ const {
   destroyAllBrowserSources,
   createBrowserVisualLayer,
   createChromiumCameraVisualLayer,
+  createChromiumColorKeyVisualLayer,
 } = createBrowserSourceRuntime({
   BROWSER_DEBUG_LOG_KEEP_BYTES,
   BROWSER_DEBUG_LOG_MAX_BYTES,
@@ -2149,11 +2151,13 @@ async function createVisualForLayer(layer, canvasW, canvasH, fps, liveSources = 
     let uniAttr = buildVisualUniAttrFromLayer({ ...layer, sourceWidth, sourceHeight }, canvasW, canvasH, fps, 6);
     // Background blur needs person segmentation, which MediaSDK ls_camera
     // cannot do; render those cameras through the Chromium capture page.
-    if (layerBackgroundBlurAmount(layer) > 0 || !cameraSupportReady) {
+    // An achromatic color key likewise only exists in that page's WebGL
+    // keying canvas (MediaSDK chroma cannot key black/white/gray).
+    if (layerBackgroundBlurAmount(layer) > 0 || layerColorKeySpec(layer) || !cameraSupportReady) {
       try {
         return await createChromiumCameraVisualLayer(layer, videoDevice, canvasW, canvasH, fps);
       } catch (mfErr) {
-        if (layerBackgroundBlurAmount(layer) > 0 || cameraSupportReady) throw mfErr;
+        if (layerBackgroundBlurAmount(layer) > 0 || layerColorKeySpec(layer) || cameraSupportReady) throw mfErr;
         throw new Error('Camera support is still being prepared. Open Extension Hub, download Camera Support, then restart TikTok Rust Lite.');
       }
     }
@@ -2255,6 +2259,30 @@ async function createVisualForLayer(layer, canvasW, canvasH, fps, liveSources = 
       sourceWidth: hasVideo ? size.x : Number(layer.sourceWidth) || canvasW,
       sourceHeight: hasVideo ? size.y : Number(layer.sourceHeight) || canvasH,
     };
+    // Achromatic color key (black/white/gray video background): ls_fav
+    // textures expose no pixels and the MediaSDK chroma filter cannot
+    // key achromatic colors, so render the file in the Chromium WebGL
+    // keying page instead. If Chromium cannot decode the container
+    // (e.g. some MKV/AVI), fall back to ls_fav with the background
+    // intact rather than losing the source entirely.
+    if (layerColorKeySpec(layer) && (hasVideo || gif)) {
+      try {
+        return await createChromiumColorKeyVisualLayer(
+          {
+            ...layer,
+            sourceWidth: hasVideo ? size.x : Number(layer.sourceWidth) || canvasW,
+            sourceHeight: hasVideo ? size.y : Number(layer.sourceHeight) || canvasH,
+          },
+          filePath,
+          !gif,
+          canvasW,
+          canvasH,
+          fps
+        );
+      } catch (keyErr) {
+        debugBridgeCatch('media.colorKeyChromium', keyErr);
+      }
+    }
     const uniAttr = buildVisualUniAttrForEntry(media, layer, canvasW, canvasH, fps);
     let favRes = null;
     try {
@@ -2322,6 +2350,18 @@ async function createVisualForLayer(layer, canvasW, canvasH, fps, liveSources = 
     const filePath = String(layer.imagePath || payload.path || '');
     if (!filePath || !fs.existsSync(filePath)) {
       throw new Error(`Image file not found: ${filePath}`);
+    }
+    // Achromatic color key on a real image/slideshow file: key it in
+    // the Chromium WebGL page (ls_image textures expose no pixels and
+    // MediaSDK chroma cannot key black/white/gray). Generated overlay
+    // kinds (text/color/alerts) are already transparent PNGs that
+    // update in place, so they stay on ls_image.
+    if ((kind === 'image' || kind === 'slideshow') && layerColorKeySpec(layer)) {
+      try {
+        return await createChromiumColorKeyVisualLayer(layer, filePath, false, canvasW, canvasH, fps);
+      } catch (keyErr) {
+        debugBridgeCatch('image.colorKeyChromium', keyErr);
+      }
     }
     const uniAttr = buildVisualUniAttrFromLayer(layer, canvasW, canvasH, fps, 5);
     const res = await callMediaSdk('ls_image.Create', {
@@ -2816,7 +2856,7 @@ async function cleanupDeferredTransitionScene(oldCanvasId) {
       state.lastMobileCastStatus = null;
     }
     if (
-      (vEntry.kind === 'browser' || vEntry.kind === 'camera') &&
+      (vEntry.kind === 'browser' || vEntry.kind === 'camera' || vEntry.colorKey) &&
       state.browserWindows.get(clientId)?.visualId === vEntry.visualId
     ) {
       destroyBrowserSource(clientId);
@@ -3190,6 +3230,17 @@ async function syncVisualFiltersForEntry(entry, rawFilters) {
   if (!entry || !entry.visualId || !state.mediaSdkReady) return;
   if (!entry.filterMap) {
     entry.filterMap = new Map();
+  }
+  // Achromatic color key lives in the Chromium keying page / browser
+  // paint path, not MediaSDK: push slider changes as new uniforms /
+  // spec instead of recreating the source. Toggling the key on/off
+  // changes the layer signature and recreates through the right route.
+  const colorKeySpec = layerColorKeySpec({ filters: rawFilters });
+  if (colorKeySpec && entry.layer?.id !== undefined) {
+    const rec = state.browserWindows.get(String(entry.layer.id));
+    if (rec?.colorKey && typeof rec.setColorKey === 'function') {
+      rec.setColorKey(colorKeySpec);
+    }
   }
   const desiredList = Array.isArray(rawFilters) ? rawFilters : [];
   const desiredIds = new Set();

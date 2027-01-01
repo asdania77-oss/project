@@ -21,11 +21,8 @@ use super::*;
 use std::io::{Read, Seek, SeekFrom, Write};
 
 fn wuwu_host_dir() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE").map(|home| {
-        PathBuf::from(home)
-            .join("Downloads")
-            .join("WuwuHost")
-    })
+    std::env::var_os("USERPROFILE")
+        .map(|home| PathBuf::from(home).join("Downloads").join("WuwuHost"))
 }
 
 fn append_result(line: &Value) {
@@ -162,7 +159,9 @@ impl StudioLiteApp {
                     return Err("already live".into());
                 }
                 self.start_live_broadcast();
-                Ok(json!({"requested": true, "note": "start requested; watch live-status.json / error banner"}))
+                Ok(
+                    json!({"requested": true, "note": "start requested; watch live-status.json / error banner"}),
+                )
             }
             "stop_stream" => {
                 if !self.is_live {
@@ -185,8 +184,7 @@ impl StudioLiteApp {
                 for scene in self.profile.scenes.iter_mut() {
                     for layer in scene.layers.iter_mut() {
                         if (!want_id.is_empty() && layer.id == want_id)
-                            || (!want_name.is_empty()
-                                && layer.name.eq_ignore_ascii_case(want_name))
+                            || (!want_name.is_empty() && layer.name.eq_ignore_ascii_case(want_name))
                         {
                             layer.visible = visible;
                             hits.push(json!({"scene": scene.name, "source": layer.name}));
@@ -238,7 +236,9 @@ impl StudioLiteApp {
                 }
                 self.profile.room_title = title.clone();
                 self.save_profile();
-                Ok(json!({"room_title": title, "note": "applies to next live; TikTok may not allow changing title mid-live"}))
+                Ok(
+                    json!({"room_title": title, "note": "applies to next live; TikTok may not allow changing title mid-live"}),
+                )
             }
             "boost_status" => Ok(json!({
                 "boost_cards": self.boost_cards.iter().map(|c| json!({

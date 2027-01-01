@@ -71,13 +71,8 @@ fn monitor_region_cropped(
         .iter()
         .find(|d| d.id.eq_ignore_ascii_case(did))?
         .bounds;
-    let (x, y, w, h) = compute_cropped_source_rect(
-        width,
-        height,
-        layer.source_width,
-        layer.source_height,
-        crop,
-    );
+    let (x, y, w, h) =
+        compute_cropped_source_rect(width, height, layer.source_width, layer.source_height, crop);
     Some((left + x, top + y, w, h))
 }
 
@@ -957,17 +952,42 @@ fn oversized_preview_preserves_aspect_alpha_and_native_crop_units() {
 }
 
 // Studio Mode's off-air scene and edits awaiting sync cannot read the program
-// canvas. Approximate the key in chroma space before blending each local layer.
+// canvas. Approximate the key before blending each local layer.
 fn chroma([r, g, b, _]: [u8; 4]) -> (f32, f32) {
     let (r, g, b) = (r as f32, g as f32, b as f32);
     let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     ((b - y) / (1.8556 * 255.0), (r - y) / (1.5748 * 255.0))
 }
 
+/// True when the key color is (near-)achromatic: black, white, or gray.
+/// Chroma-space distance cannot key those — black, white, and every gray
+/// share chroma (0,0), so a black key would also erase white/gray subject
+/// parts and a white key would erase black ones. Achromatic keys use
+/// full RGB distance instead (color key), saturated keys (green/blue/
+/// magenta screens) keep chroma distance so shading on the screen still
+/// keys cleanly.
+pub(crate) fn key_color_is_achromatic(color: [u8; 4]) -> bool {
+    let max = color[..3].iter().max().copied().unwrap_or(0) as i32;
+    let min = color[..3].iter().min().copied().unwrap_or(0) as i32;
+    max - min <= 24
+}
+
 fn apply_chroma_key(pixel: &mut [u8; 4], key: &VisualFilterConfig) {
-    let (u, v) = chroma(*pixel);
-    let (ku, kv) = chroma(key.color);
-    let distance = ((u - ku).powi(2) + (v - kv).powi(2)).sqrt();
+    let achromatic = key_color_is_achromatic(key.color);
+    let distance = if achromatic {
+        // Normalized RGB distance (0..=sqrt(3)); scale so the Similarity
+        // slider means roughly the same tolerance as the chroma path:
+        // similarity 35 keys near-black/near-white video backgrounds
+        // (compression noise included) without touching the subject.
+        let dr = (pixel[0] as f32 - key.color[0] as f32) / 255.0;
+        let dg = (pixel[1] as f32 - key.color[1] as f32) / 255.0;
+        let db = (pixel[2] as f32 - key.color[2] as f32) / 255.0;
+        (dr * dr + dg * dg + db * db).sqrt() * 1.4
+    } else {
+        let (u, v) = chroma(*pixel);
+        let (ku, kv) = chroma(key.color);
+        ((u - ku).powi(2) + (v - kv).powi(2)).sqrt()
+    };
     let edge = distance - key.similarity * 0.01;
     if edge <= 0.0 {
         pixel[3] = 0;
@@ -975,12 +995,24 @@ fn apply_chroma_key(pixel: &mut [u8; 4], key: &VisualFilterConfig) {
     }
     let coverage = (edge / (key.smoothness * 0.01).max(f32::EPSILON)).min(1.0);
     pixel[3] = (pixel[3] as f32 * coverage * key.opacity * 0.01).round() as u8;
+    if achromatic {
+        // No color spill to suppress on a black/white/gray key; only the
+        // contrast/brightness trims still apply.
+        for channel in &mut pixel[..3] {
+            let c = (*channel as f32 - 127.5) * (1.0 + key.contrast * 0.01)
+                + 127.5
+                + key.brightness * 2.55;
+            *channel = c.round().clamp(0.0, 255.0) as u8;
+        }
+        return;
+    }
     let saturation = (edge / (key.spill * 0.01).max(f32::EPSILON)).min(1.0);
     let gray = 0.2126 * pixel[0] as f32 + 0.7152 * pixel[1] as f32 + 0.0722 * pixel[2] as f32;
     for channel in &mut pixel[..3] {
         let c = gray + (*channel as f32 - gray) * saturation;
         *channel = ((c - 127.5) * (1.0 + key.contrast * 0.01) + 127.5 + key.brightness * 2.55)
-            .round() as u8;
+            .round()
+            .clamp(0.0, 255.0) as u8;
     }
 }
 
@@ -1021,8 +1053,7 @@ fn apply_preview_filter(
                     c = 255.0 * (c / 255.0).powf(1.0 + filter.gamma * 0.01);
                 }
                 c = gray + (c - gray) * (1.0 + filter.saturation * 0.01);
-                c = (c - 127.5) * (1.0 + filter.contrast * 0.01) + 127.5
-                    + filter.brightness * 2.55;
+                c = (c - 127.5) * (1.0 + filter.contrast * 0.01) + 127.5 + filter.brightness * 2.55;
                 *channel = c.round().clamp(0.0, 255.0) as u8;
             }
             pixel[3] = (pixel[3] as f32 * filter.opacity * 0.01).round() as u8;
@@ -1249,23 +1280,13 @@ pub fn preview_frame_fingerprint(img: &ColorImage) -> u64 {
     // Dense head/tail (cursor, clocks, counters live at edges) plus
     // the strided body sample.
     for i in (0..pixels.min(64)).chain(pixels.saturating_sub(64)..pixels) {
-        let px = u32::from_le_bytes([
-            raw[i * 4],
-            raw[i * 4 + 1],
-            raw[i * 4 + 2],
-            raw[i * 4 + 3],
-        ]);
+        let px = u32::from_le_bytes([raw[i * 4], raw[i * 4 + 1], raw[i * 4 + 2], raw[i * 4 + 3]]);
         hash ^= u64::from(px);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     let mut i = 0;
     while i < pixels {
-        let px = u32::from_le_bytes([
-            raw[i * 4],
-            raw[i * 4 + 1],
-            raw[i * 4 + 2],
-            raw[i * 4 + 3],
-        ]);
+        let px = u32::from_le_bytes([raw[i * 4], raw[i * 4 + 1], raw[i * 4 + 2], raw[i * 4 + 3]]);
         hash ^= u64::from(px);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         i += step;
@@ -1357,6 +1378,81 @@ fn keyed_gdi_frame_uses_bgra_and_ignores_unused_alpha_byte() {
         },
     );
     assert_eq!(pixels, [Color32::RED, Color32::BLUE]);
+}
+
+#[test]
+fn black_and_white_backgrounds_key_out_without_erasing_the_subject() {
+    // Acceptance: black background gone, white background gone, the
+    // layer behind shows through — and opposite-tone subject parts
+    // survive (chroma-only distance would erase them: black, white,
+    // and gray all share chroma (0,0)).
+    let mut cache = PreviewImageCache::default();
+    cache.put_original(
+        "mem://behind".into(),
+        RgbaImage::from_pixel(64, 64, image::Rgba([11, 80, 210, 255])),
+    );
+    let behind = ObsLayer {
+        kind: LayerKind::Color,
+        width: 64.0,
+        height: 64.0,
+        image_path: "mem://behind".into(),
+        color_rgba: [11, 80, 210, 255],
+        ..Default::default()
+    };
+    for (bg, key_color, subject) in [
+        // Near-black video background, white subject.
+        ([14, 14, 16, 255], [0, 0, 0, 255], [245, 245, 245, 255]),
+        // Near-white video background, black subject.
+        (
+            [242, 242, 240, 255],
+            [255, 255, 255, 255],
+            [18, 18, 20, 255],
+        ),
+        // Pure green screen still keys, subject preserved.
+        ([0, 255, 0, 255], [0, 255, 0, 255], [200, 40, 40, 255]),
+    ] {
+        let mut img = RgbaImage::from_pixel(64, 64, image::Rgba(bg));
+        for y in 24..40 {
+            for x in 24..40 {
+                img.put_pixel(x, y, image::Rgba(subject));
+            }
+        }
+        cache.put_original("mem://front".into(), img);
+        let mut key = VisualFilterConfig::new("key".into(), VisualFilterKind::ChromaKey);
+        key.color = key_color;
+        let front = ObsLayer {
+            kind: LayerKind::Color,
+            width: 64.0,
+            height: 64.0,
+            image_path: "mem://front".into(),
+            color_rgba: bg,
+            filters: vec![key],
+            ..Default::default()
+        };
+        let frame = compose_local_obs_preview(
+            64,
+            64,
+            &[behind.clone(), front],
+            &mut cache,
+            None,
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            frame.image.pixels[0].to_array(),
+            [11, 80, 210, 255],
+            "background {bg:?} keyed by {key_color:?} must reveal the layer behind"
+        );
+        assert_eq!(
+            frame.image.pixels[32 * 64 + 32].to_array(),
+            subject,
+            "subject {subject:?} must survive key {key_color:?}"
+        );
+    }
+    assert!(key_color_is_achromatic([0, 0, 0, 255]));
+    assert!(key_color_is_achromatic([255, 255, 255, 255]));
+    assert!(!key_color_is_achromatic([0, 255, 0, 255]));
 }
 
 #[test]
@@ -1480,7 +1576,10 @@ fn layer_paint_clip(
     scale_x: f32,
     scale_y: f32,
 ) -> (i32, i32, i32, i32) {
-    let Some(clip) = layer.parent_clip.filter(|c| c.iter().all(|v| v.is_finite())) else {
+    let Some(clip) = layer
+        .parent_clip
+        .filter(|c| c.iter().all(|v| v.is_finite()))
+    else {
         return dst_rect;
     };
     (
@@ -1612,12 +1711,18 @@ fn visible_capture_uses_resized_cropped_size_not_original() {
     };
     let vis = visible_capture_geometry(&layer, (-199, 0, 199, 594), (-199, 0, 199, 594), 1280, 720)
         .unwrap();
-    assert_eq!((vis.dst_x, vis.dst_y, vis.dst_w, vis.dst_h), (0, 0, 199, 594));
+    assert_eq!(
+        (vis.dst_x, vis.dst_y, vis.dst_w, vis.dst_h),
+        (0, 0, 199, 594)
+    );
     assert_eq!(vis.crop, (399.0, 0.0, 200.0, 0.0));
     // Fully visible: geometry and crop are untouched.
     let vis = visible_capture_geometry(&layer, (10, 20, 408, 614), (10, 20, 408, 614), 1280, 720)
         .unwrap();
-    assert_eq!((vis.dst_x, vis.dst_y, vis.dst_w, vis.dst_h), (10, 20, 398, 594));
+    assert_eq!(
+        (vis.dst_x, vis.dst_y, vis.dst_w, vis.dst_h),
+        (10, 20, 398, 594)
+    );
     assert_eq!(vis.crop, (200.0, 0.0, 200.0, 0.0));
     // Parent clip cutting the right half mirrors under flip_h.
     let mut flipped = layer.clone();
@@ -1665,8 +1770,7 @@ pub fn compose_local_obs_preview(
         let ly1 = ((layer.y + layer.height) * scale_y).round() as i32;
         // A parent clip can cut a full-canvas layer down to part of the
         // canvas; only the painted region occludes layers beneath it.
-        let (lx0, ly0, lx1, ly1) =
-            layer_paint_clip(layer, (lx0, ly0, lx1, ly1), scale_x, scale_y);
+        let (lx0, ly0, lx1, ly1) = layer_paint_clip(layer, (lx0, ly0, lx1, ly1), scale_x, scale_y);
         if lx0 <= 0 && ly0 <= 0 && lx1 >= out_w as i32 && ly1 >= out_h as i32 {
             start_idx = idx;
             break;
@@ -1687,11 +1791,7 @@ pub fn compose_local_obs_preview(
         // Fully off-canvas or fully transparent: never capture/composite.
         // Painting would be clipped to nothing anyway, so this cannot
         // change what is visible inside any resize box.
-        if dst_right <= 0
-            || dst_bottom <= 0
-            || dst_x >= out_w as i32
-            || dst_y >= out_h as i32
-        {
+        if dst_right <= 0 || dst_bottom <= 0 || dst_x >= out_w as i32 || dst_y >= out_h as i32 {
             continue;
         }
         // Painting stays inside both the layer's resize box and any parent
@@ -1699,8 +1799,12 @@ pub fn compose_local_obs_preview(
         // spans the full layer rect so content scaling is unchanged; only
         // painting is cut. A layer clipped away entirely by its parent is
         // invisible, so it needs no capture and no MediaSDK fallback.
-        let paint_clip =
-            layer_paint_clip(layer, (dst_x, dst_y, dst_right, dst_bottom), scale_x, scale_y);
+        let paint_clip = layer_paint_clip(
+            layer,
+            (dst_x, dst_y, dst_right, dst_bottom),
+            scale_x,
+            scale_y,
+        );
         if paint_clip.2 <= paint_clip.0 || paint_clip.3 <= paint_clip.1 {
             continue;
         }
@@ -1723,18 +1827,10 @@ pub fn compose_local_obs_preview(
             LayerKind::Monitor => {
                 #[cfg(target_os = "windows")]
                 {
-                    if image_cache
-                        .displays
-                        .as_ref()
-                        .is_none_or(|(time, _)| {
-                            time.elapsed()
-                                >= Duration::from_secs(if image_cache.idle_offline {
-                                    10
-                                } else {
-                                    2
-                                })
-                        })
-                    {
+                    if image_cache.displays.as_ref().is_none_or(|(time, _)| {
+                        time.elapsed()
+                            >= Duration::from_secs(if image_cache.idle_offline { 10 } else { 2 })
+                    }) {
                         image_cache.displays =
                             Some((Instant::now(), win32_gdi::desktop_displays()));
                     }
@@ -1743,8 +1839,7 @@ pub fn compose_local_obs_preview(
                     // for a crop override was pure allocator traffic.
                     let Some(region) = image_cache.displays.as_ref().and_then(|(_, displays)| {
                         monitor_region_cropped(layer, displays, eff_crop)
-                    })
-                    else {
+                    }) else {
                         needs_mediasdk_fallback = true;
                         continue;
                     };

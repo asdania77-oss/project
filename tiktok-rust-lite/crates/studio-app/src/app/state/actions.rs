@@ -1276,13 +1276,18 @@ impl StudioLiteApp {
             self.alert_bg_cached_image = None;
         }
         let alert_css_owned;
-        let alert_css: &str =
-            if self.profile.live_feed_settings.alert_custom_css.trim().is_empty() {
-                ""
-            } else {
-                alert_css_owned = self.profile.live_feed_settings.alert_custom_css.clone();
-                &alert_css_owned
-            };
+        let alert_css: &str = if self
+            .profile
+            .live_feed_settings
+            .alert_custom_css
+            .trim()
+            .is_empty()
+        {
+            ""
+        } else {
+            alert_css_owned = self.profile.live_feed_settings.alert_custom_css.clone();
+            &alert_css_owned
+        };
         let bg_override_rgba = self
             .profile
             .live_feed_settings

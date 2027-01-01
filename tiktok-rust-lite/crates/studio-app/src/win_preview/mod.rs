@@ -495,13 +495,8 @@ mod tests {
         // Cursor-follow zoom at 4x on 1920x1080 with focus (500.5, 300.5)
         // gives fractional crops; the integer capture rect must stay
         // centered on the focus within half a pixel.
-        let (x, y, w, h) = compute_cropped_source_rect(
-            1920,
-            1080,
-            1920.0,
-            1080.0,
-            (260.5, 165.5, 1179.5, 644.5),
-        );
+        let (x, y, w, h) =
+            compute_cropped_source_rect(1920, 1080, 1920.0, 1080.0, (260.5, 165.5, 1179.5, 644.5));
         assert_eq!((x, y, w, h), (261, 166, 480, 270));
         assert!((x as f32 + w as f32 / 2.0 - 500.5).abs() <= 0.5);
         assert!((y as f32 + h as f32 / 2.0 - 300.5).abs() <= 0.5);

@@ -512,11 +512,21 @@ impl VisualFilterConfig {
     pub fn to_bridge_json(&self) -> Value {
         let rgb =
             ((self.color[0] as u32) << 16) | ((self.color[1] as u32) << 8) | (self.color[2] as u32);
+        // Black/white/gray keys cannot be expressed in chroma space
+        // (all grays share chroma (0,0)): flag them as color keys with
+        // the exact RGB so the live path can key by RGB distance like
+        // the local preview does, instead of erasing gray subject parts
+        // or leaving the background up.
+        let max = self.color[..3].iter().max().copied().unwrap_or(0) as i32;
+        let min = self.color[..3].iter().min().copied().unwrap_or(0) as i32;
+        let color_key = self.kind == VisualFilterKind::ChromaKey && max - min <= 24;
         json!({
             "id": self.id,
             "kind": self.kind.bridge_key(),
             "enabled": self.enabled,
             "color": rgb,
+            "colorKey": color_key,
+            "keyColorRgb": [self.color[0], self.color[1], self.color[2]],
             "similarity": self.similarity,
             "smoothness": self.smoothness,
             "spill": self.spill,
@@ -771,10 +781,7 @@ pub fn zoom_follow_crop(
     let bottom = crop_edge(layer.crop_bottom).clamp(0.0, (source_h - top - 1.0).max(0.0));
     let visible_w = source_w - left - right;
     let visible_h = source_h - top - bottom;
-    if focus_x < left
-        || focus_x > source_w - right
-        || focus_y < top
-        || focus_y > source_h - bottom
+    if focus_x < left || focus_x > source_w - right || focus_y < top || focus_y > source_h - bottom
     {
         return None;
     }
@@ -2091,7 +2098,12 @@ pub fn layer_parent_transform(layers: &[ObsLayer], layer: &ObsLayer) -> Option<P
 /// transform when the header itself is grouped). Identity/ungrouped
 /// layers return their stored rect unchanged.
 pub fn displayed_layer_rect(layers: &[ObsLayer], layer: &ObsLayer) -> Rect {
-    let raw = [layer.x, layer.y, layer.x + layer.width, layer.y + layer.height];
+    let raw = [
+        layer.x,
+        layer.y,
+        layer.x + layer.width,
+        layer.y + layer.height,
+    ];
     let rect = match layer_parent_transform(layers, layer) {
         Some(transform) => transform.map_rect(raw),
         None => raw,
@@ -2124,11 +2136,7 @@ pub fn reparent_layer_geometry(
 /// does not jump on canvas. Does not reorder; callers run
 /// `normalize_group_layer_positions` as before. Returns false (changing
 /// nothing) for a Group layer or a missing target group.
-pub fn assign_layer_to_group(
-    layers: &mut [ObsLayer],
-    pos: usize,
-    new_gid: Option<String>,
-) -> bool {
+pub fn assign_layer_to_group(layers: &mut [ObsLayer], pos: usize, new_gid: Option<String>) -> bool {
     let Some(layer) = layers.get(pos) else {
         return false;
     };
@@ -2148,11 +2156,7 @@ pub fn assign_layer_to_group(
     }
     let old_header = header_of(&layers[pos].group_id.clone());
     let new_header = header_of(&new_gid);
-    reparent_layer_geometry(
-        &mut layers[pos],
-        old_header.as_ref(),
-        new_header.as_ref(),
-    );
+    reparent_layer_geometry(&mut layers[pos], old_header.as_ref(), new_header.as_ref());
     layers[pos].group_id = new_gid;
     true
 }
@@ -2239,15 +2243,14 @@ pub fn flatten_scene_layers(scenes: &[ObsScene], scene_idx: usize) -> Vec<ObsLay
             // The group header lives in this scene's coordinates; its clip
             // rect must be mapped through the outer transform into canvas
             // coordinates before intersecting with the outer clip.
-            let (effective_transform, effective_clip) = match group
-                .and_then(parent_header_transform)
-            {
-                Some((group_transform, group_clip)) => (
-                    ParentTransform::compose(transform, group_transform),
-                    intersect_clip(clip, Some(transform.map_rect(group_clip))),
-                ),
-                None => (transform, clip),
-            };
+            let (effective_transform, effective_clip) =
+                match group.and_then(parent_header_transform) {
+                    Some((group_transform, group_clip)) => (
+                        ParentTransform::compose(transform, group_transform),
+                        intersect_clip(clip, Some(transform.map_rect(group_clip))),
+                    ),
+                    None => (transform, clip),
+                };
             if layer.kind == LayerKind::NestedScene {
                 if let Some(target_idx) = scenes.iter().position(|s| s.id == layer.nested_scene_id)
                 {
@@ -2256,17 +2259,16 @@ pub fn flatten_scene_layers(scenes: &[ObsScene], scene_idx: usize) -> Vec<ObsLay
                     } else {
                         format!("{id_prefix}{}_", layer.id)
                     };
-                    let (nested_transform, nested_clip) =
-                        match parent_header_transform(layer) {
-                            Some((header_transform, header_clip)) => (
-                                ParentTransform::compose(effective_transform, header_transform),
-                                intersect_clip(
-                                    effective_clip,
-                                    Some(effective_transform.map_rect(header_clip)),
-                                ),
+                    let (nested_transform, nested_clip) = match parent_header_transform(layer) {
+                        Some((header_transform, header_clip)) => (
+                            ParentTransform::compose(effective_transform, header_transform),
+                            intersect_clip(
+                                effective_clip,
+                                Some(effective_transform.map_rect(header_clip)),
                             ),
-                            None => (effective_transform, effective_clip),
-                        };
+                        ),
+                        None => (effective_transform, effective_clip),
+                    };
                     visit(
                         scenes,
                         target_idx,
@@ -2333,6 +2335,22 @@ pub fn canvas_to_screen_rect(
     let min = Pos2::new(stage_rect.min.x + x * sx, stage_rect.min.y + y * sy);
     let max = Pos2::new(min.x + w * sx, min.y + h * sy);
     Rect::from_min_max(min, max)
+}
+
+/// Approximate viewer safe area for a portrait TikTok LIVE canvas, in
+/// canvas coordinates. The stream itself is NOT cropped — preview and
+/// live output share the exact same canvas geometry — but the TikTok
+/// phone UI covers the edges on the viewer's screen: host/title bar on
+/// top, comments + input + gift bar across the bottom, and the action
+/// button rail on the right. Overlay content kept inside this rect
+/// stays fully visible to viewers; content outside it may be covered.
+pub fn tiktok_safe_area_rect(canvas_w: f32, canvas_h: f32) -> Rect {
+    let cw = canvas_w.max(1.0);
+    let ch = canvas_h.max(1.0);
+    Rect::from_min_max(
+        Pos2::new(cw * 0.04, ch * 0.12),
+        Pos2::new(cw * 0.84, ch * 0.70),
+    )
 }
 
 pub fn handle_positions(layer_screen_rect: Rect) -> [(DragHandle, Pos2); 8] {
@@ -2708,7 +2726,13 @@ fn rescale_crop_for_source_change(layer: &mut ObsLayer, old_w: f32, old_h: f32) 
     if (ratio_x - 1.0).abs() < f32::EPSILON && (ratio_y - 1.0).abs() < f32::EPSILON {
         return;
     }
-    let edge = |v: f32, ratio: f32| if v.is_finite() { (v.max(0.0) * ratio).max(0.0) } else { 0.0 };
+    let edge = |v: f32, ratio: f32| {
+        if v.is_finite() {
+            (v.max(0.0) * ratio).max(0.0)
+        } else {
+            0.0
+        }
+    };
     layer.crop_left = edge(layer.crop_left, ratio_x);
     layer.crop_right = edge(layer.crop_right, ratio_x);
     layer.crop_top = edge(layer.crop_top, ratio_y);
@@ -2898,6 +2922,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn edge_overlay_geometry_is_identical_for_preview_and_live() {
+        // Acceptance: an overlay flush with the canvas edge must reach
+        // the live output uncropped. Preview paints the layer box scaled
+        // from canvas coords; the live bridge JSON carries the same box
+        // verbatim and the stream size equals the canvas size, so both
+        // paths describe the identical rect.
+        let layer = ObsLayer {
+            kind: LayerKind::Browser,
+            x: 0.0,
+            y: 0.0,
+            width: 720.0,
+            height: 1280.0,
+            source_width: 720.0,
+            source_height: 1280.0,
+            ..ObsLayer::default()
+        };
+        let json = layer.to_bridge_json();
+        assert_eq!(json["x"], 0.0);
+        assert_eq!(json["y"], 0.0);
+        assert_eq!(json["width"], 720.0);
+        assert_eq!(json["height"], 1280.0);
+        assert_eq!(json["cropLeft"], 0.0);
+        assert_eq!(json["cropRight"], 0.0);
+        // Preview: full-canvas layer maps exactly onto the stage rect.
+        let stage = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(360.0, 640.0));
+        let shown = canvas_to_screen_rect(stage, 720.0, 1280.0, 0.0, 0.0, 720.0, 1280.0);
+        assert_eq!(shown, stage);
+        // Bottom-edge overlay (alert bar) ends exactly at canvas bottom.
+        let bar = canvas_to_screen_rect(stage, 720.0, 1280.0, 0.0, 1120.0, 720.0, 160.0);
+        assert_eq!(bar.max.y, stage.max.y);
+        assert_eq!(bar.min.x, stage.min.x);
+        assert_eq!(bar.max.x, stage.max.x);
+    }
+
+    #[test]
+    fn tiktok_safe_area_keeps_overlay_clear_of_viewer_ui() {
+        let safe = tiktok_safe_area_rect(720.0, 1280.0);
+        assert!((safe.left() - 28.8).abs() < 0.01);
+        assert!((safe.top() - 153.6).abs() < 0.01);
+        assert!((safe.right() - 604.8).abs() < 0.01);
+        assert!((safe.bottom() - 896.0).abs() < 0.01);
+        // Scales with the canvas, never exceeds it.
+        let safe = tiktok_safe_area_rect(1080.0, 1920.0);
+        assert!(safe.left() >= 0.0 && safe.top() >= 0.0);
+        assert!(safe.right() <= 1080.0 && safe.bottom() <= 1920.0);
+    }
+
+    #[test]
     fn crop_rescales_when_live_source_size_changes() {
         // Custom PiP placement (not Fill/Fit): crop authored against a
         // 1536x864 logical source must keep the same fraction when the
@@ -2919,11 +2991,19 @@ mod tests {
         let (changed, _) = apply_runtime_layer_resize(&mut layer, 1920.0, 1080.0, 1920.0, 1080.0);
         assert!(changed);
         assert_eq!(
-            (layer.crop_left, layer.crop_right, layer.crop_top, layer.crop_bottom),
+            (
+                layer.crop_left,
+                layer.crop_right,
+                layer.crop_top,
+                layer.crop_bottom
+            ),
             (480.0, 480.0, 67.5, 67.5)
         );
         // Box geometry is untouched: only the crop units followed.
-        assert_eq!((layer.x, layer.y, layer.width, layer.height), (588.0, -23.0, 1016.0, 1080.0));
+        assert_eq!(
+            (layer.x, layer.y, layer.width, layer.height),
+            (588.0, -23.0, 1016.0, 1080.0)
+        );
     }
 
     #[test]
@@ -2978,8 +3058,14 @@ mod tests {
                 zoom_follow_crop(&layer, focus_x, focus_y, scale).expect("interior zoom");
             let center_x = l + (1920.0 - l - r) / 2.0;
             let center_y = t + (1080.0 - t - b) / 2.0;
-            assert!((center_x - focus_x).abs() < 0.001, "x {center_x} != {focus_x}");
-            assert!((center_y - focus_y).abs() < 0.001, "y {center_y} != {focus_y}");
+            assert!(
+                (center_x - focus_x).abs() < 0.001,
+                "x {center_x} != {focus_x}"
+            );
+            assert!(
+                (center_y - focus_y).abs() < 0.001,
+                "y {center_y} != {focus_y}"
+            );
             assert!(((1920.0 - l - r) - 1920.0 / scale).abs() < 0.001);
             assert!(((1080.0 - t - b) - 1080.0 / scale).abs() < 0.001);
         }
@@ -3282,13 +3368,7 @@ mod tests {
         assert_eq!(out.max, rect.max);
         // Locked Bottom drag keeps the aspect (the one case where the
         // perpendicular dimension must follow), anchored top-left.
-        let out = resize_rect_by_handle(
-            rect,
-            DragHandle::Bottom,
-            Vec2::new(0.0, 90.0),
-            min,
-            true,
-        );
+        let out = resize_rect_by_handle(rect, DragHandle::Bottom, Vec2::new(0.0, 90.0), min, true);
         assert_eq!(
             (out.min.x, out.min.y, out.width(), out.height()),
             (200.0, 150.0, 800.0, 450.0)
@@ -3456,11 +3536,14 @@ mod tests {
         // keep absolute canvas coordinates, get no clip, and a child placed
         // outside the default 1920x1080 box (larger canvas) is not cut.
         let group = parent_test_layer("grp", LayerKind::Group, 0.0, 0.0, 1920.0, 1080.0);
-        let mut grouped = parent_test_layer("grouped", LayerKind::Image, 2100.0, 1200.0, 300.0, 200.0);
+        let mut grouped =
+            parent_test_layer("grouped", LayerKind::Image, 2100.0, 1200.0, 300.0, 200.0);
         grouped.group_id = Some("grp".into());
-        let mut nested = parent_test_layer("nest", LayerKind::NestedScene, 0.0, 0.0, 1920.0, 1080.0);
+        let mut nested =
+            parent_test_layer("nest", LayerKind::NestedScene, 0.0, 0.0, 1920.0, 1080.0);
         nested.nested_scene_id = "sub".into();
-        let sub_child = parent_test_layer("sub_child", LayerKind::Image, 2100.0, 1200.0, 300.0, 200.0);
+        let sub_child =
+            parent_test_layer("sub_child", LayerKind::Image, 2100.0, 1200.0, 300.0, 200.0);
         let scenes = vec![
             ObsScene {
                 id: "main".into(),
@@ -3523,7 +3606,10 @@ mod tests {
             name: "Main".into(),
             layers: layers.clone(),
         }];
-        assert_eq!(geom(&flatten_scene_layers(&scenes, 0)[0]), (340.0, 185.0, 480.0, 270.0));
+        assert_eq!(
+            geom(&flatten_scene_layers(&scenes, 0)[0]),
+            (340.0, 185.0, 480.0, 270.0)
+        );
 
         // Ungroup: geometry bakes the header transform (flip included),
         // so the child stays exactly where it was drawn.
@@ -3555,7 +3641,11 @@ mod tests {
         assert!(assign_layer_to_group(&mut layers, 0, Some("other".into())));
         assert_eq!(geom(&layers[0]), (340.0, 185.0, 480.0, 270.0));
         assert!(!assign_layer_to_group(&mut layers, 1, None));
-        assert!(!assign_layer_to_group(&mut layers, 0, Some("missing".into())));
+        assert!(!assign_layer_to_group(
+            &mut layers,
+            0,
+            Some("missing".into())
+        ));
         assert_eq!(layers[0].group_id.as_deref(), Some("other"));
     }
 
@@ -3690,8 +3780,7 @@ mod tests {
             let clip = flat[0].parent_clip.unwrap();
             assert!(flat[0].x >= clip[0] && flat[0].y >= clip[1], "{handle:?}");
             assert!(
-                flat[0].x + flat[0].width <= clip[2]
-                    && flat[0].y + flat[0].height <= clip[3],
+                flat[0].x + flat[0].width <= clip[2] && flat[0].y + flat[0].height <= clip[3],
                 "{handle:?}"
             );
         }
@@ -3702,7 +3791,8 @@ mod tests {
         // Header dragged to (100, 50) and resized to half size: children
         // scale by 0.5 around the header origin and clip to its box, even
         // a child that overhangs the nested scene's own canvas edge.
-        let mut nested = parent_test_layer("nest", LayerKind::NestedScene, 100.0, 50.0, 960.0, 540.0);
+        let mut nested =
+            parent_test_layer("nest", LayerKind::NestedScene, 100.0, 50.0, 960.0, 540.0);
         nested.nested_scene_id = "sub".into();
         let child = parent_test_layer("child", LayerKind::Image, 480.0, 270.0, 960.0, 540.0);
         let overhang = parent_test_layer("over", LayerKind::Image, 1800.0, 900.0, 400.0, 300.0);
@@ -3729,7 +3819,8 @@ mod tests {
 
     #[test]
     fn group_inside_nested_scene_composes_transforms_and_intersects_clips() {
-        let mut nested = parent_test_layer("nest", LayerKind::NestedScene, 100.0, 0.0, 960.0, 1080.0);
+        let mut nested =
+            parent_test_layer("nest", LayerKind::NestedScene, 100.0, 0.0, 960.0, 1080.0);
         nested.nested_scene_id = "sub".into();
         let group = parent_test_layer("grp", LayerKind::Group, 0.0, 100.0, 1920.0, 540.0);
         let mut child = parent_test_layer("child", LayerKind::Image, 480.0, 270.0, 960.0, 540.0);
@@ -3757,7 +3848,8 @@ mod tests {
     #[test]
     fn nested_scene_inside_a_group_inherits_the_group_transform() {
         let group = parent_test_layer("grp", LayerKind::Group, 200.0, 0.0, 960.0, 1080.0);
-        let mut nested = parent_test_layer("nest", LayerKind::NestedScene, 0.0, 0.0, 1920.0, 1080.0);
+        let mut nested =
+            parent_test_layer("nest", LayerKind::NestedScene, 0.0, 0.0, 1920.0, 1080.0);
         nested.nested_scene_id = "sub".into();
         nested.group_id = Some("grp".into());
         let child = parent_test_layer("child", LayerKind::Image, 480.0, 270.0, 960.0, 540.0);
@@ -3808,7 +3900,8 @@ mod tests {
             let mut group = parent_test_layer("grp", LayerKind::Group, 100.0, 50.0, w, h);
             group.source_width = sw;
             group.source_height = sh;
-            let mut child = parent_test_layer("child", LayerKind::Image, 200.0, 150.0, 400.0, 300.0);
+            let mut child =
+                parent_test_layer("child", LayerKind::Image, 200.0, 150.0, 400.0, 300.0);
             child.group_id = Some("grp".into());
             let scenes = vec![ObsScene {
                 id: "main".into(),
@@ -3816,7 +3909,11 @@ mod tests {
                 layers: vec![child, group],
             }];
             let flat = flatten_scene_layers(&scenes, 0);
-            assert_eq!(geom(&flat[0]), (200.0, 150.0, 400.0, 300.0), "{w} {h} {sw} {sh}");
+            assert_eq!(
+                geom(&flat[0]),
+                (200.0, 150.0, 400.0, 300.0),
+                "{w} {h} {sw} {sh}"
+            );
             assert_eq!(flat[0].parent_clip, None, "{w} {h} {sw} {sh}");
         }
     }

@@ -1232,6 +1232,7 @@ impl StudioLiteApp {
             footer_ui.memory_mut(|m| m.toggle_popup(add_popup_id));
         }
         let mut picked_source_choice = None;
+        let overlay_plugins = self.overlay_plugin_choices();
         egui::popup_above_or_below_widget(
             &footer_ui,
             add_popup_id,
@@ -1239,7 +1240,8 @@ impl StudioLiteApp {
             egui::AboveOrBelow::Above,
             egui::PopupCloseBehavior::CloseOnClickOutside,
             |ui| {
-                picked_source_choice = sources_add_popup_menu(ui, |k| self.source_available(k));
+                picked_source_choice =
+                    sources_add_popup_menu(ui, |k| self.source_available(k), &overlay_plugins);
             },
         );
         if let Some(choice) = picked_source_choice {

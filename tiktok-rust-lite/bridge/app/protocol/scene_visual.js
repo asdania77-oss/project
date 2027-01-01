@@ -588,6 +588,10 @@ function resolveLayerWithLiveSourceSize(layer, entry = null) {
     backend === 'ls_bytelink' ||
     backend === 'ls_fav' ||
     backend === 'ls_camera' ||
+    // Achromatic color-key media/image layers render in a Chromium
+    // window sized to the (possibly clamped) capture texture, not the
+    // authored source size; describe the real texture like ls_fav.
+    Boolean(entry.colorKey) ||
     String(entry.kind || '').toLowerCase() === 'camera';
   if (!isLiveCaptureBackend) {
     return safeLayer;
@@ -1043,6 +1047,311 @@ const VISUAL_FILTER_TYPE = Object.freeze({
   VISUAL_FILTER_SOURCE_SHAPE: 11,
 });
 
+// ---- Achromatic (black/white/gray) color key -------------------------------
+// The MediaSDK chroma filter keys in chroma space, where black, white and
+// every gray share chroma (0,0): a black key leaves the background up or
+// erases gray/white subject parts, a white key does the mirror damage.
+// Achromatic keys therefore never go to MediaSDK. Sources the bridge can
+// render itself (media file, image, camera, browser paint path) are keyed
+// by full RGB distance in a Chromium WebGL page / bitmap pass instead,
+// with the exact formula the local preview uses
+// (crates win_preview/composer.rs apply_chroma_key): distance is the
+// normalized RGB distance scaled by 1.4, Similarity is the hard-key
+// radius, Smoothness the soft-edge width, both in slider units / 100.
+// Native capture textures (window/game/monitor/mobile cast) expose no
+// pixels to the bridge, so they cannot be RGB-keyed here; their
+// achromatic filter is dropped (background stays, subject intact)
+// rather than sent to the chroma filter that would eat gray subject
+// parts. Saturated keys (green/blue/magenta screens) keep the MediaSDK
+// chroma filter unchanged.
+const COLOR_KEY_ACHROMATIC_MAX_SPREAD = 24;
+
+function colorKeyRgbFromSpec(spec) {
+  if (!spec || typeof spec !== 'object') return null;
+  const raw = Array.isArray(spec.keyColorRgb) ? spec.keyColorRgb : null;
+  if (raw && raw.length >= 3) {
+    return [0, 1, 2].map((i) =>
+      Math.max(0, Math.min(255, Math.round(Number(raw[i]) || 0)))
+    );
+  }
+  if (spec.color !== undefined && spec.color !== null) {
+    const rgb = Math.round(clampFinite(spec.color, 0, 0xffffff, 0x00ff00));
+    return [(rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff];
+  }
+  return null;
+}
+
+function isAchromaticRgb(rgb) {
+  if (!Array.isArray(rgb) || rgb.length < 3) return false;
+  return Math.max(rgb[0], rgb[1], rgb[2]) - Math.min(rgb[0], rgb[1], rgb[2]) <=
+    COLOR_KEY_ACHROMATIC_MAX_SPREAD;
+}
+
+// Normalized color-key spec for one chroma_key filter spec, or null when
+// the filter is not an enabled achromatic key. The Rust side flags these
+// with colorKey:true + keyColorRgb; the achromatic check is repeated
+// here (and derived from `color` when the flag is absent) so preview
+// and live output can never disagree about which path a key takes.
+function normalizeColorKeySpec(spec) {
+  if (!spec || typeof spec !== 'object') return null;
+  if (String(spec.kind || '').trim().toLowerCase() !== 'chroma_key') return null;
+  if (spec.enabled === false) return null;
+  const keyColorRgb = colorKeyRgbFromSpec(spec);
+  if (!keyColorRgb || !isAchromaticRgb(keyColorRgb)) return null;
+  return {
+    keyColorRgb,
+    similarity: clampFinite(spec.similarity, 0, 100, 35),
+    smoothness: clampFinite(spec.smoothness, 0, 100, 8),
+    opacity: clampFinite(spec.opacity, 0, 100, 100),
+    contrast: clampFinite(spec.contrast, -100, 100, 0),
+    brightness: clampFinite(spec.brightness, -100, 100, 0),
+  };
+}
+
+function layerColorKeySpec(layer) {
+  const filters = Array.isArray(layer?.filters) ? layer.filters : [];
+  for (const f of filters) {
+    const spec = normalizeColorKeySpec(f);
+    if (spec) return spec;
+  }
+  return null;
+}
+
+// Alpha multiplier (0..1, before source alpha and opacity) for one RGB
+// pixel under a normalized color-key spec. Mirrors the preview formula.
+function colorKeyCoverage(r, g, b, spec) {
+  const dr = (r - spec.keyColorRgb[0]) / 255;
+  const dg = (g - spec.keyColorRgb[1]) / 255;
+  const db = (b - spec.keyColorRgb[2]) / 255;
+  const distance = Math.sqrt(dr * dr + dg * dg + db * db) * 1.4;
+  const edge = distance - spec.similarity * 0.01;
+  if (edge <= 0) return 0;
+  if (!(spec.smoothness > 0)) return 1;
+  return Math.min(1, edge / (spec.smoothness * 0.01));
+}
+
+// In-place RGB-distance keying of a BGRA bitmap (Electron NativeImage
+// order), used by the browser-source paint path where no WebGL page of
+// ours renders the content. Returns the number of fully keyed pixels.
+// Fast path: pixels beyond similarity+smoothness with no contrast /
+// brightness trim are left untouched without a sqrt.
+function applyColorKeyToBgra(buffer, width, height, spec) {
+  const w = Math.floor(Number(width) || 0);
+  const h = Math.floor(Number(height) || 0);
+  if (!buffer || w <= 0 || h <= 0 || !spec) return 0;
+  const byteLen = Math.min(buffer.length, w * h * 4);
+  const [kr, kg, kb] = spec.keyColorRgb;
+  const sim = spec.similarity * 0.01;
+  const smooth = spec.smoothness * 0.01;
+  const opacity = spec.opacity * 0.01;
+  const trim = spec.contrast !== 0 || spec.brightness !== 0;
+  const contrastMul = 1 + spec.contrast * 0.01;
+  const brightnessAdd = spec.brightness * 2.55;
+  // Integer squared RGB distance thresholds (distance = sqrt(d2)/255*1.4):
+  // beyond fullD2 coverage is exactly 1, at/under keyD2 it is exactly 0,
+  // sqrt is only paid inside the soft-edge band between them.
+  const fullD = ((sim + smooth) / 1.4) * 255;
+  const fullD2 = fullD * fullD;
+  const keyD = (sim / 1.4) * 255;
+  const keyD2 = keyD * keyD;
+  let keyed = 0;
+  for (let i = 0; i + 3 < byteLen; i += 4) {
+    const a = buffer[i + 3];
+    if (a === 0) continue;
+    const b = buffer[i];
+    const g = buffer[i + 1];
+    const r = buffer[i + 2];
+    const dr = r - kr;
+    const dg = g - kg;
+    const db = b - kb;
+    const d2 = dr * dr + dg * dg + db * db;
+    if (d2 >= fullD2 && opacity >= 1 && !trim) continue;
+    if (d2 <= keyD2) {
+      buffer[i] = 0;
+      buffer[i + 1] = 0;
+      buffer[i + 2] = 0;
+      buffer[i + 3] = 0;
+      keyed += 1;
+      continue;
+    }
+    const edge = (Math.sqrt(d2) / 255) * 1.4 - sim;
+    const coverage = smooth > 0 ? Math.min(1, edge / smooth) : 1;
+    buffer[i + 3] = Math.round(a * coverage * opacity);
+    if (trim) {
+      buffer[i] = Math.max(0, Math.min(255, Math.round((b - 127.5) * contrastMul + 127.5 + brightnessAdd)));
+      buffer[i + 1] = Math.max(0, Math.min(255, Math.round((g - 127.5) * contrastMul + 127.5 + brightnessAdd)));
+      buffer[i + 2] = Math.max(0, Math.min(255, Math.round((r - 127.5) * contrastMul + 127.5 + brightnessAdd)));
+    }
+  }
+  return keyed;
+}
+
+// Shared WebGL1 fragment shader for the Chromium color-key pages (media
+// file, image, camera). Same formula as colorKeyCoverage / the preview;
+// output is premultiplied to match the transparent capture window.
+const COLOR_KEY_FRAGMENT_SHADER = [
+  'precision mediump float;',
+  'varying vec2 vUv;',
+  'uniform sampler2D uTex;',
+  'uniform vec3 uKeyColor;',
+  'uniform float uSimilarity;',
+  'uniform float uSmoothness;',
+  'uniform float uOpacity;',
+  'uniform float uContrast;',
+  'uniform float uBrightness;',
+  'void main() {',
+  '  vec4 c = texture2D(uTex, vUv);',
+  '  float distance = length(c.rgb - uKeyColor) * 1.4;',
+  '  float edge = distance - uSimilarity;',
+  '  float coverage = edge <= 0.0 ? 0.0',
+  '    : (uSmoothness > 0.0 ? min(1.0, edge / uSmoothness) : 1.0);',
+  '  float alpha = c.a * coverage * uOpacity;',
+  '  vec3 rgb = (c.rgb - 0.5) * (1.0 + uContrast) + 0.5 + uBrightness;',
+  '  gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * alpha, alpha);',
+  '}',
+].join('\n');
+
+// JS for a color-key page: wires a <video>/<img> element to a WebGL
+// canvas, redraws per video frame (requestVideoFrameCallback when
+// available, rAF otherwise), and exposes __ttlSetColorKey(spec) so
+// slider changes update uniforms without recreating the source.
+// Expects globals: __ttlKeySource (element), __ttlKeyCanvas,
+// __ttlKeySpec (normalized spec), __ttlKeyIsVideo (bool).
+function colorKeyPageScript() {
+  return [
+    '(() => {',
+    '  const src = window.__ttlKeySource;',
+    '  const canvas = window.__ttlKeyCanvas;',
+    '  let spec = window.__ttlKeySpec;',
+    '  const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false });',
+    '  if (!gl) { window.__ttlKeyError = "webgl unavailable"; return; }',
+    '  const compile = (type, text) => {',
+    '    const sh = gl.createShader(type);',
+    '    gl.shaderSource(sh, text); gl.compileShader(sh);',
+    '    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh) || "shader");',
+    '    return sh;',
+    '  };',
+    '  let prog;',
+    '  try {',
+    '    prog = gl.createProgram();',
+    '    gl.attachShader(prog, compile(gl.VERTEX_SHADER,',
+    '      "attribute vec2 aPos; varying vec2 vUv;" +',
+    '      "void main(){ vUv = vec2(aPos.x * 0.5 + 0.5, 0.5 - aPos.y * 0.5);" +',
+    '      " gl_Position = vec4(aPos, 0.0, 1.0); }"));',
+    `    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, ${JSON.stringify(COLOR_KEY_FRAGMENT_SHADER)}));`,
+    '    gl.linkProgram(prog);',
+    '    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || "link");',
+    '  } catch (e) { window.__ttlKeyError = String((e && e.message) || e); return; }',
+    '  gl.useProgram(prog);',
+    '  const buf = gl.createBuffer();',
+    '  gl.bindBuffer(gl.ARRAY_BUFFER, buf);',
+    '  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);',
+    '  const aPos = gl.getAttribLocation(prog, "aPos");',
+    '  gl.enableVertexAttribArray(aPos);',
+    '  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);',
+    '  const tex = gl.createTexture();',
+    '  gl.bindTexture(gl.TEXTURE_2D, tex);',
+    '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);',
+    '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);',
+    '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);',
+    '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);',
+    '  const uni = {};',
+    '  for (const name of ["uTex","uKeyColor","uSimilarity","uSmoothness","uOpacity","uContrast","uBrightness"]) {',
+    '    uni[name] = gl.getUniformLocation(prog, name);',
+    '  }',
+    '  gl.uniform1i(uni.uTex, 0);',
+    '  const applySpec = () => {',
+    '    if (!spec) return;',
+    '    const rgb = spec.keyColorRgb || [0, 0, 0];',
+    '    gl.uniform3f(uni.uKeyColor, rgb[0] / 255, rgb[1] / 255, rgb[2] / 255);',
+    '    gl.uniform1f(uni.uSimilarity, (Number(spec.similarity) || 0) * 0.01);',
+    '    gl.uniform1f(uni.uSmoothness, (Number(spec.smoothness) || 0) * 0.01);',
+    '    gl.uniform1f(uni.uOpacity, (spec.opacity === undefined ? 100 : Number(spec.opacity)) * 0.01);',
+    '    gl.uniform1f(uni.uContrast, (Number(spec.contrast) || 0) * 0.01);',
+    '    gl.uniform1f(uni.uBrightness, (Number(spec.brightness) || 0) * 0.01);',
+    '  };',
+    '  applySpec();',
+    '  let texW = 0, texH = 0;',
+    '  const draw = () => {',
+    '    const w = src.videoWidth || src.naturalWidth || 0;',
+    '    const h = src.videoHeight || src.naturalHeight || 0;',
+    '    if (w < 2 || h < 2) return false;',
+    '    if (canvas.width !== w || canvas.height !== h) {',
+    '      canvas.width = w; canvas.height = h;',
+    '      gl.viewport(0, 0, w, h);',
+    '    }',
+    '    gl.bindTexture(gl.TEXTURE_2D, tex);',
+    '    // Video frames change size rarely; texImage2D reallocates only',
+    '    // when the frame size actually changed.',
+    '    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);',
+    '    texW = w; texH = h;',
+    '    gl.clearColor(0, 0, 0, 0);',
+    '    gl.clear(gl.COLOR_BUFFER_BIT);',
+    '    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);',
+    '    return true;',
+    '  };',
+    '  window.__ttlSetColorKey = (next) => {',
+    '    if (next && typeof next === "object") { spec = next; applySpec(); draw(); }',
+    '  };',
+    '  window.__ttlKeyDraw = draw;',
+    '  if (window.__ttlKeyIsVideo) {',
+    '    const loop = () => {',
+    '      if (src.requestVideoFrameCallback) src.requestVideoFrameCallback(() => { draw(); loop(); });',
+    '      else requestAnimationFrame(() => { draw(); loop(); });',
+    '    };',
+    '    loop();',
+    '  }',
+    '})();',
+  ].join('\n');
+}
+
+// Standalone transparent page keying one local media file (video) or
+// image. The file itself is served by the bridge over 127.0.0.1 with
+// Range support; mediaUrl is that tokenized path. Video is muted: the
+// capture path carries no audio, and an unmuted page would play on the
+// host speakers instead of the stream.
+function buildColorKeyMediaHtml(spec, { mediaUrl, isVideo, loop, animated } = {}) {
+  const safeSpec = spec && typeof spec === 'object' ? spec : {};
+  const sourceTag = isVideo
+    ? `<video id="s" src="${mediaUrl}" autoplay muted playsinline${loop ? ' loop' : ''} style="display:none"></video>`
+    : `<img id="s" src="${mediaUrl}" style="display:none">`;
+  return [
+    '<!doctype html><html><head><meta charset="utf-8">',
+    '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent}canvas{width:100%;height:100%;display:block}</style>',
+    `</head><body>${sourceTag}<canvas id="k"></canvas><script>`,
+    `window.__ttlKeySource = document.getElementById("s");`,
+    'window.__ttlKeyCanvas = document.getElementById("k");',
+    `window.__ttlKeySpec = ${JSON.stringify(safeSpec)};`,
+    `window.__ttlKeyIsVideo = ${isVideo || animated ? 'true' : 'false'};`,
+    `window.__ttlKeyIsMediaVideo = ${isVideo ? 'true' : 'false'};`,
+    'window.__ttlWaitReady = () => new Promise((resolve) => {',
+    '  const src = window.__ttlKeySource;',
+    '  const done = (ok, error) => resolve({',
+    '    ok, error: error || window.__ttlKeyError || "",',
+    '    width: src.videoWidth || src.naturalWidth || 0,',
+    '    height: src.videoHeight || src.naturalHeight || 0,',
+    '  });',
+    '  if (window.__ttlKeyError) { done(false); return; }',
+    '  const ready = () => {',
+    '    if (window.__ttlKeyIsMediaVideo) { src.play().catch(() => {}); }',
+    '    if (window.__ttlKeyDraw) window.__ttlKeyDraw();',
+    '    done(true);',
+    '  };',
+    '  if (window.__ttlKeyIsMediaVideo) {',
+    '    if (src.readyState >= 2 && src.videoWidth >= 2) { ready(); return; }',
+    '    src.addEventListener("loadeddata", ready, { once: true });',
+    '    src.addEventListener("error", () => done(false, "media decode failed"), { once: true });',
+    '  } else {',
+    '    if (src.complete && src.naturalWidth >= 2) { ready(); return; }',
+    '    src.addEventListener("load", ready, { once: true });',
+    '    src.addEventListener("error", () => done(false, "image load failed"), { once: true });',
+    '  }',
+    '});',
+    colorKeyPageScript(),
+    '</script></body></html>',
+  ].join('\n');
+}
+
 // Background blur is not a MediaSDK visual filter; it is rendered in the
 // Chromium camera page with person segmentation (see buildCameraCaptureHtml).
 function layerBackgroundBlurAmount(layer) {
@@ -1061,6 +1370,10 @@ function buildVisualFilterPayload(spec) {
   const enable = spec.enabled !== false;
 
   if (kind === 'chroma_key') {
+    // Achromatic keys are RGB-keyed by the bridge (Chromium WebGL /
+    // bitmap pass) or dropped for native capture sources; the MediaSDK
+    // chroma filter cannot express them (see normalizeColorKeySpec).
+    if (normalizeColorKeySpec(spec)) return null;
     const color = Math.round(clampFinite(spec.color ?? 0x00ff00, 0, 0xffffff, 0x00ff00));
     return {
       filterType: VISUAL_FILTER_TYPE.VISUAL_FILTER_CHROMA_KEY,
@@ -1753,12 +2066,30 @@ function describeChromiumCameraError(errName = '', camName = '') {
 
 const CAMERA_RESIZE_PREFIX = '__TTL_CAM_RESIZE__:';
 
-function buildCameraCaptureHtml(blurAmount = 0) {
+function buildCameraCaptureHtml(blurAmount = 0, colorKeySpec = null) {
   const blurPx = Math.max(0, Math.min(40, Number(blurAmount) || 0));
+  // Achromatic color key: the camera renders through the WebGL keying
+  // canvas on a transparent page (window is transparent too), so the
+  // keyed background is real alpha in the capture texture. Background
+  // blur wins when both are on: segmentation already removes the
+  // background, and its composite canvas is opaque by design.
+  const keySpec = blurPx > 0 || !colorKeySpec
+    ? null
+    : normalizeColorKeySpec({ kind: 'chroma_key', enabled: true, ...colorKeySpec });
+  const pageBg = keySpec ? 'transparent' : '#000';
   return [
     '<!doctype html><html><head><meta charset="utf-8">',
-    '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000}video,canvas{width:100%;height:100%;object-fit:fill;display:block;background:#000}</style>',
-    '</head><body><video id="v" autoplay playsinline muted></video><canvas id="c" style="display:none"></canvas><script>',
+    `<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${pageBg}}video,canvas{width:100%;height:100%;object-fit:fill;display:block;background:${pageBg}}</style>`,
+    `</head><body><video id="v" autoplay playsinline muted${keySpec ? ' style="display:none"' : ''}></video><canvas id="c" style="display:none"></canvas>${keySpec ? '<canvas id="k"></canvas>' : ''}<script>`,
+    ...(keySpec
+      ? [
+          'window.__ttlKeySource = document.getElementById("v");',
+          'window.__ttlKeyCanvas = document.getElementById("k");',
+          `window.__ttlKeySpec = ${JSON.stringify(keySpec)};`,
+          'window.__ttlKeyIsVideo = true;',
+          colorKeyPageScript(),
+        ]
+      : []),
     '(() => {',
     '  let activeStream = null;',
     '  const video = document.getElementById("v");',
@@ -2078,6 +2409,11 @@ module.exports = {
   CAMERA_RESIZE_PREFIX,
   buildCameraCaptureHtml,
   layerBackgroundBlurAmount,
+  normalizeColorKeySpec,
+  layerColorKeySpec,
+  colorKeyCoverage,
+  applyColorKeyToBgra,
+  buildColorKeyMediaHtml,
   shouldRestartMediaOnActive,
   buildFavCreateParam,
   isAnimatedTextLayer,

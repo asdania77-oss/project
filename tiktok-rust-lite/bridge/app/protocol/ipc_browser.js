@@ -6,6 +6,7 @@ const net = require('node:net');
 const path = require('node:path');
 const protobuf = require('protobufjs');
 const { PROTO_TO_OBJECT_OPTS } = require('./stream_audio.js');
+const { layerColorKeySpec } = require('./scene_visual.js');
 
 function createProtoCodec(protoJsonPath) {
   const raw = JSON.parse(fs.readFileSync(protoJsonPath, 'utf8'));
@@ -519,6 +520,12 @@ function buildSceneLayerSignature(layer) {
       normKind === 'browser'
         ? `${Number(layer && layer.sourceWidth) || 800}x${Number(layer && layer.sourceHeight) || 600}@${Number(layer && layer.cameraFps) || 'canvas'}`
         : '',
+    // Achromatic color key changes the rendering route (Chromium WebGL
+    // keying page / browser paint path instead of ls_fav/ls_image/
+    // ls_camera/native browser capture), so toggling it must recreate
+    // the visual. Only presence is signed: key color / similarity /
+    // smoothness slider changes are pushed live as uniforms/spec.
+    colorKey: layerColorKeySpec(layer) ? 1 : 0,
   });
 }
 

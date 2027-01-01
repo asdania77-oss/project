@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DWDA Overlay Pack</title>
+<link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+<canvas id="particles" aria-hidden="true"></canvas>
+
+<!-- Alert gift / follow / share -->
+<div id="alert" class="hidden" role="status">
+  <div id="alert-card">
+    <div id="alert-badge" class="hidden">SIMULASI</div>
+    <img id="alert-img" class="hidden" alt="">
+    <div id="alert-icon" aria-hidden="true">🎁</div>
+    <div id="alert-name"></div>
+    <div id="alert-text"></div>
+  </div>
+</div>
+
+<!-- Top gifter -->
+<section id="topgifter" class="panel">
+  <h2>🏆 Top Gifter</h2>
+  <ol id="topgifter-list"><li class="empty">Belum ada gift</li></ol>
+</section>
+
+<!-- Top 3 pemberi hadiah: podium bermahkota, avatar asli -->
+<section id="top3" aria-label="Top 3 pemberi hadiah">
+  <div id="top3-podium"></div>
+</section>
+
+<!-- Target gift -->
+<section id="goal" class="panel">
+  <div id="goal-label">Target Gift</div>
+  <div id="goal-bar"><div id="goal-fill"></div></div>
+  <div id="goal-text">0 / 1000 💎</div>
+</section>
+
+<!-- Aktivitas Live: daftar bergulir di samping -->
+<section id="activity" aria-label="Aktivitas live">
+  <div id="activity-title">⚡ Aktivitas Live</div>
+  <div id="activity-list"><div class="act-empty">Menunggu aktivitas…</div></div>
+</section>
+
+<!-- Chat overlay -->
+<section id="chat" aria-label="Chat live"></section>
+
+<!-- Tulisan berjalan -->
+<div id="ticker"><div id="ticker-track"></div></div>
+
+<button id="test-btn" type="button" title="Kirim event simulasi untuk pratinjau">Test (simulasi)</button>
+
+<script src="overlay.js"></script>
+</body>
+</html>

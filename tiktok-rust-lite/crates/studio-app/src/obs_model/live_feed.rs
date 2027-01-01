@@ -745,6 +745,11 @@ fn wuwu_emit_event(item: &LiveFeedItem) {
         "gift_name": item.gift_name,
         "count": item.count,
         "diamonds": item.diamonds,
+        // Foto profil asli pemberi hadiah, diteruskan apa adanya dari
+        // data event yang sudah ada (tanpa request tambahan) supaya
+        // overlay plugin (mis. Top 3 bermahkota) bisa menampilkannya.
+        "avatar_url": item.avatar_url,
+        "avatar_fallback_urls": item.avatar_fallback_urls,
     })
     .to_string();
     wuwu_emit_line(&line);

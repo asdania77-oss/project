@@ -137,6 +137,11 @@ pub struct ObsProfile {
     pub download_gift_images: bool,
     #[serde(default)]
     pub show_canvas_grid: bool,
+    /// Portrait canvas guide showing the area the TikTok viewer UI
+    /// covers (comments/buttons/title), so overlays are not placed
+    /// where viewers cannot see them. Guide only; never streamed.
+    #[serde(default = "default_true")]
+    pub show_safe_area_guide: bool,
     #[serde(default = "default_true")]
     pub show_canvas_magnet: bool,
     /// Protects against orientation changes outside the explicit Scenes tabs.
@@ -146,6 +151,9 @@ pub struct ObsProfile {
     pub live_feed_settings: LiveFeedSettings,
     #[serde(default)]
     pub hotkeys: HotkeyMap,
+    /// User-resized studio popup sizes by modal id: [width, height].
+    #[serde(default)]
+    pub modal_sizes: std::collections::HashMap<String, [f32; 2]>,
 }
 
 impl ObsProfile {
@@ -336,10 +344,12 @@ impl Default for ObsProfile {
             dock_layout: DockLayout::default(),
             download_gift_images: true,
             show_canvas_grid: false,
+            show_safe_area_guide: true,
             show_canvas_magnet: true,
             lock_orientation: true,
             live_feed_settings: LiveFeedSettings::default(),
             hotkeys: HotkeyMap::default(),
+            modal_sizes: std::collections::HashMap::new(),
         }
     }
 }
@@ -565,10 +575,8 @@ pub fn compute_runtime_cadence(input: RuntimePowerInput) -> RuntimeCadence {
     // requires the idle preview to stay smooth and full quality, so
     // cadence matches offline editing (15 FPS focused); CPU is saved
     // in the capture/compose/upload path, never by stuttering here.
-    let idle_offline = !input.is_live
-        && !input.is_recording
-        && !input.busy_or_polling
-        && !input.interacting;
+    let idle_offline =
+        !input.is_live && !input.is_recording && !input.busy_or_polling && !input.interacting;
     let preview_interval_ms = if !preview_active {
         None
     } else if input.eco_mode {

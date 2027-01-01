@@ -130,8 +130,7 @@ impl ActiveCanvasDrag {
     }
 }
 
-const CANVAS_RESIZE_HINT: &str =
-    "Drag to resize one side · Shift+Drag keep ratio · Alt+Drag crop";
+const CANVAS_RESIZE_HINT: &str = "Drag to resize one side · Shift+Drag keep ratio · Alt+Drag crop";
 const CANVAS_RESIZE_NO_CROP_HINT: &str = "Drag to resize one side · Shift+Drag keep ratio";
 
 fn canvas_handle_hint(kind: LayerKind) -> &'static str {
@@ -2102,17 +2101,35 @@ impl StudioLiteApp {
                 }
                 WorkerMsg::UserExtensionInstalled(result) => {
                     self.hub.user_busy = false;
+                    self.hub.catalog_busy = None;
                     let userdata = self.userdata_dir();
                     self.hub.refresh_user_extensions(&userdata);
                     match result {
                         Ok(name) => {
-                            self.hub.user_message =
-                                format!("Installed '{name}'. Its files are ready to use as sources.");
+                            self.hub.user_message = format!(
+                                "Terpasang '{name}'. Plugin overlay bisa ditambah lewat \
+                                 menu Sources > PLUGIN OVERLAY."
+                            );
                             self.hub.url_input.clear();
                         }
                         Err(err) => {
-                            if err != "Extension install cancelled" {
+                            if err != "Extension install cancelled" && err != "Download cancelled" {
                                 self.hub.user_message = err;
+                            }
+                        }
+                    }
+                }
+                WorkerMsg::PluginCatalogLoaded(result) => {
+                    self.hub.catalog_loading = false;
+                    match result {
+                        Ok(plugins) => {
+                            self.hub.catalog = plugins;
+                            self.hub.catalog_loaded = true;
+                            self.hub.catalog_error.clear();
+                        }
+                        Err(err) => {
+                            if err != "Download cancelled" {
+                                self.hub.catalog_error = err;
                             }
                         }
                     }
@@ -2548,6 +2565,9 @@ impl StudioLiteApp {
     }
 
     pub(super) fn ui_central_obs_stage(&mut self, ui: &mut egui::Ui) {
+        // Frame layer stays locked full-canvas on top (also after a
+        // canvas size/orientation change or a Sources reorder).
+        self.enforce_frame_layers();
         let panel_w = ui.available_width();
         if let Some(err) = self.error_banner.clone() {
             egui::Frame::new()
@@ -3020,6 +3040,60 @@ impl StudioLiteApp {
             }
         }
 
+        // Viewer safe-area guide (portrait only, guide only — never
+        // streamed): the TikTok phone UI covers the canvas edges on the
+        // viewer's screen (title top, comments/input/gift bottom,
+        // action buttons right), so overlay content out there looks
+        // "cut" to viewers even though preview and live output share
+        // the exact same canvas geometry.
+        if self.profile.show_safe_area_guide && ch > cw {
+            let safe_canvas = tiktok_safe_area_rect(cw, ch);
+            let safe = canvas_to_screen_rect(
+                stage_rect,
+                cw,
+                ch,
+                safe_canvas.left(),
+                safe_canvas.top(),
+                safe_canvas.width(),
+                safe_canvas.height(),
+            );
+            let shade = Color32::from_rgba_unmultiplied(225, 29, 72, 36);
+            for zone in [
+                Rect::from_min_max(stage_rect.min, Pos2::new(stage_rect.max.x, safe.min.y)),
+                Rect::from_min_max(Pos2::new(stage_rect.min.x, safe.max.y), stage_rect.max),
+                Rect::from_min_max(
+                    Pos2::new(stage_rect.min.x, safe.min.y),
+                    Pos2::new(safe.min.x, safe.max.y),
+                ),
+                Rect::from_min_max(
+                    Pos2::new(safe.max.x, safe.min.y),
+                    Pos2::new(stage_rect.max.x, safe.max.y),
+                ),
+            ] {
+                stage_painter.rect_filled(zone, CornerRadius::ZERO, shade);
+            }
+            stage_painter.rect_stroke(
+                safe,
+                CornerRadius::ZERO,
+                Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(245, 158, 11, 220)),
+                StrokeKind::Inside,
+            );
+            stage_painter.text(
+                Pos2::new(safe.min.x + 6.0, safe.min.y + 9.0),
+                egui::Align2::LEFT_CENTER,
+                "Area aman penonton",
+                FontId::proportional(11.0),
+                Color32::from_rgb(251, 191, 36),
+            );
+            stage_painter.text(
+                Pos2::new(stage_rect.center().x, (safe.max.y + stage_rect.max.y) * 0.5),
+                egui::Align2::CENTER_CENTER,
+                "Tertutup UI TikTok penonton\n(komentar / tombol / gift)",
+                FontId::proportional(11.0),
+                Color32::from_rgba_unmultiplied(254, 205, 211, 220),
+            );
+        }
+
         stage_painter.rect_stroke(
             stage_rect,
             CornerRadius::ZERO,
@@ -3228,6 +3302,7 @@ impl StudioLiteApp {
                 if uv.is_positive()
                     && let Some(handle) = hit_test_handles(lr, pos, 9.0)
                     && sel_layer.allows_drag(handle)
+                    && !is_frame_layer(sel_layer)
                 {
                     started_drag = Some((sel_layer.id.clone(), handle, uv));
                 }
@@ -3235,7 +3310,7 @@ impl StudioLiteApp {
 
             if started_drag.is_none() {
                 for layer in self.active_scene().layers.iter().rev() {
-                    if !layer.visible || layer.locked {
+                    if !layer.visible || layer.locked || is_frame_layer(layer) {
                         continue;
                     }
                     let uv = self.selection_uv(layer);
@@ -3381,8 +3456,7 @@ impl StudioLiteApp {
                 if !uv.is_positive() {
                     continue;
                 }
-                let bounds =
-                    displayed_selection_rect(&self.active_scene().layers, layer, uv);
+                let bounds = displayed_selection_rect(&self.active_scene().layers, layer, uv);
                 let lr = on_screen(bounds);
                 let cropping = self
                     .active_drag
@@ -3524,7 +3598,8 @@ impl StudioLiteApp {
                         edit = Some((id.clone(), action));
                     }
                 } else {
-                    source = sources_add_popup_menu(ui, |k| self.source_available(k));
+                    let plugins = self.overlay_plugin_choices();
+                    source = sources_add_popup_menu(ui, |k| self.source_available(k), &plugins);
                 }
             });
             if let Some((id, action)) = edit {
@@ -4194,9 +4269,17 @@ mod tests {
 
         // Move drag: 20 canvas px = 40 stored px at 0.5 parent scale, so
         // the box tracks the cursor instead of moving at half speed.
-        let mut drag = ActiveCanvasDrag::start(child.clone(), DragHandle::MoveInside, FULL_VIEWPORT);
+        let mut drag =
+            ActiveCanvasDrag::start(child.clone(), DragHandle::MoveInside, FULL_VIEWPORT);
         drag.parent_transform = layer_parent_transform(&layers, &child);
-        drag_selection(&mut drag, &mut child, Vec2::new(20.0, 10.0), 1920.0, 1080.0, false);
+        drag_selection(
+            &mut drag,
+            &mut child,
+            Vec2::new(20.0, 10.0),
+            1920.0,
+            1080.0,
+            false,
+        );
         assert_eq!((child.x, child.y), (520.0, 290.0));
         let layers = vec![child.clone(), header.clone()];
         assert_eq!(
@@ -4208,7 +4291,14 @@ mod tests {
         // resize preserved under the parent transform).
         let mut drag = ActiveCanvasDrag::start(child.clone(), DragHandle::Bottom, FULL_VIEWPORT);
         drag.parent_transform = layer_parent_transform(&layers, &child);
-        drag_selection(&mut drag, &mut child, Vec2::new(0.0, 27.0), 1920.0, 1080.0, false);
+        drag_selection(
+            &mut drag,
+            &mut child,
+            Vec2::new(0.0, 27.0),
+            1920.0,
+            1080.0,
+            false,
+        );
         assert_eq!((child.x, child.y, child.width), (520.0, 290.0, 960.0));
         assert_eq!(child.height, 594.0);
         let layers = vec![child.clone(), header.clone()];
@@ -4233,7 +4323,14 @@ mod tests {
         assert_eq!(before.min, Pos2::new(340.0, 185.0));
         let mut drag = ActiveCanvasDrag::start(child.clone(), DragHandle::Right, FULL_VIEWPORT);
         drag.parent_transform = layer_parent_transform(&layers, &child);
-        drag_selection(&mut drag, &mut child, Vec2::new(48.0, 0.0), 1920.0, 1080.0, false);
+        drag_selection(
+            &mut drag,
+            &mut child,
+            Vec2::new(48.0, 0.0),
+            1920.0,
+            1080.0,
+            false,
+        );
         let layers = vec![child.clone(), flip_header];
         let after = displayed_selection_rect(&layers, &child, FULL_VIEWPORT);
         assert_eq!(after.min, before.min);

@@ -427,23 +427,13 @@ fn transform(ui: &mut egui::Ui, layer: &mut ObsLayer) -> bool {
     changed
 }
 
-fn group_picker(
-    ui: &mut egui::Ui,
-    layer: &mut ObsLayer,
-    groups: &[ObsLayer],
-    c: &mut Changes,
-) {
+fn group_picker(ui: &mut egui::Ui, layer: &mut ObsLayer, groups: &[ObsLayer], c: &mut Changes) {
     if layer.kind != LayerKind::Group && !groups.is_empty() {
         ui.add_space(kit::SP_1);
         let cur_grp = layer
             .group_id
             .as_deref()
-            .and_then(|gid| {
-                groups
-                    .iter()
-                    .find(|g| g.id == gid)
-                    .map(|g| g.name.as_str())
-            })
+            .and_then(|gid| groups.iter().find(|g| g.id == gid).map(|g| g.name.as_str()))
             .unwrap_or("None");
         egui::ComboBox::from_label("Group")
             .selected_text(cur_grp)

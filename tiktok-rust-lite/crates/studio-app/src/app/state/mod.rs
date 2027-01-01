@@ -276,6 +276,7 @@ pub(in crate::app) enum WorkerMsg {
         result: Result<(), String>,
     },
     UserExtensionInstalled(Result<String, String>),
+    PluginCatalogLoaded(Result<Vec<studio_core::extensions::CatalogPlugin>, String>),
     MobileCastProgress(EngineDownloadProgress),
     MobileCastFinished(Result<usize, String>),
     MobileCastFirewallChecked(MobileCastFirewallStatus),
@@ -1272,6 +1273,7 @@ impl StudioLiteApp {
         {
             profile_warning = Some(format!("Could not save audio settings: {err}"));
         }
+        seed_modal_sizes(profile.modal_sizes.clone());
         let dock_state = match load_dock_workspace(&profile) {
             Ok(state) => state,
             Err(err) => {

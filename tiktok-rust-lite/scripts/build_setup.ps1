@@ -210,7 +210,12 @@ $deflate.Dispose()
 
 Write-Host ("      Packed {0} files ({1:N2} MB raw -> {2:N2} MB compressed)" -f $Files.Count, ($rawBytes.Length / 1MB), ((Get-Item $PayloadPath).Length / 1MB))
 
-Write-Host "[3/3] Building single-file TikTok-Rust-Lite-Setup-v1.6.11.exe..."
+# Installer filename version comes from Cargo.toml [workspace.package] so
+# it can never drift from the app version / workflow verify step again.
+$CargoToml = Get-Content (Join-Path $ProjectRoot "Cargo.toml") -Raw
+if ($CargoToml -notmatch '(?m)^version\s*=\s*"([^"]+)"') { throw "Cannot read version from Cargo.toml" }
+$AppVersion = $Matches[1]
+Write-Host "[3/3] Building single-file TikTok-Rust-Lite-Setup-v$AppVersion.exe..."
 $env:TTL_INSTALLER_PAYLOAD = $PayloadPath
 $InstallerBuildArgs = @("build", "--release", "-p", "studio-installer")
 $BuiltSetup = Join-Path $ProjectRoot "target\release\tiktok-rust-lite-setup.exe"
@@ -223,7 +228,7 @@ if (-not [string]::IsNullOrWhiteSpace($InstallerTargetDir)) {
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $FinalSetup = if ([string]::IsNullOrWhiteSpace($OutExe)) {
-    Join-Path $ProjectRoot "target\release\TikTok-Rust-Lite-Setup-v1.6.11.exe"
+    Join-Path $ProjectRoot "target\release\TikTok-Rust-Lite-Setup-v$AppVersion.exe"
 } else {
     $OutExe
 }

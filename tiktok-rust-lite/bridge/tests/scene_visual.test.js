@@ -10,7 +10,20 @@ const {
   buildFavCreateParam,
   resolveVisualClientCropState,
   isGifMediaLayer,
+  normalizeColorKeySpec,
+  layerColorKeySpec,
+  colorKeyCoverage,
+  applyColorKeyToBgra,
+  buildVisualFilterPayload,
+  buildColorKeyMediaHtml,
+  buildCameraCaptureHtml,
 } = require('../app/protocol/scene_visual.js');
+// ipc_browser needs protobufjs (installed in the staged bridge runtime,
+// not in a bare checkout); the signature test skips without it.
+let buildSceneLayerSignature = null;
+try {
+  ({ buildSceneLayerSignature } = require('../app/protocol/ipc_browser.js'));
+} catch { /* protobufjs unavailable */ }
 
 // Painted rect MediaSDK produces from a uniAttr: the clip pre-crops and
 // re-origins the texture, so the painted top-left is `translate` and
@@ -214,4 +227,99 @@ test('scene switch recreating a cropped window does not double-crop', () => {
   assert.deepEqual(paintedRect(attr), { x: 10, y: 20, w: 398, h: 586 });
   assert.equal(attr.transform.clip.x, 208);
   assert.equal(attr.transform.clip.z, 208);
+});
+
+// ---- Achromatic color key (black/white/gray background) ----
+
+function keyFilter(color, keyColorRgb, extra = {}) {
+  return {
+    id: 'f1', kind: 'chroma_key', enabled: true,
+    color, colorKey: true, keyColorRgb,
+    similarity: 35, smoothness: 8, spill: 10, opacity: 100,
+    ...extra,
+  };
+}
+
+// 2x1 BGRA: [background, subject]
+function bgraPair(bg, subject) {
+  return Buffer.from([
+    bg[2], bg[1], bg[0], 255,
+    subject[2], subject[1], subject[0], 255,
+  ]);
+}
+
+test('black background keys out, white/gray subject stays', () => {
+  const spec = normalizeColorKeySpec(keyFilter(0x000000, [0, 0, 0]));
+  assert.ok(spec);
+  // Near-black compression noise keys too.
+  assert.equal(colorKeyCoverage(8, 8, 8, spec), 0);
+  // White and mid-gray subject parts are NOT erased (the chroma-space bug).
+  assert.equal(colorKeyCoverage(255, 255, 255, spec), 1);
+  assert.equal(colorKeyCoverage(128, 128, 128, spec), 1);
+  const buf = bgraPair([0, 0, 0], [240, 240, 240]);
+  assert.equal(applyColorKeyToBgra(buf, 2, 1, spec), 1);
+  assert.equal(buf[3], 0);
+  assert.deepEqual([...buf.subarray(4, 8)], [240, 240, 240, 255]);
+});
+
+test('white background keys out, black/gray subject stays', () => {
+  const spec = normalizeColorKeySpec(keyFilter(0xffffff, [255, 255, 255]));
+  assert.ok(spec);
+  assert.equal(colorKeyCoverage(248, 248, 248, spec), 0);
+  assert.equal(colorKeyCoverage(0, 0, 0, spec), 1);
+  assert.equal(colorKeyCoverage(90, 90, 90, spec), 1);
+  const buf = bgraPair([255, 255, 255], [20, 20, 20]);
+  assert.equal(applyColorKeyToBgra(buf, 2, 1, spec), 1);
+  assert.equal(buf[3], 0);
+  assert.deepEqual([...buf.subarray(4, 8)], [20, 20, 20, 255]);
+});
+
+test('gray key and soft edge from similarity/smoothness', () => {
+  const spec = normalizeColorKeySpec(keyFilter(0x808080, [128, 128, 128], {
+    similarity: 10, smoothness: 20,
+  }));
+  assert.equal(colorKeyCoverage(128, 128, 128, spec), 0);
+  const mid = colorKeyCoverage(150, 150, 150, spec);
+  assert.ok(mid > 0 && mid < 1, `soft edge coverage ${mid}`);
+  assert.equal(colorKeyCoverage(255, 0, 0, spec), 1);
+});
+
+test('green screen stays on MediaSDK chroma, achromatic never sent there', () => {
+  const green = buildVisualFilterPayload({
+    id: 'f', kind: 'chroma_key', enabled: true, color: 0x00ff00,
+    colorKey: false, keyColorRgb: [0, 255, 0],
+    similarity: 35, smoothness: 8, spill: 10, opacity: 100,
+  });
+  assert.equal(green.filterType, 5);
+  assert.equal(green.visualFilter.chromaKeyFilter.color, 0x00ff00);
+  assert.equal(buildVisualFilterPayload(keyFilter(0x000000, [0, 0, 0])), null);
+  assert.equal(buildVisualFilterPayload(keyFilter(0xffffff, [255, 255, 255])), null);
+  // Saturated key is not a color key even if flagged.
+  assert.equal(normalizeColorKeySpec(keyFilter(0x00ff00, [0, 255, 0])), null);
+  // Disabled filter does not route.
+  assert.equal(layerColorKeySpec({ filters: [keyFilter(0, [0, 0, 0], { enabled: false })] }), null);
+});
+
+test('layer signature signs color-key presence, not slider values', { skip: !buildSceneLayerSignature }, () => {
+  const base = { kind: 'media', mediaPath: 'C:\\v\\fire.mp4', sourceWidth: 720, sourceHeight: 1280 };
+  const off = buildSceneLayerSignature({ ...base, filters: [] });
+  const on = buildSceneLayerSignature({ ...base, filters: [keyFilter(0, [0, 0, 0])] });
+  const slider = buildSceneLayerSignature({
+    ...base, filters: [keyFilter(0, [0, 0, 0], { similarity: 60, smoothness: 20 })],
+  });
+  assert.notEqual(on, off);
+  assert.equal(slider, on);
+});
+
+test('color-key pages carry the RGB-distance shader and spec', () => {
+  const spec = normalizeColorKeySpec(keyFilter(0x000000, [0, 0, 0]));
+  const html = buildColorKeyMediaHtml(spec, { mediaUrl: '/key-media/x', isVideo: true, loop: true });
+  assert.match(html, /length\(c\.rgb - uKeyColor\) \* 1\.4/);
+  assert.match(html, /background:transparent/);
+  assert.match(html, /__ttlSetColorKey/);
+  const cam = buildCameraCaptureHtml(0, spec);
+  assert.match(cam, /id="k"/);
+  assert.match(cam, /background:transparent/);
+  // Blur wins over keying; no key canvas then.
+  assert.doesNotMatch(buildCameraCaptureHtml(18, spec), /id="k"/);
 });

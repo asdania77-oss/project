@@ -1468,6 +1468,12 @@ mod tests {
         ];
 
         for (expected, kind) in expected_labels {
+            // Fresh context per kind: studio popups are resizable and
+            // remember their size, so reusing one context would keep
+            // the previous (shorter) filter's height and scroll-cull
+            // the labels this test checks for.
+            let ctx = egui::Context::default();
+            configure_studio_theme(&ctx);
             let target_id = ch
                 .filters
                 .iter()
@@ -1477,11 +1483,12 @@ mod tests {
             let mut sel_id = Some(target_id);
             let mut open = true;
             let raw = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 1600.0))),
                 ..Default::default()
             };
             let mut output = egui::FullOutput::default();
-            for _ in 0..2 {
+            // Resizable popups auto-fit over a few frames.
+            for _ in 0..8 {
                 output = ctx.run(raw.clone(), |ctx| {
                     show_studio_modal(
                         ctx,

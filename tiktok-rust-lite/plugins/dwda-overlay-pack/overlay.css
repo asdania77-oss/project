@@ -1,0 +1,376 @@
+/* DWDA Overlay Pack — transparent, lightweight, viewport-relative sizing. */
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; width: 100vw; height: 100vh;
+  overflow: hidden; background: transparent;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: #fff;
+}
+.hidden { display: none !important; }
+
+#particles { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 40; }
+
+/* ---------- alert ---------- */
+#alert {
+  position: fixed; inset: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: center;
+  pointer-events: none;
+}
+#alert-card {
+  position: relative; text-align: center;
+  padding: 4vmin 6vmin; border-radius: 4vmin;
+  background: linear-gradient(160deg, rgba(30,10,60,.88), rgba(90,10,70,.88));
+  border: .45vmin solid #ff2ea6;
+  box-shadow: 0 0 5vmin rgba(255,46,166,.65), 0 1.5vmin 4vmin rgba(0,0,0,.5);
+  max-width: 86vw;
+}
+/* Animasi masuk alert dari kelas .enter-* (JS); default enter-pop. */
+#alert-card.big { border-color: #ffd700; box-shadow: 0 0 8vmin rgba(255,215,0,.85), 0 1.5vmin 4vmin rgba(0,0,0,.5); }
+#alert-card.leave { animation: alert-leave .35s ease-in both; }
+@keyframes alert-pop {
+  0% { transform: scale(.3) translateY(6vmin); opacity: 0; }
+  60% { transform: scale(1.12) translateY(0); opacity: 1; }
+  80% { transform: scale(.96); }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes alert-leave {
+  to { transform: scale(.7) translateY(-4vmin); opacity: 0; }
+}
+#alert-badge {
+  position: absolute; top: -2vmin; left: 50%; transform: translateX(-50%) rotate(-3deg);
+  background: #ffd700; color: #222; font-weight: 800; letter-spacing: .2em;
+  font-size: 2.2vmin; padding: .5vmin 2.4vmin; border-radius: 1vmin;
+}
+#alert-img { width: 22vmin; height: 22vmin; object-fit: contain; }
+#alert-card.shown #alert-img, #alert-card.shown #alert-icon {
+  animation: icon-bounce .9s ease-in-out .15s infinite alternate;
+}
+@keyframes icon-bounce {
+  from { transform: translateY(0) scale(1) rotate(-2deg); }
+  to { transform: translateY(-1.6vmin) scale(1.06) rotate(2deg); }
+}
+#alert-card.big #alert-img { width: 30vmin; height: 30vmin; }
+#alert-icon { font-size: 16vmin; line-height: 1.1; }
+#alert-card.big #alert-icon { font-size: 22vmin; }
+#alert-name {
+  font-size: 5.2vmin; font-weight: 800; margin-top: 1vmin;
+  text-shadow: 0 .4vmin 1.2vmin rgba(0,0,0,.7);
+  animation: name-slide .5s .08s cubic-bezier(.2,1.4,.4,1) both;
+  overflow-wrap: anywhere;
+}
+#alert-card.big #alert-name { font-size: 6.4vmin; }
+@keyframes name-slide {
+  from { transform: translateX(-14vmin); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+#alert-text { font-size: 3.6vmin; margin-top: .6vmin; color: #ffe3f3; overflow-wrap: anywhere; }
+#alert-card.big #alert-text { font-size: 4.4vmin; color: #fff3b0; }
+
+/* ---------- panels ---------- */
+.panel {
+  position: fixed; z-index: 20;
+  background: rgba(12,12,24,.72); border: .3vmin solid rgba(255,255,255,.25);
+  border-radius: 2.4vmin; padding: 2vmin 2.6vmin;
+  backdrop-filter: blur(.6vmin);
+  animation: panel-in .5s cubic-bezier(.2,1.2,.4,1) backwards;
+}
+@keyframes panel-in {
+  from { transform: translateX(var(--panel-from, 0)) translateY(-2vmin); opacity: 0; }
+}
+#topgifter { top: 3vmin; right: 3vmin; min-width: 34vmin; --panel-from: 6vmin; }
+#topgifter h2 { margin: 0 0 1.2vmin; font-size: 3.4vmin; }
+#topgifter-list { margin: 0; padding-left: 4.4vmin; font-size: 3vmin; line-height: 1.55; }
+#topgifter-list li { transition: transform .45s cubic-bezier(.2,1.1,.4,1), opacity .3s ease; }
+#topgifter-list li.row-in { animation: row-in .4s cubic-bezier(.2,1.3,.4,1) backwards; }
+@keyframes row-in {
+  from { transform: translateX(7vmin); opacity: 0; }
+}
+#topgifter-list .empty { list-style: none; margin-left: -4.4vmin; opacity: .75; }
+#topgifter-list .diamonds { color: #7ee7ff; font-weight: 700; display: inline-block; }
+#topgifter-list li.bump .diamonds { animation: diamonds-bump .45s cubic-bezier(.2,1.6,.4,1) backwards; }
+@keyframes diamonds-bump {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.35); }
+  100% { transform: scale(1); }
+}
+
+#goal { top: 3vmin; left: 3vmin; width: 40vmin; --panel-from: -6vmin; }
+#goal-label { font-size: 3.4vmin; font-weight: 800; margin-bottom: 1.2vmin; }
+#goal-bar { height: 3vmin; border-radius: 1.5vmin; background: rgba(255,255,255,.18); overflow: hidden; }
+#goal-fill {
+  height: 100%; width: 100%;
+  background: linear-gradient(90deg, #00e5ff, #ff2ea6);
+  border-radius: 1.5vmin;
+  transform: scaleX(0); transform-origin: left center;
+  transition: transform .6s cubic-bezier(.2,1,.4,1);
+}
+#goal-text { font-size: 2.8vmin; margin-top: 1vmin; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---------- chat ---------- */
+#chat {
+  position: fixed; left: 3vmin; bottom: 12vmin; z-index: 20;
+  width: 62vmin; max-width: 80vw;
+  display: flex; flex-direction: column; gap: 1vmin;
+  pointer-events: none;
+}
+.chat-msg {
+  background: rgba(10,10,20,.62); border-radius: 1.8vmin;
+  padding: 1.2vmin 2vmin; font-size: 3vmin; line-height: 1.35;
+  animation: chat-in .35s cubic-bezier(.2,1.2,.4,1) backwards; overflow-wrap: anywhere;
+  transition: transform .45s cubic-bezier(.2,1,.4,1), opacity .5s ease;
+}
+.chat-msg .who { font-weight: 800; color: #7ee7ff; }
+.chat-msg.fading { opacity: 0; transform: translateX(-4vmin); }
+@keyframes chat-in { from { transform: translateX(-5vmin) translateY(1.5vmin) scale(.96); opacity: 0; } }
+
+/* ---------- ticker ---------- */
+#ticker {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+  height: 7vmin; overflow: hidden;
+  background: linear-gradient(90deg, rgba(90,10,70,.9), rgba(20,10,80,.9));
+  border-top: .35vmin solid #ff2ea6;
+  display: flex; align-items: center;
+}
+/* Dua salinan identik, geser -50% lalu loop: mulus tanpa lompat, CSS murni. */
+#ticker-track {
+  display: flex; width: max-content; white-space: nowrap;
+  font-size: 3.6vmin; font-weight: 700;
+  animation: ticker-move 22s linear infinite;
+  will-change: transform;
+}
+.ticker-half { padding-right: 6vmin; }
+@keyframes ticker-move { to { transform: translateX(-50%); } }
+
+/* ---------- test button ---------- */
+#test-btn {
+  position: fixed; right: 2vmin; bottom: 9vmin; z-index: 60;
+  font-size: 2.4vmin; font-weight: 700; cursor: pointer;
+  color: #222; background: #ffd700; border: none; border-radius: 1.6vmin;
+  padding: 1.2vmin 2.4vmin; opacity: .85;
+}
+#test-btn:hover { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  #alert-card.leave, #alert-name, .chat-msg,
+  #alert-card.shown #alert-img, #alert-card.shown #alert-icon,
+  .panel, #topgifter-list li.row-in, #topgifter-list li.bump .diamonds { animation: none; }
+  /* Tulisan berjalan memang fungsinya bergerak: diperlambat, bukan dimatikan. */
+  #ticker-track { animation-duration: 60s; }
+  #goal-fill, .chat-msg, #topgifter-list li { transition: none; }
+}
+
+/* ---------- animasi masuk/keluar/idle (pengaturan Properties) ---------- */
+/* Masuk: kelas .enter-* dipasang JS saat overlay pertama tampil / alert datang. */
+.enter-pop { animation: alert-pop .55s cubic-bezier(.2,1.6,.4,1) both; }
+.enter-bottom { animation: in-bottom .5s cubic-bezier(.2,1.2,.4,1) both; }
+.enter-top { animation: in-top .5s cubic-bezier(.2,1.2,.4,1) both; }
+.enter-left { animation: in-left .5s cubic-bezier(.2,1.2,.4,1) both; }
+.enter-right { animation: in-right .5s cubic-bezier(.2,1.2,.4,1) both; }
+.enter-fade { animation: in-fade .5s ease both; }
+.enter-zoom { animation: in-zoom .5s cubic-bezier(.2,1.4,.4,1) both; }
+@keyframes in-bottom { from { transform: translateY(8vmin); opacity: 0; } }
+@keyframes in-top { from { transform: translateY(-8vmin); opacity: 0; } }
+@keyframes in-left { from { transform: translateX(-10vmin); opacity: 0; } }
+@keyframes in-right { from { transform: translateX(10vmin); opacity: 0; } }
+@keyframes in-fade { from { opacity: 0; } }
+@keyframes in-zoom { from { transform: scale(.6); opacity: 0; } }
+
+/* Keluar: kelas .exit-* saat durasi habis / alert selesai. */
+.exit-shrink { animation: alert-leave .35s ease-in both; }
+.exit-bottom { animation: out-bottom .4s ease-in both; }
+.exit-top { animation: out-top .4s ease-in both; }
+.exit-left { animation: out-left .4s ease-in both; }
+.exit-right { animation: out-right .4s ease-in both; }
+.exit-fade { animation: out-fade .4s ease-in both; }
+.exit-zoom { animation: out-zoom .4s ease-in both; }
+@keyframes out-bottom { to { transform: translateY(8vmin); opacity: 0; } }
+@keyframes out-top { to { transform: translateY(-8vmin); opacity: 0; } }
+@keyframes out-left { to { transform: translateX(-10vmin); opacity: 0; } }
+@keyframes out-right { to { transform: translateX(10vmin); opacity: 0; } }
+@keyframes out-fade { to { opacity: 0; } }
+@keyframes out-zoom { to { transform: scale(1.25); opacity: 0; } }
+
+/* Efek tetap (idle) selama overlay tampil terus. Ringan: transform/
+   opacity/box-shadow saja, tanpa layout. */
+.idle-glow { animation: idle-glow 3.2s ease-in-out infinite; }
+@keyframes idle-glow {
+  0%, 100% { box-shadow: 0 0 1.2vmin rgba(255,46,166,.35); }
+  50% { box-shadow: 0 0 3.2vmin rgba(255,46,166,.75); }
+}
+.idle-float { animation: idle-float 3.6s ease-in-out infinite; }
+@keyframes idle-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-.9vmin); }
+}
+.idle-shine { animation: idle-shine 3.2s ease-in-out infinite; }
+@keyframes idle-shine {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.35); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .enter-pop, .enter-bottom, .enter-top, .enter-left, .enter-right,
+  .enter-fade, .enter-zoom, .exit-shrink, .exit-bottom, .exit-top,
+  .exit-left, .exit-right, .exit-fade, .exit-zoom,
+  .idle-glow, .idle-float, .idle-shine { animation: none; }
+}
+
+/* ---------- top 3 pemberi hadiah: podium kecil bermahkota ---------- */
+/* Kompak saja sebagai overlay (Dudu resize sendiri di canvas):
+   panggung 1-2-3, peringkat 1 di tengah paling tinggi. */
+#top3 {
+  position: fixed; left: 0; right: 0; top: 5vmin;
+  z-index: 20; pointer-events: none;
+}
+#top3-podium {
+  display: flex; align-items: flex-end; justify-content: center; gap: 1vmin;
+}
+.top3-empty {
+  background: rgba(12,12,24,.72); border: .25vmin solid rgba(255,215,0,.5);
+  border-radius: 1.8vmin; padding: 1vmin 2vmin; font-size: 2.2vmin; font-weight: 700;
+}
+.top3-card {
+  position: relative; text-align: center; width: 15vmin;
+  transition: transform .5s cubic-bezier(.2,1.1,.4,1), opacity .3s ease;
+}
+.top3-card.row-in { animation: row-in .45s cubic-bezier(.2,1.3,.4,1) backwards; }
+.top3-card.rank-1 { width: 18vmin; }
+.top3-crown {
+  position: absolute; top: -4.6vmin; left: 50%; width: 9vmin;
+  transform: translateX(-50%) rotate(-6deg); z-index: 2;
+  filter: drop-shadow(0 .4vmin .8vmin rgba(0,0,0,.55));
+  animation: crown-sway 2.8s ease-in-out infinite;
+}
+.top3-crown svg { width: 100%; height: auto; display: block; }
+@keyframes crown-sway {
+  0%, 100% { transform: translateX(-50%) rotate(-7deg) translateY(0); }
+  50% { transform: translateX(-50%) rotate(3deg) translateY(-.7vmin); }
+}
+.top3-avatar {
+  position: relative; margin: 0 auto; border-radius: 50%; overflow: hidden;
+  width: 8.5vmin; height: 8.5vmin;
+  background: linear-gradient(150deg, #7b2ff7, #ff2ea6);
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 .6vmin 1.6vmin rgba(0,0,0,.5);
+}
+.rank-1 .top3-avatar { width: 11.5vmin; height: 11.5vmin; border: .4vmin solid #ffd700; }
+.rank-2 .top3-avatar { border: .35vmin solid #c0c8d4; }
+.rank-3 .top3-avatar { border: .35vmin solid #d08a4e; }
+.top3-avatar img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+}
+.top3-initials { font-size: 3.4vmin; font-weight: 800; color: #fff; }
+.rank-1 .top3-initials { font-size: 4.6vmin; }
+.top3-medal { margin-top: .6vmin; font-size: 2.2vmin; font-weight: 800; }
+.rank-1 .top3-medal { font-size: 2.7vmin; color: #ffd700; }
+.rank-2 .top3-medal { color: #dfe6f0; }
+.rank-3 .top3-medal { color: #f0b27a; }
+.top3-name {
+  font-size: 2.2vmin; font-weight: 800; margin-top: .2vmin; line-height: 1.15;
+  overflow-wrap: anywhere; text-shadow: 0 .25vmin .8vmin rgba(0,0,0,.8);
+}
+.rank-1 .top3-name { font-size: 2.8vmin; }
+.top3-coins { font-size: 2.1vmin; font-weight: 700; color: #7ee7ff; font-variant-numeric: tabular-nums; }
+.rank-1 .top3-coins { font-size: 2.6vmin; color: #ffe873; }
+.top3-card.bump .top3-coins { animation: diamonds-bump .45s cubic-bezier(.2,1.6,.4,1) backwards; }
+.top3-card.bump .top3-avatar { animation: icon-bounce .6s ease-in-out; }
+/* Panggung podium 1-2-3 di bawah tiap kartu. */
+.top3-stage {
+  margin-top: .8vmin; border-radius: 1vmin 1vmin 0 0;
+  display: flex; align-items: flex-start; justify-content: center;
+  font-weight: 900; color: rgba(20,16,4,.85);
+  box-shadow: inset 0 .5vmin 0 rgba(255,255,255,.45), 0 .8vmin 1.6vmin rgba(0,0,0,.45);
+}
+.stage-1 { height: 9vmin; font-size: 4.6vmin; padding-top: .6vmin;
+  background: linear-gradient(180deg, #ffe873, #f6c90e 55%, #b8860b); }
+.stage-2 { height: 6vmin; font-size: 3.6vmin; padding-top: .5vmin;
+  background: linear-gradient(180deg, #eef2f8, #c0c8d4 55%, #8d97a5); }
+.stage-3 { height: 4.2vmin; font-size: 3.2vmin; padding-top: .4vmin;
+  background: linear-gradient(180deg, #f0b27a, #d08a4e 55%, #96602e); }
+@media (prefers-reduced-motion: reduce) {
+  .top3-crown, .top3-card.row-in, .top3-card.bump .top3-coins,
+  .top3-card.bump .top3-avatar { animation: none; }
+  .top3-card { transition: none; }
+}
+
+/* ---------- aktivitas live: balok-balok 3D ngeroll kayak roda ---------- */
+/* Bukan panel datar: tiap event satu balok, tumpukannya berputar kayak
+   roda/silinder di samping layar. Balok baru masuk di depan bawah,
+   balok lama berputar naik ke belakang atas miring mengikuti lengkung
+   roda (rotateX + perspektif per balok, dipasang JS per slot).
+   Kecil/kompak saja, Dudu geser/resize sendiri di canvas. */
+#activity {
+  position: fixed; right: 2vmin; top: 14vmin;
+  z-index: 20; width: 58vmin; max-width: 92vw; pointer-events: none;
+}
+#activity-title {
+  font-size: 2.6vmin; font-weight: 800; margin-bottom: 1.2vmin;
+  text-shadow: 0 .3vmin 1vmin rgba(0,0,0,.8);
+}
+#activity-list {
+  display: flex; flex-direction: column; gap: 1.1vmin;
+  perspective: 95vmin; perspective-origin: 50% 78%;
+}
+.act-empty {
+  background: rgba(12,12,24,.62); border-radius: 1.6vmin;
+  padding: 1.1vmin 1.8vmin; font-size: 2.4vmin; opacity: .8;
+}
+.act-row {
+  position: relative;
+  display: flex; align-items: center; gap: 1.4vmin;
+  /* Badan balok: gradasi atas terang bawah gelap + sisi berwarna per jenis */
+  background: linear-gradient(180deg, rgba(52,54,84,.92), rgba(16,16,34,.92) 55%, rgba(6,6,16,.95));
+  border: .25vmin solid rgba(255,255,255,.28);
+  border-left: .8vmin solid rgba(255,255,255,.35);
+  border-radius: 1.6vmin;
+  box-shadow:
+    inset 0 .45vmin 0 rgba(255,255,255,.35),
+    inset 0 -.7vmin 0 rgba(0,0,0,.55),
+    0 1.2vmin 2.4vmin rgba(0,0,0,.5);
+  padding: 1.1vmin 1.6vmin; font-size: 2.7vmin; line-height: 1.3;
+  transform-origin: 50% 100%;
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+  /* Putaran terus digerakkan rAF per frame: tanpa transisi transform
+     supaya tidak tertinggal; transisi hanya saat balok masuk/pergi. */
+  transition: opacity .55s ease;
+  overflow-wrap: anywhere;
+}
+.act-row.act-enter {
+  transition: transform .6s cubic-bezier(.25,1.15,.35,1), opacity .55s ease;
+}
+.act-row.act-old { filter: saturate(.75); }
+.act-row.act-bump { animation: act-bump .45s ease; }
+@keyframes act-bump {
+  0% { filter: brightness(1); } 40% { filter: brightness(1.65); } 100% { filter: brightness(1); }
+}
+.act-avatar {
+  position: relative; flex: 0 0 auto; width: 6.4vmin; height: 6.4vmin;
+  border-radius: 50%; overflow: hidden;
+  background: linear-gradient(150deg, #7b2ff7, #ff2ea6);
+  display: flex; align-items: center; justify-content: center;
+  border: .3vmin solid rgba(255,255,255,.55);
+  box-shadow: 0 .5vmin 1.2vmin rgba(0,0,0,.5);
+}
+.act-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.act-initials { font-size: 2.7vmin; font-weight: 800; color: #fff; }
+.act-body { min-width: 0; }
+.act-name { font-weight: 800; }
+.act-sim {
+  flex: 0 0 auto; background: #ffd700; color: #222; font-weight: 800;
+  font-size: 1.7vmin; letter-spacing: .12em; padding: .3vmin 1vmin; border-radius: .8vmin;
+}
+/* Warna sisi balok + keterangan beda per jenis event. */
+.act-gift { border-left-color: #ffd700; }      .act-gift .act-desc { color: #ffe873; }
+.act-follow { border-left-color: #00e5ff; }    .act-follow .act-desc { color: #7ee7ff; }
+.act-share { border-left-color: #7cfc00; }     .act-share .act-desc { color: #b6ff7e; }
+.act-repost { border-left-color: #00ffa3; }    .act-repost .act-desc { color: #7effc9; }
+.act-chat { border-left-color: #b388ff; }      .act-chat .act-desc { color: #e3d3ff; }
+.act-join { border-left-color: #ffffff; }      .act-join .act-desc { color: #e8ecf4; }
+.act-like { border-left-color: #ff2ea6; }      .act-like .act-desc { color: #ff9ed2; }
+.act-subscribe { border-left-color: #ff9100; } .act-subscribe .act-desc { color: #ffc46b; }
+@media (prefers-reduced-motion: reduce) {
+  .act-row.act-bump { animation: none; }
+  .act-row { transition: none; }
+}

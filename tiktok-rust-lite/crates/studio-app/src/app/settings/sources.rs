@@ -1258,6 +1258,8 @@ impl StudioLiteApp {
                                         ("Green", [0, 255, 0, 255]),
                                         ("Blue", [0, 0, 255, 255]),
                                         ("Magenta", [255, 0, 255, 255]),
+                                        ("Hitam", [0, 0, 0, 255]),
+                                        ("Putih", [255, 255, 255, 255]),
                                     ] {
                                         if ui.small_button(lbl).clicked() {
                                             flt.color = rgb;
@@ -1265,6 +1267,16 @@ impl StudioLiteApp {
                                         }
                                     }
                                 });
+                                ui.label(
+                                    RichText::new(
+                                        "Pilih warna latar yang mau dihilangkan — \
+                                         hijau/biru, atau hitam/putih buat video \
+                                         latar hitam/putih. Naikkan Similarity \
+                                         klo latar belum hilang bersih.",
+                                    )
+                                    .color(TEXT_MUTED)
+                                    .size(11.0),
+                                );
                                 changed |= ui
                                     .add(
                                         egui::Slider::new(&mut flt.similarity, 0.0..=100.0)
@@ -1603,7 +1615,12 @@ fn copy_is_independent_hidden_and_not_bound_to_previous_group() {
         name: "Main".into(),
         layers: vec![original.clone()],
     }];
-    let copy = source_copy(&original, None, unique_source_name(&scenes, "Display"), false);
+    let copy = source_copy(
+        &original,
+        None,
+        unique_source_name(&scenes, "Display"),
+        false,
+    );
     assert_ne!(copy.id, original.id);
     assert!(!copy.visible && original.visible);
     assert_eq!(copy.group_id, None);

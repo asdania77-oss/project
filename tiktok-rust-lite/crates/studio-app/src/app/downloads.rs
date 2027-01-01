@@ -24,7 +24,14 @@ pub(super) struct ExtensionHub {
     pub url_input: String,
     pub message: String,
     pub restart: bool,
-    cancel: Arc<AtomicBool>,
+    /// "Plugin Overlay" catalog cards (fetched on hub open/refresh only).
+    pub catalog: Vec<studio_core::extensions::CatalogPlugin>,
+    pub catalog_loading: bool,
+    pub catalog_loaded: bool,
+    pub catalog_error: String,
+    pub catalog_busy: Option<String>,
+    pub catalog_was_open: bool,
+    pub(super) cancel: Arc<AtomicBool>,
 }
 
 impl ExtensionHub {
@@ -45,9 +52,7 @@ impl ExtensionHub {
     pub fn refresh_packs(&mut self, project_root: &Path) {
         self.packs_installed = studio_core::engine_updater::CDN_EXTENSION_PACKS
             .iter()
-            .map(|pack| {
-                studio_core::engine_updater::is_cdn_pack_installed(project_root, pack.id)
-            })
+            .map(|pack| studio_core::engine_updater::is_cdn_pack_installed(project_root, pack.id))
             .collect();
     }
 
@@ -214,8 +219,9 @@ impl StudioLiteApp {
         let tx = self.tx.clone();
         let ctx = self.egui_ctx.clone();
         thread::spawn(move || {
-            let result = studio_core::extensions::install_extension_from_url(&userdata, &url, &cancel)
-                .map(|ext| ext.name);
+            let result =
+                studio_core::extensions::install_extension_from_url(&userdata, &url, &cancel)
+                    .map(|ext| ext.name);
             let _ = tx.send(WorkerMsg::UserExtensionInstalled(result));
             ctx.request_repaint();
         });
@@ -251,10 +257,11 @@ impl StudioLiteApp {
                 });
             let result = match picked {
                 Ok(path) if path.is_empty() => Err("Extension install cancelled".to_string()),
-                Ok(path) => {
-                    studio_core::extensions::install_extension_from_file(&userdata, Path::new(&path))
-                        .map(|ext| ext.name)
-                }
+                Ok(path) => studio_core::extensions::install_extension_from_file(
+                    &userdata,
+                    Path::new(&path),
+                )
+                .map(|ext| ext.name),
                 Err(err) => Err(err),
             };
             let _ = tx.send(WorkerMsg::UserExtensionInstalled(result));
@@ -264,7 +271,16 @@ impl StudioLiteApp {
 
     pub(super) fn ui_extension_hub(&mut self, ctx: &egui::Context) {
         if !self.hub.open {
+            self.hub.catalog_was_open = false;
             return;
+        }
+        if !self.hub.catalog_was_open {
+            // Catalog is fetched when the hub opens (and on manual
+            // refresh/retry) — never polled in the background.
+            self.hub.catalog_was_open = true;
+            let userdata = self.userdata_dir();
+            self.hub.refresh_user_extensions(&userdata);
+            self.start_catalog_fetch();
         }
         let mut open = true;
         let idle = !self.is_live
@@ -516,6 +532,7 @@ impl StudioLiteApp {
                     ui.small(&self.hub.pack_message);
                     ui.add_space(7.0);
                 }
+                self.ui_plugin_catalog_section(ui, idle);
                 egui::Frame::new()
                     .fill(BG_SURFACE)
                     .stroke(Stroke::new(1.0_f32, BORDER_CONTROL))

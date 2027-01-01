@@ -15,7 +15,6 @@ fn is_regulated_goods_notice(notice: &Notice) -> bool {
         .contains("regulated goods")
 }
 
-
 /// Parse a restriction duration like "for 10 minutes" / "selama 10 menit"
 /// from a TikTok notice body. Event-driven only (runs when a notice
 /// arrives), never periodic.
@@ -314,8 +313,7 @@ impl HostNotices {
         }
 
         let regulated_goods = is_regulated_goods_notice(&notice);
-        let reproduced =
-            is_reproduced_content_notice(&notice.title, &notice.body);
+        let reproduced = is_reproduced_content_notice(&notice.title, &notice.body);
         let mut help_open = true;
         let mut close_help = false;
         let mut open_appeal = false;

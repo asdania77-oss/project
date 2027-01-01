@@ -147,6 +147,19 @@ impl StudioLiteApp {
                     self.refresh_sources_silent();
                 }
             }
+            AddSourceChoice::PluginOverlay(plugin) => {
+                // No modal: the plug-in goes straight into the active scene.
+                self.add_overlay_plugin_layer(&plugin);
+            }
+            AddSourceChoice::GiftGoal => {
+                self.add_gift_goal_overlay();
+            }
+            AddSourceChoice::TopGifters => {
+                self.add_top_gifters_overlay();
+            }
+            AddSourceChoice::Activity => {
+                self.add_activity_overlay();
+            }
             AddSourceChoice::Audio(kind) => {
                 self.add_audio_kind = kind;
                 self.add_audio_kind_locked = true;
@@ -254,6 +267,14 @@ impl StudioLiteApp {
         }
         if checked(ui, "Show Grid", self.profile.show_canvas_grid) {
             self.profile.show_canvas_grid = !self.profile.show_canvas_grid;
+            self.save_profile();
+        }
+        if checked(
+            ui,
+            "Garis Area Aman Penonton (Safe Area)",
+            self.profile.show_safe_area_guide,
+        ) {
+            self.profile.show_safe_area_guide = !self.profile.show_safe_area_guide;
             self.save_profile();
         }
         if checked(
@@ -452,12 +473,16 @@ impl StudioLiteApp {
                     menu(ui, "Docks", |ui| self.docks_menu(ui));
                     menu(ui, "Scenes", |ui| self.scenes_menu(ui));
                     menu(ui, "Sources", |ui| {
-                        if let Some(choice) =
-                            sources_add_popup_menu(ui, |k| self.source_available(k))
-                        {
+                        let plugins = self.overlay_plugin_choices();
+                        if let Some(choice) = sources_add_popup_menu(
+                            ui,
+                            |k| self.source_available(k),
+                            &plugins,
+                        ) {
                             self.choose_source(choice);
                         }
                     });
+                    self.ui_frame_menu(ui);
                     #[cfg(windows)]
                     if self.virtual_camera.is_some() && ui.button(RichText::new("CAM ON • Stop").color(Color32::LIGHT_RED)).clicked() {
                         self.virtual_camera = None;

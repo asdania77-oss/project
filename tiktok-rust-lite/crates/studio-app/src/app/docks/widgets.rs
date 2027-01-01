@@ -120,8 +120,61 @@ fn install_system_unicode_fallback_fonts(ctx: &egui::Context) {
     }
 }
 
+/// User-resized studio popup sizes, seeded from the profile at startup
+/// and written back when they change (see `take_modal_sizes_if_dirty`).
+/// A process-wide store because `show_studio_modal` is a free function
+/// called from inside `&mut self` closures everywhere.
+fn modal_size_store()
+-> &'static std::sync::Mutex<(std::collections::HashMap<String, [f32; 2]>, bool)> {
+    static STORE: std::sync::OnceLock<
+        std::sync::Mutex<(std::collections::HashMap<String, [f32; 2]>, bool)>,
+    > = std::sync::OnceLock::new();
+    STORE.get_or_init(|| std::sync::Mutex::new((std::collections::HashMap::new(), false)))
+}
+
+pub(in crate::app) fn seed_modal_sizes(sizes: std::collections::HashMap<String, [f32; 2]>) {
+    if let Ok(mut store) = modal_size_store().lock() {
+        store.0 = sizes;
+        store.1 = false;
+    }
+}
+
+/// Returns the full size map once after a popup was resized, so the app
+/// can persist it into the profile.
+pub(in crate::app) fn take_modal_sizes_if_dirty()
+-> Option<std::collections::HashMap<String, [f32; 2]>> {
+    let mut store = modal_size_store().lock().ok()?;
+    if store.1 {
+        store.1 = false;
+        Some(store.0.clone())
+    } else {
+        None
+    }
+}
+
+fn stored_modal_size(id: &str) -> Option<Vec2> {
+    modal_size_store()
+        .lock()
+        .ok()?
+        .0
+        .get(id)
+        .map(|[w, h]| Vec2::new(*w, *h))
+}
+
+fn record_modal_size(id: &str, size: Vec2) {
+    if let Ok(mut store) = modal_size_store().lock() {
+        let entry = store.0.entry(id.to_string()).or_insert([0.0, 0.0]);
+        if (entry[0] - size.x).abs() > 1.0 || (entry[1] - size.y).abs() > 1.0 {
+            *entry = [size.x, size.y];
+            store.1 = true;
+        }
+    }
+}
+
 /// Renders a cohesive dark studio floating dialog with custom integrated header strip
 /// (eliminating default egui gray title bars) and consistent padded body width.
+/// Resizable by dragging any edge/corner; the size is remembered per
+/// modal id (persisted in the profile). `width` is the default width.
 pub(in crate::app) fn show_studio_modal(
     ctx: &egui::Context,
     id: &str,
@@ -136,20 +189,46 @@ pub(in crate::app) fn show_studio_modal(
     }
     let title_str = title.into();
     let screen = ctx.screen_rect();
+    let stored = stored_modal_size(id);
+    let default_w = stored.map(|s| s.x).unwrap_or(width);
     let default_pos = Pos2::new(
-        (screen.center().x - width * 0.5).max(16.0),
+        (screen.center().x - default_w * 0.5).max(16.0),
         (screen.center().y - 170.0).max(24.0),
     );
     let mut keep_open = *open;
-
-    egui::Window::new(&title_str)
+    let min_w = (width * 0.72).clamp(300.0, 560.0);
+    let mut window = egui::Window::new(&title_str)
         .id(Id::new(id))
         .title_bar(false)
         .collapsible(false)
-        .resizable(false)
+        .resizable(true)
         .movable(true)
         .default_pos(default_pos)
-        .fixed_size(Vec2::new(width, 0.0))
+        .min_size(Vec2::new(min_w, 190.0))
+        .max_size(Vec2::new(
+            (screen.width() - 24.0).max(min_w),
+            (screen.height() - 24.0).max(220.0),
+        ));
+    window = match stored {
+        Some(size) => window.default_size(size),
+        None => window.default_width(width),
+    };
+    let prev_rect = ctx.memory(|m| m.area_rect(Id::new(id)));
+    // Pointer pressed on the top/bottom edge = user is drag-resizing
+    // vertically; engage scroll mode immediately so the popup can
+    // shrink below its content height.
+    let edge_drag = prev_rect.is_some_and(|rect| {
+        ctx.input(|i| {
+            i.pointer.primary_down()
+                && i.pointer.latest_pos().is_some_and(|pos| {
+                    pos.x >= rect.left() - 8.0
+                        && pos.x <= rect.right() + 8.0
+                        && ((pos.y - rect.top()).abs() <= 8.0
+                            || (pos.y - rect.bottom()).abs() <= 8.0)
+                })
+        })
+    });
+    let response = window
         .frame(
             egui::Frame::NONE
                 .fill(BG_DOCK)
@@ -163,6 +242,12 @@ pub(in crate::app) fn show_studio_modal(
                 }),
         )
         .show(ctx, |ui| {
+            // Content width follows the stored/default width, not the
+            // live available width: the scrollbar would otherwise feed
+            // back into the window width every frame. While the user
+            // drags, the stored size updates each frame, so the
+            // content follows the drag with one frame of lag.
+            let width = default_w.max(min_w);
             ui.set_width(width);
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
 
@@ -218,16 +303,58 @@ pub(in crate::app) fn show_studio_modal(
                 Stroke::new(1.0_f32, BORDER_SUBTLE),
             );
 
-            // Padded modal body
+            // Padded modal body. A ScrollArea breaks egui's window
+            // auto-fit (height freezes at the initial size), so the
+            // body only scrolls once the user has resized the popup
+            // or the content is taller than the screen; otherwise it
+            // auto-fits exactly like before.
+            let body_max_h = (screen.height() - 140.0).max(160.0);
+            let content_h_id = Id::new(("studio_modal_content_h", id));
+            let prev_content_h: f32 = ui.ctx().data(|d| d.get_temp(content_h_id)).unwrap_or(0.0);
+            let scroll_mode = stored.is_some() || edge_drag || prev_content_h > body_max_h;
             let inner_w = (width - 32.0).max(180.0);
-            egui::Frame::NONE
-                .inner_margin(Margin::symmetric(16, 14))
-                .show(ui, |ui| {
-                    ui.set_width(inner_w);
-                    ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                    add_contents(ui, inner_w);
-                });
+            let mut add_contents = Some(add_contents);
+            let mut body = |ui: &mut egui::Ui| {
+                let resp = egui::Frame::NONE
+                    .inner_margin(Margin::symmetric(16, 14))
+                    .show(ui, |ui| {
+                        ui.set_width(inner_w);
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                        if let Some(add_contents) = add_contents.take() {
+                            add_contents(ui, inner_w);
+                        }
+                    });
+                resp.response.rect.height()
+            };
+            let content_h = if scroll_mode {
+                let out = egui::ScrollArea::vertical()
+                    .id_salt(("studio_modal_scroll", id))
+                    .max_height(body_max_h)
+                    .auto_shrink([false, true])
+                    .show(ui, &mut body);
+                out.content_size.y
+            } else {
+                body(ui)
+            };
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(content_h_id, content_h));
         });
+    // Persist only genuine user drag-resizes: recording the auto-sized
+    // content height would freeze every popup at whatever height its
+    // content happened to have first.
+    if let Some(response) = response
+        && let Some(prev) = prev_rect
+        && ctx.input(|i| i.pointer.primary_down())
+        && (response.response.rect.size() - prev.size()).length() > 1.0
+    {
+        // The rect includes the scrollbar in scroll mode; store the
+        // content width so reopening does not grow the popup.
+        let mut size = response.response.rect.size();
+        if stored.is_some() {
+            size.x = (size.x - 18.0).max(min_w);
+        }
+        record_modal_size(id, size);
+    }
 
     *open = keep_open;
 }

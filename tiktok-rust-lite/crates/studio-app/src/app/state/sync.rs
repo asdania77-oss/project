@@ -3,15 +3,13 @@ use crate::obs_model::classify_hardware_tier;
 
 /// Ordered, coalescing queue for `mediasdk.updateLayerTransform`
 /// pushes (see `push_single_layer_transform`).
-fn transform_push_sender(
-) -> &'static std::sync::mpsc::SyncSender<(Arc<BridgeClient>, String, Value)> {
+fn transform_push_sender()
+-> &'static std::sync::mpsc::SyncSender<(Arc<BridgeClient>, String, Value)> {
     use std::sync::OnceLock;
-    static SENDER: OnceLock<
-        std::sync::mpsc::SyncSender<(Arc<BridgeClient>, String, Value)>,
-    > = OnceLock::new();
+    static SENDER: OnceLock<std::sync::mpsc::SyncSender<(Arc<BridgeClient>, String, Value)>> =
+        OnceLock::new();
     SENDER.get_or_init(|| {
-        let (tx, rx) =
-            std::sync::mpsc::sync_channel::<(Arc<BridgeClient>, String, Value)>(256);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<(Arc<BridgeClient>, String, Value)>(256);
         thread::Builder::new()
             .name("transform-push".into())
             .spawn(move || {

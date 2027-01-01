@@ -37,7 +37,6 @@ pub(in crate::app) struct GifterTotal {
 
 #[derive(Debug)]
 pub(in crate::app) struct GiftGoalState {
-    pub panel_open: bool,
     /// Active combo streaks: (user_id, gift_id, group_id) -> cumulative
     /// diamonds already counted for that streak.
     streaks: HashMap<(String, String, String), u64>,
@@ -50,7 +49,6 @@ pub(in crate::app) struct GiftGoalState {
 impl Default for GiftGoalState {
     fn default() -> Self {
         Self {
-            panel_open: true,
             streaks: HashMap::new(),
             gifters: HashMap::new(),
             last_overlay_sync: None,
@@ -101,11 +99,7 @@ impl GiftGoalState {
 
     /// Scan one bridge `im.events` payload, adding gift deltas to
     /// `collected` and to the per-viewer totals. Returns diamonds added.
-    pub(in crate::app) fn ingest_im_events(
-        &mut self,
-        data: &Value,
-        collected: &mut u64,
-    ) -> u64 {
+    pub(in crate::app) fn ingest_im_events(&mut self, data: &Value, collected: &mut u64) -> u64 {
         let Some(events) = data["events"].as_array() else {
             return 0;
         };

@@ -589,6 +589,10 @@ module.exports = function createSceneRpcHandlers(ctx) {
           resolvedImagePath &&
           buildLayerFilterSignature(existing.layer && existing.layer.filters) ===
             buildLayerFilterSignature(layer.filters) &&
+          // A color-keyed image renders in the Chromium keying window;
+          // swapping the raw file into its ls_image slot would drop
+          // the key. Recreate instead.
+          !sceneVisual.layerColorKeySpec(layer) &&
           !unavailable &&
           !reopened
       );
@@ -771,6 +775,10 @@ module.exports = function createSceneRpcHandlers(ctx) {
                   isMediaVisualEntry(cand) &&
                   cand.signature === sig &&
                   cand.visualId &&
+                  // Color-key media is a Chromium capture visual;
+                  // CloneVisual over it is unproven, recreate instead.
+                  !cand.colorKey &&
+                  !sceneVisual.layerColorKeySpec(layer) &&
                   !sceneVisual.shouldRestartMediaOnActive(cand.layer) &&
                   !claimedCloneOriginVisualIds.has(String(cand.visualId))
                 ) {
@@ -863,6 +871,9 @@ module.exports = function createSceneRpcHandlers(ctx) {
               captureWidth: Number(created.captureWidth) || 0,
               captureHeight: Number(created.captureHeight) || 0,
               captureZoom: Number(created.captureZoom) || 1,
+              // Achromatic color-key layers render in a Chromium keying
+              // window; transforms must describe that texture.
+              colorKey: Boolean(created.colorKey),
             };
             state.visualLayerMap.set(clientId, entry);
             orderedVisualIds.push(created.visualId);
@@ -875,7 +886,13 @@ module.exports = function createSceneRpcHandlers(ctx) {
             throw new Error('MediaSDK did not create a usable visual.');
           }
         } catch (err) {
-          if (normKind === 'browser' || normKind === 'camera') destroyBrowserSource(clientId);
+          if (
+            normKind === 'browser' ||
+            normKind === 'camera' ||
+            sceneVisual.layerColorKeySpec(layer)
+          ) {
+            destroyBrowserSource(clientId);
+          }
           sourceFailed(layer, err);
         }
       } else {
@@ -930,7 +947,7 @@ module.exports = function createSceneRpcHandlers(ctx) {
             if (!rebuild) sourceFailed(entry.layer, failures.get(entry.visualId));
             state.visualLayerMap.delete(clientId);
             state.visualRuntimeState.delete(entry.visualId);
-            if (entry.kind === 'browser' || entry.kind === 'camera') destroyBrowserSource(clientId);
+            if (entry.kind === 'browser' || entry.kind === 'camera' || entry.colorKey) destroyBrowserSource(clientId);
           }
           await callMediaSdk('ls_visual.Remove', { visualIds: [...failures.keys()] })
             .catch(err => warnScene('removeUnattachedVisuals', err));

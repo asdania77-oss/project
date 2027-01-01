@@ -25,13 +25,34 @@ pub enum AudioMenuAction {
     Remove,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One installed overlay plug-in offered in the Sources menu. Clicking it
+/// adds it to the active scene immediately as a Browser layer pointing at
+/// the app's local overlay endpoint (no modal).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverlayPluginChoice {
+    pub id: String,
+    pub name: String,
+    pub entry: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AddSourceChoice {
     Layer(LayerKind),
     Audio(AudioChannelKind),
+    PluginOverlay(OverlayPluginChoice),
+    /// Built-in gift goal overlay (animated bar via the DWDA overlay
+    /// pack when installed, auto-updating text overlay otherwise).
+    GiftGoal,
+    /// Built-in Top 3 gifters overlay.
+    TopGifters,
+    /// Aktivitas Live: rolling side list of every live event
+    /// (chat/gift/follow/share/repost/join/like) via the DWDA pack.
+    Activity,
 }
 
-pub fn source_add_menu_label(choice: AddSourceChoice) -> &'static str {
+pub fn source_add_menu_label(choice: &AddSourceChoice) -> &'static str {
     match choice {
         AddSourceChoice::Layer(LayerKind::Camera) => "Camera / Capture Card",
         AddSourceChoice::Layer(LayerKind::MobileCast) => "Mobile Cast (USB / AirPlay)",
@@ -39,10 +60,14 @@ pub fn source_add_menu_label(choice: AddSourceChoice) -> &'static str {
         AddSourceChoice::Audio(AudioChannelKind::Mic) => "Audio Input Capture (Microphone)",
         AddSourceChoice::Audio(AudioChannelKind::Speaker) => "Audio Output Capture (Desktop)",
         AddSourceChoice::Audio(AudioChannelKind::App) => "App Audio Capture",
+        AddSourceChoice::PluginOverlay(_) => "Plugin Overlay",
+        AddSourceChoice::GiftGoal => "Target Gift",
+        AddSourceChoice::TopGifters => "Top 3 Pemberi Hadiah",
+        AddSourceChoice::Activity => "Aktivitas Live",
     }
 }
 
-fn source_add_menu_keywords(choice: AddSourceChoice) -> &'static [&'static str] {
+fn source_add_menu_keywords(choice: &AddSourceChoice) -> &'static [&'static str] {
     match choice {
         AddSourceChoice::Layer(LayerKind::Camera) => &[
             "capture", "card", "hdmi", "elgato", "webcam", "camera", "video",
@@ -66,22 +91,27 @@ fn source_add_menu_keywords(choice: AddSourceChoice) -> &'static [&'static str] 
 }
 
 pub fn source_add_menu_visible(
-    choice: AddSourceChoice,
+    choice: &AddSourceChoice,
     available: impl Fn(LayerKind) -> bool,
 ) -> bool {
     match choice {
         AddSourceChoice::Layer(LayerKind::MobileCast | LayerKind::Camera) => true,
-        AddSourceChoice::Layer(kind) => available(kind),
+        AddSourceChoice::Layer(kind) => available(*kind),
         AddSourceChoice::Audio(_) => true,
+        AddSourceChoice::PluginOverlay(_) => true,
+        AddSourceChoice::GiftGoal | AddSourceChoice::TopGifters | AddSourceChoice::Activity => true,
     }
 }
 
-pub fn source_add_menu_matches(choice: AddSourceChoice, section: &str, query: &str) -> bool {
+pub fn source_add_menu_matches(choice: &AddSourceChoice, section: &str, query: &str) -> bool {
     let filter = query.trim().to_ascii_lowercase();
     if filter.is_empty() {
         return true;
     }
-    let label = source_add_menu_label(choice).to_ascii_lowercase();
+    let label = match choice {
+        AddSourceChoice::PluginOverlay(plugin) => plugin.name.to_ascii_lowercase(),
+        _ => source_add_menu_label(choice).to_ascii_lowercase(),
+    };
     let section_lower = section.to_ascii_lowercase();
     let keywords = source_add_menu_keywords(choice);
     filter.split_whitespace().all(|token| {
@@ -94,6 +124,7 @@ pub fn source_add_menu_matches(choice: AddSourceChoice, section: &str, query: &s
 pub fn sources_add_popup_menu(
     ui: &mut egui::Ui,
     available: impl Fn(LayerKind) -> bool,
+    overlay_plugins: &[OverlayPluginChoice],
 ) -> Option<AddSourceChoice> {
     use AddSourceChoice::{Audio, Layer};
     use LayerKind::*;
@@ -154,15 +185,19 @@ pub fn sources_add_popup_menu(
             let mut any = false;
             for &(section, items) in GROUPS {
                 let mut header = false;
-                for &choice in items {
+                for choice in items {
                     if !source_add_menu_visible(choice, &available) {
                         continue;
                     }
                     let icon = match choice {
-                        Layer(k) => ObsIcon::for_layer(k),
+                        Layer(k) => ObsIcon::for_layer(*k),
                         Audio(AudioChannelKind::Mic) => ObsIcon::Mic,
                         Audio(AudioChannelKind::Speaker) => ObsIcon::SpeakerOn,
                         Audio(AudioChannelKind::App) => ObsIcon::AppAudio,
+                        AddSourceChoice::PluginOverlay(_)
+                        | AddSourceChoice::GiftGoal
+                        | AddSourceChoice::TopGifters
+                        | AddSourceChoice::Activity => ObsIcon::for_layer(Browser),
                     };
                     let label = source_add_menu_label(choice);
                     if !source_add_menu_matches(choice, section, &filter) {
@@ -181,7 +216,7 @@ pub fn sources_add_popup_menu(
                     }
                     let needs_install = matches!(choice, Layer(MobileCast) | Layer(Camera))
                         && match choice {
-                            Layer(k) => !available(k),
+                            Layer(k) => !available(*k),
                             _ => false,
                         };
                     let (r, resp) = ui
@@ -257,8 +292,126 @@ pub fn sources_add_popup_menu(
                         resp
                     };
                     if resp.clicked() {
-                        picked = Some(choice);
+                        picked = Some(choice.clone());
                         ui.close_menu();
+                    }
+                }
+            }
+            // Installed overlay plug-ins: one click drops the plug-in into
+            // the active scene as a Browser layer (no modal).
+            {
+                let section = "PLUGIN OVERLAY";
+                let visible_plugins: Vec<&OverlayPluginChoice> = overlay_plugins
+                    .iter()
+                    .filter(|plugin| {
+                        source_add_menu_matches(
+                            &AddSourceChoice::PluginOverlay((*plugin).clone()),
+                            section,
+                            &filter,
+                        )
+                    })
+                    .collect();
+                if !visible_plugins.is_empty()
+                    || filter.is_empty()
+                    || source_add_menu_matches(&AddSourceChoice::GiftGoal, section, &filter)
+                    || source_add_menu_matches(&AddSourceChoice::TopGifters, section, &filter)
+                    || source_add_menu_matches(&AddSourceChoice::Activity, section, &filter)
+                {
+                    ui.add_space(5.0);
+                    ui.label(
+                        egui::RichText::new(section)
+                            .size(10.5)
+                            .strong()
+                            .color(Color32::from_rgb(151, 175, 218)),
+                    );
+                    any = true;
+                    // Built-in overlays, always available from Sources.
+                    for (choice, label, hint) in [
+                        (
+                            AddSourceChoice::GiftGoal,
+                            "Target Gift",
+                            "Overlay target hadiah: klik langsung masuk scene, atur target di Properties-nya",
+                        ),
+                        (
+                            AddSourceChoice::TopGifters,
+                            "Top 3 Pemberi Hadiah",
+                            "Podium 3 pemberi hadiah teratas bermahkota + avatar asli: klik langsung masuk scene",
+                        ),
+                        (
+                            AddSourceChoice::Activity,
+                            "Aktivitas Live",
+                            "Balok-balok 3D ngeroll kayak roda di samping: komen, gift, follow, share, repost, bergabung, tap-tap + avatar: klik langsung masuk scene",
+                        ),
+                    ] {
+                        if !source_add_menu_matches(&choice, section, &filter) {
+                            continue;
+                        }
+                        let (r, resp) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 24.0),
+                            Sense::click(),
+                        );
+                        if resp.hovered() || resp.has_focus() {
+                            ui.painter()
+                                .rect_filled(r, CornerRadius::same(3), OBS_BLUE_SELECTED);
+                        }
+                        let fg = Color32::from_gray(236);
+                        paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(
+                                Pos2::new(r.left() + 14.0, r.center().y),
+                                Vec2::splat(16.0),
+                            ),
+                            ObsIcon::for_layer(Browser),
+                            fg,
+                        );
+                        ui.painter().text(
+                            Pos2::new(r.left() + 30.0, r.center().y),
+                            Align2::LEFT_CENTER,
+                            label,
+                            FontId::proportional(12.5),
+                            fg,
+                        );
+                        if resp.on_hover_text(hint).clicked() {
+                            picked = Some(choice);
+                            ui.close_menu();
+                        }
+                    }
+                    if visible_plugins.is_empty() {
+                        ui.weak("Plugin lain: pasang di Extension Hub.");
+                    }
+                    for plugin in visible_plugins {
+                        let (r, resp) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 24.0),
+                            Sense::click(),
+                        );
+                        if resp.hovered() || resp.has_focus() {
+                            ui.painter()
+                                .rect_filled(r, CornerRadius::same(3), OBS_BLUE_SELECTED);
+                        }
+                        let fg = Color32::from_gray(236);
+                        paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(
+                                Pos2::new(r.left() + 14.0, r.center().y),
+                                Vec2::splat(16.0),
+                            ),
+                            ObsIcon::for_layer(Browser),
+                            fg,
+                        );
+                        ui.painter().text(
+                            Pos2::new(r.left() + 30.0, r.center().y),
+                            Align2::LEFT_CENTER,
+                            &plugin.name,
+                            FontId::proportional(12.5),
+                            fg,
+                        );
+                        if resp
+                            .on_hover_text("Klik: langsung masuk scene aktif")
+                            .clicked()
+                        {
+                            picked = Some(AddSourceChoice::PluginOverlay(plugin.clone()));
+                            ui.close_menu();
+                        }
                     }
                 }
             }
@@ -701,13 +854,13 @@ mod tests {
         let cast = AddSourceChoice::Layer(LayerKind::MobileCast);
         let wishes = AddSourceChoice::Layer(LayerKind::ViewerWishes);
 
-        assert_eq!(source_add_menu_label(cam), "Camera / Capture Card");
-        assert_eq!(source_add_menu_label(cast), "Mobile Cast (USB / AirPlay)");
+        assert_eq!(source_add_menu_label(&cam), "Camera / Capture Card");
+        assert_eq!(source_add_menu_label(&cast), "Mobile Cast (USB / AirPlay)");
 
-        assert!(source_add_menu_visible(cam, |_| false));
-        assert!(source_add_menu_visible(cast, |_| false));
-        assert!(!source_add_menu_visible(wishes, |_| false));
-        assert!(source_add_menu_visible(wishes, |_| true));
+        assert!(source_add_menu_visible(&cam, |_| false));
+        assert!(source_add_menu_visible(&cast, |_| false));
+        assert!(!source_add_menu_visible(&wishes, |_| false));
+        assert!(source_add_menu_visible(&wishes, |_| true));
 
         for q in [
             "capture",
@@ -719,7 +872,7 @@ mod tests {
             "ELGATO HDMI",
         ] {
             assert!(
-                source_add_menu_matches(cam, "CAPTURE", q),
+                source_add_menu_matches(&cam, "CAPTURE", q),
                 "Camera / Capture Card should match query `{q}`"
             );
         }
@@ -737,12 +890,29 @@ mod tests {
             "iphone mirror",
         ] {
             assert!(
-                source_add_menu_matches(cast, "CAPTURE", q),
+                source_add_menu_matches(&cast, "CAPTURE", q),
                 "Mobile Cast should match query `{q}`"
             );
         }
 
-        assert!(!source_add_menu_matches(cam, "CAPTURE", "nonexistent_xyz"));
+        assert!(!source_add_menu_matches(&cam, "CAPTURE", "nonexistent_xyz"));
+
+        let plugin = AddSourceChoice::PluginOverlay(OverlayPluginChoice {
+            id: "gift-alert".into(),
+            name: "Gift Alert".into(),
+            entry: "alert.html".into(),
+            width: 720,
+            height: 360,
+        });
+        assert!(source_add_menu_visible(&plugin, |_| false));
+        assert!(source_add_menu_matches(&plugin, "PLUGIN OVERLAY", ""));
+        assert!(source_add_menu_matches(&plugin, "PLUGIN OVERLAY", "gift"));
+        assert!(source_add_menu_matches(&plugin, "PLUGIN OVERLAY", "plugin"));
+        assert!(!source_add_menu_matches(
+            &plugin,
+            "PLUGIN OVERLAY",
+            "camera"
+        ));
     }
 
     #[test]
@@ -755,14 +925,25 @@ mod tests {
         let mut saw_filters_noise = false;
         let mut saw_props_device = false;
 
+        let plugins = [OverlayPluginChoice {
+            id: "gift-alert".into(),
+            name: "Gift Alert".into(),
+            entry: "alert.html".into(),
+            width: 720,
+            height: 360,
+        }];
         let out = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let _ = sources_add_popup_menu(ui, |k| {
-                    !matches!(
-                        k,
-                        LayerKind::Camera | LayerKind::MobileCast | LayerKind::ViewerWishes
-                    )
-                });
+                let _ = sources_add_popup_menu(
+                    ui,
+                    |k| {
+                        !matches!(
+                            k,
+                            LayerKind::Camera | LayerKind::MobileCast | LayerKind::ViewerWishes
+                        )
+                    },
+                    &plugins,
+                );
                 let ch = ObsAudioChannel::default();
                 let _ = audio_dots_menu_items(ui, &ch, false, 0, false);
             });

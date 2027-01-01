@@ -327,6 +327,11 @@ function destroyBrowserSource(clientId, options = {}) {
       clearInterval(rec.idleTimer);
       rec.idleTimer = null;
     }
+    try {
+      rec.closeServer?.();
+    } catch {
+      // Ephemeral color-key media server already closed.
+    }
     rec.previewWriteInflight = false;
     rec.pendingPreviewBuf = null;
     rec.pendingImage = null;
@@ -527,7 +532,11 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
       const initialCapW = capturePlan.width;
       const initialCapH = capturePlan.height;
       const initialZoom = capturePlan.zoom;
-      if (typeof electron?.webContents.captureServiceName === 'function' &&
+      // Achromatic color key: the native capture texture never exposes
+      // pixels to the bridge, so keying happens on the paint-path
+      // bitmap before PNG encode (see flushFrame). Force that path.
+      const colorKeySpec = sceneVisual.layerColorKeySpec(layer);
+      if (!colorKeySpec && typeof electron?.webContents.captureServiceName === 'function' &&
           fs.existsSync(captureDll) && fs.existsSync(plugin)) {
         win = openWindow(false, initialCapW, initialCapH);
         try {
@@ -704,6 +713,8 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
         captureTimer: null,
         readyTimer: null,
         url: validUrl,
+        colorKey: Boolean(colorKeySpec),
+        colorKeySpec: colorKeySpec || null,
         logDebug, flushDebug, closeDebug() { closed = true; flushDebug(); },
       };
       state.browserWindows.set(clientId, rec);
@@ -1229,12 +1240,27 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
           const frame = sz.width === bw && sz.height === bh ? image : image.resize({ width: bw, height: bh });
           // Dedupe on the raw bitmap hash BEFORE the expensive PNG encode:
           // a static overlay then costs one native hash, not encode+IO+SDK.
+          // The color-key spec is part of the dedupe key so a slider
+          // change re-keys even a static frame.
+          const bitmap = frame.toBitmap();
           const bitmapHash = crypto
             .createHash('sha1')
-            .update(frame.toBitmap())
+            .update(bitmap)
+            .update(rec.colorKeySpec ? JSON.stringify(rec.colorKeySpec) : '')
             .digest('hex');
           if (bitmapHash === rec.lastBitmapHash) return;
-          const png = frame.toPNG();
+          let png;
+          if (rec.colorKeySpec && electron?.nativeImage?.createFromBitmap) {
+            // RGB-distance keying on the BGRA bitmap. Only this filter
+            // case pays the per-pixel JS loop (paint path is already
+            // capped at 30 fps and static frames dedupe above).
+            sceneVisual.applyColorKeyToBgra(bitmap, bw, bh, rec.colorKeySpec);
+            png = electron.nativeImage
+              .createFromBitmap(bitmap, { width: bw, height: bh })
+              .toPNG();
+          } else {
+            png = frame.toPNG();
+          }
           if (!png.length || rec.lastPng?.equals(png)) return;
           rec.lastBitmapHash = bitmapHash;
           rec.paintCount += 1;
@@ -1285,6 +1311,21 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
           flushFrame();
         } catch (err) {
           logDebug(`enqueueImageFrame err=${String(err)}`);
+        }
+      };
+
+      // Slider changes update the key spec in place; a static page gets
+      // one fresh capture so the new tolerance shows immediately.
+      rec.setColorKey = (spec) => {
+        if (!spec || typeof spec !== 'object') return;
+        rec.colorKeySpec = spec;
+        rec.lastBitmapHash = '';
+        if (!rec.native && rec.readyToPaint && !win.isDestroyed() &&
+            typeof win.webContents.capturePage === 'function') {
+          win.webContents
+            .capturePage()
+            .then((img) => enqueueImageFrame(img, 'colorKey'))
+            .catch(() => {});
         }
       };
 
@@ -1442,6 +1483,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
       captureWidth: native ? initialCapW : bw,
       captureHeight: native ? initialCapH : bh,
       captureZoom: native ? initialZoom : 1,
+      colorKey: Boolean(colorKeySpec),
       uniAttr,
     };
 }
@@ -1461,7 +1503,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
     cameraSessionConfigured = true;
   }
 
-  async function loadLocalCameraCapturePage(win, blurAmount = 0) {
+  async function loadLocalCameraCapturePage(win, blurAmount = 0, colorKeySpec = null) {
     const tokenPath = `/cam/${crypto.randomBytes(16).toString('hex')}`;
     const server = http.createServer((req, res) => {
       if (req.method === 'GET' && req.url === tokenPath) {
@@ -1469,7 +1511,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store',
         });
-        res.end(sceneVisual.buildCameraCaptureHtml(blurAmount));
+        res.end(sceneVisual.buildCameraCaptureHtml(blurAmount, colorKeySpec));
       } else {
         res.writeHead(404);
         res.end();
@@ -1516,6 +1558,12 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
       typeof electron?.webContents?.captureServiceName === 'function' &&
       fs.existsSync(captureDll) &&
       fs.existsSync(plugin);
+    // Achromatic color key renders through the page's WebGL keying
+    // canvas; the window must be transparent or the keyed background
+    // comes back as opaque black. Blur wins over keying (see
+    // buildCameraCaptureHtml), so only key when blur is off.
+    const blurAmount = sceneVisual.layerBackgroundBlurAmount(layer);
+    const colorKeySpec = blurAmount > 0 ? null : sceneVisual.layerColorKeySpec(layer);
 
     const openCamWin = (offscreen) =>
       new BrowserWindow({
@@ -1526,8 +1574,8 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
         enableLargerThanScreen: true,
         skipTaskbar: true,
         frame: false,
-        transparent: false,
-        backgroundColor: '#000000',
+        transparent: Boolean(colorKeySpec),
+        backgroundColor: colorKeySpec ? '#00000000' : '#000000',
         webPreferences: {
           partition: CAMERA_CAPTURE_PARTITION,
           offscreen,
@@ -1551,7 +1599,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
       } catch {
         // Ignore if unsupported in test doubles.
       }
-      await loadLocalCameraCapturePage(win, sceneVisual.layerBackgroundBlurAmount(layer));
+      await loadLocalCameraCapturePage(win, blurAmount, colorKeySpec);
       const mediaDevs = await win.webContents.executeJavaScript('window.__ttlEnumerateCams()');
       const matched = sceneVisual.matchChromiumVideoInputDevice(videoDevice, mediaDevs);
       if (!matched) {
@@ -1627,7 +1675,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
           } catch {
             // Ignore if unsupported in test doubles.
           }
-          await loadLocalCameraCapturePage(win, sceneVisual.layerBackgroundBlurAmount(layer));
+          await loadLocalCameraCapturePage(win, blurAmount, colorKeySpec);
           const startedCompat = await win.webContents.executeJavaScript(
             `window.__ttlStartCam(${JSON.stringify(matched.deviceId)}, ${reqW}, ${reqH}, ${reqFps})`
           );
@@ -1676,6 +1724,15 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
         previewTimer: null,
         captureTimer: null,
         readyTimer: null,
+        colorKey: Boolean(colorKeySpec),
+        colorKeySpec: colorKeySpec || null,
+        setColorKey: (spec) => {
+          if (!spec || typeof spec !== 'object' || win.isDestroyed()) return;
+          rec.colorKeySpec = spec;
+          win.webContents
+            .executeJavaScript(`window.__ttlSetColorKey && window.__ttlSetColorKey(${JSON.stringify(spec)})`)
+            .catch(() => {});
+        },
         setAutoFit: () => {},
         updateSampling: () => {},
         logDebug: () => {},
@@ -1801,6 +1858,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
         matchedLive: true,
         sourceWidth: actualW,
         sourceHeight: actualH,
+        colorKey: Boolean(colorKeySpec),
         uniAttr,
       };
     } catch (err) {
@@ -1818,11 +1876,396 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
     }
   }
 
+  // Achromatic color-key media/image layer: the local file plays in a
+  // transparent Chromium window whose WebGL canvas keys the selected
+  // black/white/gray background to real alpha by RGB distance, then
+  // feeds LIVE output through the same native capture (ls_browser) or
+  // paint-PNG (ls_image) paths as browser/camera sources. The file is
+  // served over a tokenized 127.0.0.1 URL with Range support (video
+  // seeking/looping needs it); the server lives as long as the layer.
+  // Audio does not ride this path (capture is video-only and the page
+  // is muted so it never plays on the host speakers).
+  async function createChromiumColorKeyVisualLayer(layer, filePath, isVideo, canvasW, canvasH, fps) {
+    const spec = sceneVisual.layerColorKeySpec(layer);
+    if (!spec) throw new Error('No achromatic color key on layer');
+    const clientId = String(layer.id);
+    destroyBrowserSource(clientId);
+
+    const winW = Math.max(16, Math.min(3840, Math.round(Number(layer.sourceWidth) || 1280)));
+    const winH = Math.max(16, Math.min(2160, Math.round(Number(layer.sourceHeight) || 720)));
+    const reqFps = Math.max(5, Math.min(60, Math.round(Number(layer.cameraFps) || fps || 30)));
+    const animated = !isVideo && /\.gif$/i.test(String(filePath || ''));
+    const captureDll = path.resolve(appDir, '../../capture_service_client.dll');
+    const plugin = path.join(appDir, 'electron/sdk/lib/MediaSDK_V2/plugins/browser_visual_source.dll');
+    const canUseNative =
+      typeof electron?.webContents?.captureServiceName === 'function' &&
+      fs.existsSync(captureDll) &&
+      fs.existsSync(plugin);
+
+    const token = crypto.randomBytes(16).toString('hex');
+    const pagePath = `/key/${token}`;
+    const mediaPath = `/key-media/${token}`;
+    const MIME = {
+      '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm',
+      '.mov': 'video/quicktime', '.mkv': 'video/x-matroska',
+      '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+      '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp',
+    };
+    const mime = MIME[path.extname(String(filePath || '')).toLowerCase()] ||
+      (isVideo ? 'video/mp4' : 'image/png');
+    const server = http.createServer((req, res) => {
+      if (req.method !== 'GET') {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      if (req.url === pagePath) {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(sceneVisual.buildColorKeyMediaHtml(spec, {
+          mediaUrl: mediaPath,
+          isVideo,
+          animated,
+          loop: layer.mediaLoop !== false,
+        }));
+        return;
+      }
+      if (req.url === mediaPath) {
+        let size = 0;
+        try {
+          size = fs.statSync(filePath).size;
+        } catch {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
+        if (range && (range[1] || range[2])) {
+          let start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+          let end = range[1] && range[2] ? Number(range[2]) : size - 1;
+          start = Math.max(0, Math.min(start, size - 1));
+          end = Math.max(start, Math.min(end, size - 1));
+          res.writeHead(206, {
+            'Content-Type': mime,
+            'Content-Range': `bytes ${start}-${end}/${size}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': end - start + 1,
+            'Cache-Control': 'no-store',
+          });
+          fs.createReadStream(filePath, { start, end }).pipe(res);
+        } else {
+          res.writeHead(200, {
+            'Content-Type': mime,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': size,
+            'Cache-Control': 'no-store',
+          });
+          fs.createReadStream(filePath).pipe(res);
+        }
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+    const localUrl = `http://127.0.0.1:${server.address().port}${pagePath}`;
+
+    const openKeyWin = (offscreen) =>
+      new BrowserWindow({
+        width: winW,
+        height: winH,
+        useContentSize: true,
+        show: false,
+        enableLargerThanScreen: true,
+        skipTaskbar: true,
+        frame: false,
+        transparent: true,
+        backgroundColor: '#00000000',
+        webPreferences: {
+          partition: CAMERA_CAPTURE_PARTITION,
+          offscreen,
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+          backgroundThrottling: false,
+        },
+      });
+
+    let win = openKeyWin(!canUseNative);
+    let native = false;
+    let res = null;
+    let uniAttr = null;
+    try {
+      try {
+        win.webContents.setBackgroundThrottling(false);
+      } catch {
+        // Ignore if unsupported in test doubles.
+      }
+      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      win.webContents.on('will-navigate', (event, targetUrl) => {
+        if (targetUrl !== localUrl) event.preventDefault();
+      });
+      win.webContents.on('will-redirect', (event, targetUrl) => {
+        if (targetUrl !== localUrl) event.preventDefault();
+      });
+      await win.loadURL(localUrl);
+      const ready = await Promise.race([
+        win.webContents.executeJavaScript('window.__ttlWaitReady()'),
+        new Promise((resolve) => setTimeout(() => resolve({ ok: false, error: 'media load timeout' }), 8000)),
+      ]);
+      if (!ready?.ok) {
+        throw new Error(
+          `Color-key ${isVideo ? 'video' : 'image'} could not be decoded by the keying renderer (${ready?.error || 'unknown error'}).`
+        );
+      }
+
+      if (canUseNative) {
+        try {
+          const captureToken = electron.webContents.captureServiceName();
+          if (!captureToken || typeof win.webContents.startCapture !== 'function') {
+            throw new Error('Capture service unavailable');
+          }
+          uniAttr = buildVisualUniAttrFromLayer(
+            { ...layer, sourceWidth: winW, sourceHeight: winH },
+            canvasW,
+            canvasH,
+            fps,
+            8
+          );
+          res = await callMediaSdk('ls_browser.Create', {
+            visualUniAttr: uniAttr,
+            createParam: { token: captureToken, captureDll, deviceId: win.webContents.id },
+          });
+          if (!res?.visualId || res.visualId === '0') {
+            throw new Error('No color-key capture visual');
+          }
+          await bindCaptureService(Number(state.mediaServerPid));
+          win.webContents.startCapture({
+            width: winW,
+            height: winH,
+            pixel_format: 'ARGB',
+            resolution_change_policy: 'ANY_WITHIN_LIMIT',
+            audio: false,
+            sample_rate: 8000,
+            frames_per_buffer: 1024,
+            buffer_type: 'SharedMemory',
+            frame_rate: reqFps,
+          });
+          native = true;
+        } catch {
+          if (res?.visualId && res.visualId !== '0') {
+            await callMediaSdk('ls_visual.Remove', { visualIds: [res.visualId] }).catch(() => {});
+          }
+          res = null;
+        }
+      }
+
+      let slot0 = '';
+      let slot1 = '';
+      if (!native) {
+        if (canUseNative) {
+          // Native capture failed after a non-offscreen window was
+          // opened; rebuild offscreen for the paint path and reload.
+          win.destroy();
+          win = openKeyWin(true);
+          try {
+            win.webContents.setBackgroundThrottling(false);
+          } catch {
+            // Ignore if unsupported in test doubles.
+          }
+          win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+          await win.loadURL(localUrl);
+          const readyCompat = await Promise.race([
+            win.webContents.executeJavaScript('window.__ttlWaitReady()'),
+            new Promise((resolve) => setTimeout(() => resolve({ ok: false, error: 'media load timeout' }), 8000)),
+          ]);
+          if (!readyCompat?.ok) {
+            throw new Error('Color-key media could not be decoded by the keying renderer.');
+          }
+        }
+        win.webContents.setFrameRate(reqFps);
+        const frameDir = path.join(userDataDir, 'browser_frames');
+        fs.mkdirSync(frameDir, { recursive: true });
+        const safeId = sanitizeBrowserLayerId(clientId);
+        slot0 = path.join(frameDir, `browser_${safeId}_0.png`);
+        slot1 = path.join(frameDir, `browser_${safeId}_1.png`);
+        fs.writeFileSync(slot0, TRANSPARENT_1X1_PNG);
+        uniAttr = buildVisualUniAttrFromLayer(
+          { ...layer, sourceWidth: winW, sourceHeight: winH },
+          canvasW,
+          canvasH,
+          fps,
+          5
+        );
+        res = await callMediaSdk('ls_image.Create', {
+          visualUniAttr: uniAttr,
+          createParam: { materialParam: { path: slot0, size: { x: winW, y: winH }, loop: true } },
+        });
+        if (!res?.visualId || res.visualId === '0') {
+          throw new Error('Could not open color-key visual');
+        }
+      }
+
+      const rec = {
+        win,
+        native,
+        isCamera: false,
+        visualId: res.visualId,
+        sourceId: res.sourceId,
+        slot: 1,
+        paintInflight: false,
+        pendingImage: null,
+        flushTimer: null,
+        previewTimer: null,
+        captureTimer: null,
+        readyTimer: null,
+        colorKey: true,
+        colorKeySpec: spec,
+        closeServer: () => {
+          try {
+            server.close();
+          } catch {
+            // Already closed.
+          }
+        },
+        setColorKey: (next) => {
+          if (!next || typeof next !== 'object' || win.isDestroyed()) return;
+          rec.colorKeySpec = next;
+          win.webContents
+            .executeJavaScript(`window.__ttlSetColorKey && window.__ttlSetColorKey(${JSON.stringify(next)})`)
+            .catch(() => {});
+        },
+        setAutoFit: () => {},
+        updateSampling: () => {},
+        logDebug: () => {},
+      };
+      state.browserWindows.set(clientId, rec);
+
+      if (!native) {
+        // Paint path: full-frame PNG per frame, capped at 30 fps with
+        // the same static-frame dedupe as the camera compatibility path.
+        const minIntervalMs = Math.max(33, Math.round(1000 / Math.min(reqFps, 30)));
+        let lastFlushAt = 0;
+        let lastThumbHash = '';
+        let lastSentAt = 0;
+        const flushKeyFrame = () => {
+          if (checkShuttingDown() || rec.paintInflight || !rec.pendingImage || state.browserWindows.get(clientId) !== rec) {
+            return;
+          }
+          const img = rec.pendingImage;
+          rec.pendingImage = null;
+          lastFlushAt = Date.now();
+          try {
+            const thumb = img.resize({ width: 64, height: 36, quality: 'good' });
+            const thumbHash = crypto.createHash('sha1').update(thumb.toBitmap()).digest('hex');
+            if (thumbHash === lastThumbHash && lastFlushAt - lastSentAt < 1000) {
+              if (rec.pendingImage) flushKeyFrame();
+              return;
+            }
+            lastThumbHash = thumbHash;
+          } catch {
+            // Thumbnail probe is best-effort; fall through to encode.
+          }
+          rec.paintInflight = true;
+          lastSentAt = lastFlushAt;
+          const png = img.toPNG();
+          const targetSlot = rec.slot === 0 ? slot0 : slot1;
+          rec.slot = rec.slot === 0 ? 1 : 0;
+          fs.promises
+            .writeFile(targetSlot, png)
+            .then(() =>
+              serialize(() => {
+                if (checkShuttingDown() || state.browserWindows.get(clientId) !== rec) return;
+                const target = state.visualLayerMap.get(clientId) ?? rec;
+                return visuals.replaceImageSource(callMediaSdk, target, targetSlot);
+              })
+            )
+            .catch(() => {})
+            .finally(() => {
+              rec.paintInflight = false;
+              if (rec.pendingImage && state.browserWindows.get(clientId) === rec) {
+                const wait = Math.max(0, minIntervalMs - (Date.now() - lastFlushAt));
+                rec.flushTimer = setTimeout(() => {
+                  rec.flushTimer = null;
+                  flushKeyFrame();
+                }, wait);
+              }
+            });
+        };
+        win.webContents.on('paint', (_evt, _dirty, image) => {
+          if (!image || image.isEmpty() || state.browserWindows.get(clientId) !== rec) return;
+          rec.pendingImage = image;
+          if (!rec.paintInflight && !rec.flushTimer) {
+            const wait = Math.max(0, minIntervalMs - (Date.now() - lastFlushAt));
+            if (wait === 0) flushKeyFrame();
+            else {
+              rec.flushTimer = setTimeout(() => {
+                rec.flushTimer = null;
+                flushKeyFrame();
+              }, wait);
+            }
+          }
+        });
+        try {
+          win.webContents.startPainting();
+        } catch {
+          // Paint events still arrive on some Electron builds.
+        }
+        if (typeof win.webContents.capturePage === 'function') {
+          win.webContents
+            .capturePage()
+            .then((img) => {
+              if (img && !img.isEmpty() && state.browserWindows.get(clientId) === rec) {
+                rec.pendingImage = img;
+                flushKeyFrame();
+              }
+            })
+            .catch(() => {});
+        }
+      }
+
+      return {
+        visualId: res.visualId,
+        sourceId: res.sourceId,
+        effectiveType: native ? 8 : 5,
+        backend: native ? 'ls_browser' : 'ls_image',
+        method: isVideo ? 'media_color_key' : 'image_color_key',
+        windowParam: null,
+        matchedLive: true,
+        audioOnly: false,
+        sourceWidth: winW,
+        sourceHeight: winH,
+        captureWidth: winW,
+        captureHeight: winH,
+        colorKey: true,
+        uniAttr,
+      };
+    } catch (err) {
+      try {
+        server.close();
+      } catch {
+        // Already closed.
+      }
+      try {
+        if (win && !win.isDestroyed()) win.destroy();
+      } catch {
+        // Best-effort cleanup when color-key creation fails.
+      }
+      throw err;
+    }
+  }
+
   return {
     destroyBrowserSource,
     destroyAllBrowserSources,
     createBrowserVisualLayer,
     createChromiumCameraVisualLayer,
+    createChromiumColorKeyVisualLayer,
   };
 }
 

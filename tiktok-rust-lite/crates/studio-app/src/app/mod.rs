@@ -3,13 +3,12 @@ use crate::obs_icons::{
 };
 use crate::obs_model::{
     AudioCandidate, AudioChannelKind, AudioDspMode, AudioFilterClipboard, AudioFilterConfig,
-    AudioFilterKind, AudioMixerLayout, BoostCard,
-    BrowserContentBounds, CanvasZoomMode, DEFAULT_AUDIO_DEVICE_ID, DEFAULT_MIC_ANS_OPTION,
-    DragHandle, FeedCssPreset, GameTag, HardwareCatalog, HotkeyAction, HotkeyBinding, HotkeyMap,
-    LayerKind, LinkHealth, LiveFeedFilter, LiveFeedItem, LiveFeedKind, LiveFeedState, NoiseSuppressionMethod,
-    MAX_TEXT_SCROLL_SPEED, MIN_TEXT_SCROLL_SPEED, ObsAudioChannel, ObsCollectionFile, ObsLayer,
-    ObsProfile, ObsScene, ParentTransform, RuntimeCadence, RuntimePowerInput, SceneExportFormat,
-    SceneExportOptions,
+    AudioFilterKind, AudioMixerLayout, BoostCard, BrowserContentBounds, CanvasZoomMode,
+    DEFAULT_AUDIO_DEVICE_ID, DEFAULT_MIC_ANS_OPTION, DragHandle, FeedCssPreset, GameTag,
+    HardwareCatalog, HotkeyAction, HotkeyBinding, HotkeyMap, LayerKind, LinkHealth, LiveFeedFilter,
+    LiveFeedItem, LiveFeedKind, LiveFeedState, MAX_TEXT_SCROLL_SPEED, MIN_TEXT_SCROLL_SPEED,
+    NoiseSuppressionMethod, ObsAudioChannel, ObsCollectionFile, ObsLayer, ObsProfile, ObsScene,
+    ParentTransform, RuntimeCadence, RuntimePowerInput, SceneExportFormat, SceneExportOptions,
     SceneExportSummary, SceneTransitionKind, SnapGuides, SourceCandidate, SourceTreeDrop,
     SourceTreeRow, StreamSyncAction, StreamSyncMonitor, SyncedLayerInfo, TextMotion,
     TransitionComposite, TransitionLayerDraw, UndoHistory, VisualFilterConfig, VisualFilterKind,
@@ -26,12 +25,12 @@ use crate::obs_model::{
     is_live_stream_genuinely_stressed, layer_display_name, layer_parent_transform,
     linear_gain_to_db_label, linear_peak_to_db, link_health, match_game_tag,
     migrate_audio_defaults, monitor_device_looks_virtual, move_item, move_layer_down,
-    next_audio_filter_id, next_unique_audio_filter_name,
-    move_layer_up, normalize_group_layer_positions, nudge_layer, parse_boost_cards,
-    parse_game_tags, parse_hardware_catalog, parse_json_i64, parse_json_id,
-    parse_scene_collection_with_assets, parse_synced_layers, reparent_layer_geometry,
-    reset_layer_crop_preserving_visual_position, resolve_audio_channel_device_label,
-    resolve_monitor_device_label, resolve_streamlabs_manifest_name, summarize_scene_export,
+    move_layer_up, next_audio_filter_id, next_unique_audio_filter_name,
+    normalize_group_layer_positions, nudge_layer, parse_boost_cards, parse_game_tags,
+    parse_hardware_catalog, parse_json_i64, parse_json_id, parse_scene_collection_with_assets,
+    parse_synced_layers, reparent_layer_geometry, reset_layer_crop_preserving_visual_position,
+    resolve_audio_channel_device_label, resolve_monitor_device_label,
+    resolve_streamlabs_manifest_name, summarize_scene_export, tiktok_safe_area_rect,
     ungroup_layers,
 };
 use crate::obs_widgets::{
@@ -100,6 +99,8 @@ use menu::menu_command;
 mod downloads;
 mod gift_goal;
 use downloads::ExtensionHub;
+mod overlay_plugins;
+use overlay_plugins::is_frame_layer;
 mod settings;
 mod sisi_cmd;
 mod state;
@@ -120,7 +121,12 @@ fn transform_fields(
     // offsets and possibly mirrors; editing those raw numbers made
     // Pos X/Y/W/H disagree with the resize box on screen (typing
     // +10 moved the box by 10 * parent scale).
-    let raw = [layer.x, layer.y, layer.x + layer.width, layer.y + layer.height];
+    let raw = [
+        layer.x,
+        layer.y,
+        layer.x + layer.width,
+        layer.y + layer.height,
+    ];
     let shown = parent.map(|p| p.map_rect(raw)).unwrap_or(raw);
     let (mut x, mut y) = (shown[0], shown[1]);
     let (mut w, mut h) = (shown[2] - shown[0], shown[3] - shown[1]);
@@ -177,8 +183,8 @@ fn transform_fields(
 pub(crate) use docks::configure_studio_theme;
 use docks::{
     dock_button, layer_menu_items, modal_footer_sep, modal_primary_button, modal_secondary_button,
-    paint_count_pill, paint_keyboard_focus_ring, paint_status_pill, show_studio_modal,
-    text_input_focused,
+    paint_count_pill, paint_keyboard_focus_ring, paint_status_pill, seed_modal_sizes,
+    show_studio_modal, take_modal_sizes_if_dirty, text_input_focused,
 };
 use login::render_qr_texture;
 use state::*;
@@ -247,6 +253,10 @@ impl eframe::App for StudioLiteApp {
                 self.virtual_camera = None;
                 self.error_banner = Some(reason);
             }
+        }
+        if let Some(sizes) = take_modal_sizes_if_dirty() {
+            self.profile.modal_sizes = sizes;
+            self.save_profile();
         }
         self.poll_sisi_commands();
         self.tick_alert_box_layers();

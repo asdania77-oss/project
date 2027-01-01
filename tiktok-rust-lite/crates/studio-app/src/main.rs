@@ -47,8 +47,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     studio_core::diagnostic_log::init(&project_root);
     // Sisi live-event server: bundled in this exe (so the installer setup
     // ships it automatically), auto-starts with the app on 127.0.0.1:8767
-    // and pushes chat/events to sisi instantly. See docs/SISI-SERVER.md.
-    sisi_server::start();
+    // and pushes chat/events to sisi instantly. It also serves overlay
+    // plug-ins/frames from the user-data extensions folder on the same
+    // port. See docs/SISI-SERVER.md.
+    sisi_server::start(studio_core::session_import::resolve_userdata_dir(
+        &project_root,
+    ));
     let auto_open_modal = if auto_shot.is_some() {
         std::env::var("TTL_AUTO_OPEN_MODAL")
             .ok()

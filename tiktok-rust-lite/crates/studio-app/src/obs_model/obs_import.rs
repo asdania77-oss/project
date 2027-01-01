@@ -2663,10 +2663,10 @@ fn parse_obs_root_value(
                         group_layer.width,
                         group_layer.height,
                     );
-                    let eff_w = (canvas_w - group_layer.crop_left - group_layer.crop_right)
-                        .max(1.0);
-                    let eff_h = (canvas_h - group_layer.crop_top - group_layer.crop_bottom)
-                        .max(1.0);
+                    let eff_w =
+                        (canvas_w - group_layer.crop_left - group_layer.crop_right).max(1.0);
+                    let eff_h =
+                        (canvas_h - group_layer.crop_top - group_layer.crop_bottom).max(1.0);
                     let gsx = if gw.is_finite() && gw > 0.0 {
                         gw / eff_w
                     } else {

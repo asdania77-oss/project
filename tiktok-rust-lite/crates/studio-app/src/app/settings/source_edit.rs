@@ -50,6 +50,32 @@ impl StudioLiteApp {
             .layers
             .iter()
             .any(|l| l.id == edit_id && l.kind == LayerKind::AlertBox);
+        // Target Gift overlay: its goal settings live in this popup.
+        let is_gift_goal_layer = self
+            .active_scene()
+            .layers
+            .iter()
+            .any(|l| l.id == edit_id && Self::is_gift_goal_layer(l));
+        let gift_goal_collected = self.profile.live_feed_settings.gift_goal_collected_coins;
+        let mut gift_goal_target = self
+            .profile
+            .live_feed_settings
+            .gift_goal_target_coins
+            .max(1);
+        let mut gift_goal_target_changed = false;
+        let mut gift_goal_reset = false;
+        // Overlay plug-in / frame layer: animation settings in this popup.
+        let overlay_anim_layer = self
+            .active_scene()
+            .layers
+            .iter()
+            .find(|l| l.id == edit_id)
+            .filter(|l| crate::app::overlay_plugins::is_overlay_anim_layer(l));
+        let mut overlay_anim = overlay_anim_layer
+            .map(crate::app::overlay_plugins::OverlayAnimSettings::from_layer)
+            .unwrap_or_default();
+        let is_overlay_anim_layer = overlay_anim_layer.is_some();
+        let mut overlay_anim_changed = false;
 
         // The properties window can cover the entire canvas. Show the actual generated card here too.
         let preview_file = self
@@ -156,6 +182,20 @@ impl StudioLiteApp {
                     trigger_transform_only = Some(layer.clone());
                 }
                 ui.add_space(4.0);
+                if is_gift_goal_layer {
+                    gift_goal_target_changed |= crate::app::overlay_plugins::ui_gift_goal_settings(
+                        ui,
+                        gift_goal_collected,
+                        &mut gift_goal_target,
+                        &mut gift_goal_reset,
+                    );
+                }
+                if is_overlay_anim_layer {
+                    overlay_anim_changed |= crate::app::overlay_plugins::ui_overlay_anim_settings(
+                        ui,
+                        &mut overlay_anim,
+                    );
+                }
                 ui.separator();
 
                 match layer.kind {
@@ -1190,8 +1230,7 @@ impl StudioLiteApp {
                                 )
                                 .changed()
                             {
-                                layer.text_bg_color[3] =
-                                    (bg_opacity / 100.0 * 255.0).round() as u8;
+                                layer.text_bg_color[3] = (bg_opacity / 100.0 * 255.0).round() as u8;
                                 trigger_regen_asset = true;
                             }
                         });
@@ -1303,9 +1342,10 @@ impl StudioLiteApp {
                         .show_ui(ui, |ui| {
                             // Bake old/new parent transforms so the layer
                             // stays where it is drawn when its group changes.
-                            let old_header = layer.group_id.as_deref().and_then(|gid| {
-                                groups_snap.iter().find(|g| g.id == gid)
-                            });
+                            let old_header = layer
+                                .group_id
+                                .as_deref()
+                                .and_then(|gid| groups_snap.iter().find(|g| g.id == gid));
                             if ui
                                 .selectable_label(layer.group_id.is_none(), "None")
                                 .clicked()
@@ -1557,6 +1597,13 @@ impl StudioLiteApp {
         if clear_alert_bg_img_props {
             self.alert_bg_cached_image = None;
         }
+        if gift_goal_target_changed || gift_goal_reset {
+            self.apply_gift_goal_settings(
+                &edit_id,
+                gift_goal_target_changed.then_some(gift_goal_target),
+                gift_goal_reset,
+            );
+        }
         if alert_feed_modified {
             self.profile.live_feed_settings = alert_feed_settings;
             self.alert_last_rendered_key.clear();
@@ -1613,6 +1660,9 @@ impl StudioLiteApp {
                 .find(|l| l.id == edit_id)
         {
             trigger_full_sync |= apply_decoder_settings(layer, d);
+        }
+        if clicked_done_props && overlay_anim_changed {
+            self.apply_overlay_anim_settings(&edit_id, &overlay_anim);
         }
         if group_changed {
             normalize_group_layer_positions(&mut self.active_scene_mut().layers);

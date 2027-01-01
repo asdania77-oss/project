@@ -1,0 +1,10 @@
+{
+  "description": "Paket overlay live DWDA: alert gift/follow/share beranimasi, top gifter, Top 3 pemberi hadiah bermahkota dengan avatar asli, target gift, tulisan berjalan, chat overlay, dan daftar Aktivitas Live bergulir (komen, gift, follow, share, repost, bergabung, tap-tap) dengan avatar asli. Satu plugin, banyak pilihan yang bisa dinyalakan atau dimatikan.",
+  "entry": "index.html",
+  "height": 1280,
+  "id": "dwda-overlay-pack",
+  "kind": "overlay",
+  "name": "DWDA Overlay Pack",
+  "version": "1.3.0",
+  "width": 720
+}

@@ -1,0 +1,1152 @@
+//! Overlay plug-ins + full-canvas frames (v1.6.12).
+//!
+//! An installed overlay plug-in (Extension Hub pack with
+//! `kind:"overlay"` and an entry page) is added to the active scene as an
+//! ordinary Browser layer pointing at the app's local overlay endpoint
+//! (`http://127.0.0.1:8767/overlay/<id>/<entry>`, served by
+//! `sisi_server`). It drags/resizes/saves exactly like any Browser layer
+//! (`mark_scene_dirty` -> `save_profile`).
+//!
+//! A frame is the same kind of Browser layer
+//! (`.../overlay/_frame/<style-id>`), marked with `dwdaFrame` in its
+//! payload, locked full-canvas and always kept on top of its scene.
+//! Picking another style rewrites that same layer; "Tanpa Frame"
+//! removes it.
+
+use super::settings::sources::{BrowserSourceInput, build_browser_source_layer};
+use super::*;
+use crate::obs_widgets::OverlayPluginChoice;
+
+/// Frame styles: (style-id served by sisi_server, menu label).
+pub(super) const FRAME_STYLES_PORTRAIT: [(&str, &str); 6] = [
+    ("neon", "Neon"),
+    ("gold", "Emas"),
+    ("pink", "Pink"),
+    ("minimal", "Minimal"),
+    ("gaming", "Gaming"),
+    ("floral", "Bunga"),
+];
+pub(super) const FRAME_STYLES_LANDSCAPE: [(&str, &str); 6] = [
+    ("neon-wide", "Neon (Landscape)"),
+    ("gold-wide", "Emas (Landscape)"),
+    ("pink-wide", "Pink (Landscape)"),
+    ("minimal-wide", "Minimal (Landscape)"),
+    ("gaming-wide", "Gaming (Landscape)"),
+    ("floral-wide", "Bunga (Landscape)"),
+];
+
+fn frame_label(style_id: &str) -> String {
+    FRAME_STYLES_PORTRAIT
+        .iter()
+        .chain(FRAME_STYLES_LANDSCAPE.iter())
+        .find(|(id, _)| *id == style_id)
+        .map(|(_, label)| label.to_string())
+        .unwrap_or_else(|| style_id.to_string())
+}
+
+pub(super) fn frame_style_of(layer: &ObsLayer) -> Option<&str> {
+    layer.payload.get("dwdaFrame").and_then(|v| v.as_str())
+}
+
+pub(super) fn is_frame_layer(layer: &ObsLayer) -> bool {
+    frame_style_of(layer).is_some()
+}
+
+fn overlay_url(plugin_id: &str, entry: &str) -> String {
+    // Entry paths are validated at install time (relative .html, plain
+    // components); percent-encode anything outside the URL-safe set so a
+    // space in a folder name still loads.
+    let encoded: String = entry
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_' | '~') {
+                c.to_string()
+            } else {
+                c.to_string()
+                    .bytes()
+                    .map(|b| format!("%{b:02X}"))
+                    .collect::<String>()
+            }
+        })
+        .collect();
+    format!("http://127.0.0.1:8767/overlay/{plugin_id}/{encoded}")
+}
+
+fn frame_url(style_id: &str) -> String {
+    format!("http://127.0.0.1:8767/overlay/_frame/{style_id}")
+}
+
+impl StudioLiteApp {
+    /// Installed overlay plug-ins for the Sources menu (from the Extension
+    /// Hub registry snapshot; refreshed on install/remove/hub open).
+    pub(super) fn overlay_plugin_choices(&self) -> Vec<OverlayPluginChoice> {
+        self.hub
+            .user_exts
+            .iter()
+            .filter(|ext| {
+                ext.present && ext.kind.eq_ignore_ascii_case("overlay") && !ext.entry.is_empty()
+            })
+            .map(|ext| OverlayPluginChoice {
+                id: ext.id.clone(),
+                name: ext.name.clone(),
+                entry: ext.entry.clone(),
+                width: if ext.width == 0 { 800 } else { ext.width },
+                height: if ext.height == 0 { 600 } else { ext.height },
+            })
+            .collect()
+    }
+
+    /// One click in Sources > PLUGIN OVERLAY: the plug-in lands in the
+    /// active scene right away as a normal Browser layer (manifest size,
+    /// centered, drag/resize on canvas, saved with the profile).
+    pub(super) fn add_overlay_plugin_layer(&mut self, plugin: &OverlayPluginChoice) {
+        let id = next_unique_id("browser");
+        let Some(mut layer) = build_browser_source_layer(BrowserSourceInput {
+            id: id.clone(),
+            name: &plugin.name,
+            raw_url: &overlay_url(&plugin.id, &plugin.entry),
+            width: plugin.width,
+            height: plugin.height,
+            fps: 30,
+            muted: false,
+            custom_css: "",
+            canvas_w: self.profile.width as f32,
+            canvas_h: self.profile.height as f32,
+        }) else {
+            return;
+        };
+        if let Some(obj) = layer.payload.as_object_mut() {
+            obj.insert("dwdaPlugin".into(), json!(plugin.id));
+        }
+        self.active_scene_mut().layers.push(layer);
+        self.browser_loading_layers
+            .insert(id.clone(), Instant::now());
+        self.selected_layer_id = Some(id);
+        self.mark_scene_dirty();
+        if !self.studio_mode {
+            self.trigger_scene_sync();
+        }
+    }
+
+    /// Sources > PLUGIN OVERLAY > Target Gift. The gift goal is this
+    /// app's own feature (counted locally from gift events; target +
+    /// collected persist in the profile) — not an official TikTok
+    /// widget. With the DWDA overlay pack installed it lands as the
+    /// pack's animated goal bar (`?show=goal&goal=<target>`); without
+    /// the pack it lands as the built-in auto-updating text overlay
+    /// fed by the same goal data. Either way it is a normal canvas
+    /// layer: drag/resize, saved with the profile, target editable in
+    /// its Properties popup.
+    pub(super) fn add_gift_goal_overlay(&mut self) {
+        use crate::app::gift_goal::{GIFT_GOAL_OVERLAY_NAME, goal_overlay_text};
+        // Already in the scene: select it instead of duplicating.
+        if let Some(id) = self
+            .active_scene()
+            .layers
+            .iter()
+            .find(|l| {
+                l.name == "Target Gift"
+                    || l.name == GIFT_GOAL_OVERLAY_NAME
+                    || l.payload.get("dwdaGiftGoal").and_then(|v| v.as_bool()) == Some(true)
+            })
+            .map(|l| l.id.clone())
+        {
+            self.selected_layer_id = Some(id);
+            self.sync_gift_overlays(true);
+            return;
+        }
+        let target = self
+            .profile
+            .live_feed_settings
+            .gift_goal_target_coins
+            .max(1);
+        let pack = self
+            .hub
+            .user_exts
+            .iter()
+            .find(|ext| ext.id == "dwda-overlay-pack" && ext.present && !ext.entry.is_empty())
+            .cloned();
+        match pack {
+            Some(pack) => {
+                let url = format!(
+                    "{}?show=goal&goal={target}&goalLabel=Target+Gift",
+                    overlay_url(&pack.id, &pack.entry)
+                );
+                let id = next_unique_id("browser");
+                let Some(mut layer) = build_browser_source_layer(BrowserSourceInput {
+                    id: id.clone(),
+                    name: "Target Gift",
+                    raw_url: &url,
+                    width: if pack.width == 0 { 720 } else { pack.width },
+                    height: if pack.height == 0 { 1280 } else { pack.height },
+                    fps: 30,
+                    muted: true,
+                    custom_css: "",
+                    canvas_w: self.profile.width as f32,
+                    canvas_h: self.profile.height as f32,
+                }) else {
+                    return;
+                };
+                if let Some(obj) = layer.payload.as_object_mut() {
+                    obj.insert("dwdaPlugin".into(), json!(pack.id));
+                    obj.insert("dwdaGiftGoal".into(), json!(true));
+                }
+                self.active_scene_mut().layers.push(layer);
+                self.browser_loading_layers
+                    .insert(id.clone(), Instant::now());
+                self.selected_layer_id = Some(id);
+                self.mark_scene_dirty();
+                if !self.studio_mode {
+                    self.trigger_scene_sync();
+                }
+            }
+            None => {
+                let collected = self.profile.live_feed_settings.gift_goal_collected_coins;
+                self.add_gift_overlay_source(
+                    GIFT_GOAL_OVERLAY_NAME,
+                    goal_overlay_text(collected, target),
+                    40.0,
+                );
+            }
+        }
+    }
+
+    /// Sources > PLUGIN OVERLAY > Top 3 Pemberi Hadiah. With the DWDA
+    /// overlay pack installed it lands as the pack's crowned podium
+    /// (`?show=top3`: rank 1 center/top with an animated gold crown
+    /// over the gifter's real avatar, ranks 2-3 smaller beside/below,
+    /// name + total diamonds, gold/silver/bronze). Without the pack it
+    /// lands as the built-in auto-updating text overlay. Either way a
+    /// normal canvas layer: drag/resize, saved with the profile,
+    /// animation settings in its Properties popup.
+    pub(super) fn add_top_gifters_overlay(&mut self) {
+        use crate::app::gift_goal::TOP_GIFTERS_OVERLAY_NAME;
+        // Already in the scene: select it instead of duplicating.
+        if let Some(id) = self
+            .active_scene()
+            .layers
+            .iter()
+            .find(|l| {
+                l.name == "Top 3 Pemberi Hadiah"
+                    || l.name == TOP_GIFTERS_OVERLAY_NAME
+                    || l.payload.get("dwdaTop3").and_then(|v| v.as_bool()) == Some(true)
+            })
+            .map(|l| l.id.clone())
+        {
+            self.selected_layer_id = Some(id);
+            self.sync_gift_overlays(true);
+            return;
+        }
+        let pack = self
+            .hub
+            .user_exts
+            .iter()
+            .find(|ext| ext.id == "dwda-overlay-pack" && ext.present && !ext.entry.is_empty())
+            .cloned();
+        match pack {
+            Some(pack) => {
+                let url = format!("{}?show=top3", overlay_url(&pack.id, &pack.entry));
+                let id = next_unique_id("browser");
+                let Some(mut layer) = build_browser_source_layer(BrowserSourceInput {
+                    id: id.clone(),
+                    name: "Top 3 Pemberi Hadiah",
+                    raw_url: &url,
+                    width: if pack.width == 0 { 720 } else { pack.width },
+                    height: if pack.height == 0 { 1280 } else { pack.height },
+                    fps: 30,
+                    muted: true,
+                    custom_css: "",
+                    canvas_w: self.profile.width as f32,
+                    canvas_h: self.profile.height as f32,
+                }) else {
+                    return;
+                };
+                if let Some(obj) = layer.payload.as_object_mut() {
+                    obj.insert("dwdaPlugin".into(), json!(pack.id));
+                    obj.insert("dwdaTop3".into(), json!(true));
+                }
+                self.active_scene_mut().layers.push(layer);
+                self.browser_loading_layers
+                    .insert(id.clone(), Instant::now());
+                self.selected_layer_id = Some(id);
+                self.mark_scene_dirty();
+                if !self.studio_mode {
+                    self.trigger_scene_sync();
+                }
+            }
+            None => {
+                let text = self.gift_goal.top_gifters_overlay_text();
+                self.add_gift_overlay_source(TOP_GIFTERS_OVERLAY_NAME, text, 130.0);
+            }
+        }
+    }
+
+
+    /// Sources > PLUGIN OVERLAY > Aktivitas Live. 3D rolling wheel of
+    /// every live event (chat, gift, follow, share, repost, join,
+    /// like/tap-tap, subscribe) with the actor's real avatar, via the
+    /// DWDA overlay pack (`?show=activity`). Lands small at the right
+    /// side of the canvas; drag/resize freely, saved with the profile,
+    /// animation settings in its Properties popup. Without the pack it
+    /// lands as a text hint to install the pack first. (Repost rows
+    /// appear only if the live event source ever provides repost data;
+    /// the current feed has no repost kind.)
+    pub(super) fn add_activity_overlay(&mut self) {
+        // Already in the scene: select it instead of duplicating.
+        if let Some(id) = self
+            .active_scene()
+            .layers
+            .iter()
+            .find(|l| {
+                l.name == "Aktivitas Live"
+                    || l.payload.get("dwdaActivity").and_then(|v| v.as_bool()) == Some(true)
+            })
+            .map(|l| l.id.clone())
+        {
+            self.selected_layer_id = Some(id);
+            return;
+        }
+        let pack = self
+            .hub
+            .user_exts
+            .iter()
+            .find(|ext| ext.id == "dwda-overlay-pack" && ext.present && !ext.entry.is_empty())
+            .cloned();
+        match pack {
+            Some(pack) => {
+                let url = format!("{}?show=activity", overlay_url(&pack.id, &pack.entry));
+                let id = next_unique_id("browser");
+                // Small side layer (owner resizes it on canvas), not
+                // full-canvas: ~half the portrait width, tall enough
+                // for the rolling rows.
+                let Some(mut layer) = build_browser_source_layer(BrowserSourceInput {
+                    id: id.clone(),
+                    name: "Aktivitas Live",
+                    raw_url: &url,
+                    width: 420,
+                    height: 760,
+                    fps: 30,
+                    muted: true,
+                    custom_css: "",
+                    canvas_w: self.profile.width as f32,
+                    canvas_h: self.profile.height as f32,
+                }) else {
+                    return;
+                };
+                // Park it at the right side instead of dead center.
+                layer.x = (self.profile.width as f32 - layer.width - 16.0).max(0.0);
+                layer.y = ((self.profile.height as f32 - layer.height) * 0.5).max(0.0);
+                if let Some(obj) = layer.payload.as_object_mut() {
+                    obj.insert("dwdaPlugin".into(), json!(pack.id));
+                    obj.insert("dwdaActivity".into(), json!(true));
+                }
+                self.active_scene_mut().layers.push(layer);
+                self.browser_loading_layers
+                    .insert(id.clone(), Instant::now());
+                self.selected_layer_id = Some(id);
+                self.mark_scene_dirty();
+                if !self.studio_mode {
+                    self.trigger_scene_sync();
+                }
+            }
+            None => {
+                self.add_gift_overlay_source(
+                    "Aktivitas Live",
+                    "Aktivitas Live\nPasang DWDA Overlay Pack dulu di Extension Hub, lalu tambahkan lagi dari Sources > PLUGIN OVERLAY.".to_string(),
+                    130.0,
+                );
+            }
+        }
+    }
+
+    /// True for the Target Gift layer (animated pack bar or built-in
+    /// text overlay), used to show its settings in Properties.
+    pub(super) fn is_gift_goal_layer(layer: &ObsLayer) -> bool {
+        layer.payload.get("dwdaGiftGoal").and_then(|v| v.as_bool()) == Some(true)
+            || layer.name == crate::app::gift_goal::GIFT_GOAL_OVERLAY_NAME
+    }
+
+    /// Apply a Target Gift settings change from the Properties popup:
+    /// persist target/reset, point the animated pack bar at the new
+    /// target, refresh the built-in text overlay.
+    pub(super) fn apply_gift_goal_settings(
+        &mut self,
+        layer_id: &str,
+        new_target: Option<u64>,
+        reset_collected: bool,
+    ) {
+        if reset_collected {
+            self.profile.live_feed_settings.gift_goal_collected_coins = 0;
+        }
+        if let Some(target) = new_target {
+            self.profile.live_feed_settings.gift_goal_target_coins = target.max(1);
+            if let Some(layer) = self
+                .active_scene_mut()
+                .layers
+                .iter_mut()
+                .find(|l| l.id == layer_id)
+                && layer.payload.get("dwdaGiftGoal").and_then(|v| v.as_bool()) == Some(true)
+            {
+                let base = layer
+                    .source_key
+                    .split('?')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string();
+                let anim = OverlayAnimSettings::from_layer(layer);
+                let url = anim.apply_to_url(&format!(
+                    "{base}?show=goal&goal={}&goalLabel=Target+Gift",
+                    target.max(1)
+                ));
+                layer.source_key = url.clone();
+                if let Some(obj) = layer.payload.as_object_mut() {
+                    obj.insert("url".into(), json!(url));
+                }
+                self.browser_loading_layers
+                    .insert(layer_id.to_string(), Instant::now());
+                self.mark_scene_dirty();
+                if !self.studio_mode {
+                    self.trigger_scene_sync();
+                }
+            }
+        }
+        self.save_profile();
+        self.sync_gift_overlays(true);
+    }
+
+    fn active_frame_style(&self) -> Option<String> {
+        self.active_scene()
+            .layers
+            .iter()
+            .find_map(|l| frame_style_of(l).map(str::to_string))
+    }
+
+    /// Applies a frame style to the active scene: reuses the existing
+    /// frame layer when there is one (style swap in place), otherwise
+    /// creates it full-canvas on top. `None` = Tanpa Frame (remove).
+    pub(super) fn apply_frame_style(&mut self, style_id: Option<&str>) {
+        let canvas_w = self.profile.width as f32;
+        let canvas_h = self.profile.height as f32;
+        let Some(style_id) = style_id else {
+            let before = self.active_scene().layers.len();
+            self.active_scene_mut()
+                .layers
+                .retain(|l| !is_frame_layer(l));
+            if self.active_scene().layers.len() != before {
+                self.mark_scene_dirty();
+                if !self.studio_mode {
+                    self.trigger_scene_sync();
+                }
+            }
+            return;
+        };
+        let url = frame_url(style_id);
+        let name = format!("Frame {}", frame_label(style_id));
+        let existing = self
+            .active_scene()
+            .layers
+            .iter()
+            .position(|l| is_frame_layer(l));
+        let layer_id = match existing {
+            Some(pos) => {
+                let mut layer = self.active_scene_mut().layers.remove(pos);
+                layer.name = name;
+                // Keep the owner's animation settings across style swaps.
+                let url = OverlayAnimSettings::from_layer(&layer).apply_to_url(&url);
+                layer.source_key = url.clone();
+                if let Some(obj) = layer.payload.as_object_mut() {
+                    obj.insert("url".into(), json!(url));
+                    obj.insert("dwdaFrame".into(), json!(style_id));
+                }
+                layer.x = 0.0;
+                layer.y = 0.0;
+                layer.width = canvas_w;
+                layer.height = canvas_h;
+                layer.source_width = canvas_w;
+                layer.source_height = canvas_h;
+                layer.locked = true;
+                layer.visible = true;
+                let id = layer.id.clone();
+                self.active_scene_mut().layers.push(layer);
+                id
+            }
+            None => {
+                let id = next_unique_id("browser");
+                let Some(mut layer) = build_browser_source_layer(BrowserSourceInput {
+                    id: id.clone(),
+                    name: &name,
+                    raw_url: &url,
+                    width: self.profile.width.max(16) as u32,
+                    height: self.profile.height.max(16) as u32,
+                    fps: 30,
+                    muted: true,
+                    custom_css: "",
+                    canvas_w,
+                    canvas_h,
+                }) else {
+                    return;
+                };
+                if let Some(obj) = layer.payload.as_object_mut() {
+                    obj.insert("dwdaFrame".into(), json!(style_id));
+                }
+                layer.x = 0.0;
+                layer.y = 0.0;
+                layer.width = canvas_w;
+                layer.height = canvas_h;
+                layer.source_width = canvas_w;
+                layer.source_height = canvas_h;
+                layer.locked = true;
+                self.active_scene_mut().layers.push(layer);
+                id
+            }
+        };
+        self.browser_loading_layers
+            .insert(layer_id.clone(), Instant::now());
+        self.selected_layer_id = Some(layer_id);
+        self.mark_scene_dirty();
+        if !self.studio_mode {
+            self.trigger_scene_sync();
+        }
+    }
+
+    /// Keeps every scene's frame layer locked full-canvas (following the
+    /// current canvas size/orientation) and on top. Cheap no-op when
+    /// nothing changed; called from the canvas UI each frame.
+    pub(super) fn enforce_frame_layers(&mut self) {
+        let canvas_w = self.profile.width as f32;
+        let canvas_h = self.profile.height as f32;
+        let mut changed = false;
+        for scene in &mut self.profile.scenes {
+            // One frame per scene: drop duplicates, keep the last.
+            let frame_positions: Vec<usize> = scene
+                .layers
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| is_frame_layer(l))
+                .map(|(i, _)| i)
+                .collect();
+            if frame_positions.len() > 1 {
+                let keep = *frame_positions.last().unwrap();
+                let mut idx = 0;
+                scene.layers.retain(|l| {
+                    let here = idx;
+                    idx += 1;
+                    !is_frame_layer(l) || here == keep
+                });
+                changed = true;
+            }
+            let Some(pos) = scene.layers.iter().position(|l| is_frame_layer(l)) else {
+                continue;
+            };
+            let layer = &mut scene.layers[pos];
+            if layer.x != 0.0
+                || layer.y != 0.0
+                || layer.width != canvas_w
+                || layer.height != canvas_h
+                || layer.source_width != canvas_w
+                || layer.source_height != canvas_h
+                || !layer.locked
+            {
+                layer.x = 0.0;
+                layer.y = 0.0;
+                layer.width = canvas_w;
+                layer.height = canvas_h;
+                layer.source_width = canvas_w;
+                layer.source_height = canvas_h;
+                layer.locked = true;
+                changed = true;
+            }
+            if pos + 1 != scene.layers.len() {
+                let layer = scene.layers.remove(pos);
+                scene.layers.push(layer);
+                changed = true;
+            }
+        }
+        if changed {
+            self.mark_scene_dirty();
+        }
+    }
+
+    /// "Frame" menu in the main menu bar, next to Sources.
+    pub(super) fn ui_frame_menu(&mut self, ui: &mut egui::Ui) {
+        let current = self.active_frame_style();
+        let title = match &current {
+            Some(style) => format!("Frame: {}", frame_label(style)),
+            None => "Frame".to_string(),
+        };
+        ui.menu_button(RichText::new(title).size(12.5), |ui| {
+            ui.set_min_width(220.0);
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.spacing_mut().interact_size.y = 25.0;
+            if ui
+                .selectable_label(current.is_none(), "Tanpa Frame")
+                .clicked()
+            {
+                self.apply_frame_style(None);
+                ui.close_menu();
+            }
+            ui.separator();
+            ui.label(
+                RichText::new("PORTRAIT")
+                    .size(10.5)
+                    .strong()
+                    .color(TEXT_SECONDARY),
+            );
+            for (style_id, label) in FRAME_STYLES_PORTRAIT {
+                if ui
+                    .selectable_label(current.as_deref() == Some(style_id), label)
+                    .clicked()
+                {
+                    self.apply_frame_style(Some(style_id));
+                    ui.close_menu();
+                }
+            }
+            ui.separator();
+            ui.label(
+                RichText::new("LANDSCAPE")
+                    .size(10.5)
+                    .strong()
+                    .color(TEXT_SECONDARY),
+            );
+            for (style_id, label) in FRAME_STYLES_LANDSCAPE {
+                if ui
+                    .selectable_label(current.as_deref() == Some(style_id), label)
+                    .clicked()
+                {
+                    self.apply_frame_style(Some(style_id));
+                    ui.close_menu();
+                }
+            }
+        });
+    }
+
+    /// Fetches the plug-in catalog once (hub open / retry / refresh —
+    /// never polled).
+    pub(super) fn start_catalog_fetch(&mut self) {
+        if self.hub.catalog_loading {
+            return;
+        }
+        self.hub.catalog_loading = true;
+        self.hub.catalog_error.clear();
+        self.hub.cancel.store(false, Ordering::SeqCst);
+        let cancel = self.hub.cancel.clone();
+        let tx = self.tx.clone();
+        let ctx = self.egui_ctx.clone();
+        thread::spawn(move || {
+            let result = studio_core::extensions::fetch_plugin_catalog(&cancel);
+            let _ = tx.send(WorkerMsg::PluginCatalogLoaded(result));
+            ctx.request_repaint();
+        });
+    }
+
+    /// One click on a catalog card: the app downloads the plug-in zip and
+    /// installs it itself (checksum verified in studio-core). Plug-ins
+    /// never ship their own installer.
+    fn start_catalog_install(&mut self, plugin: studio_core::extensions::CatalogPlugin) {
+        if self.hub.user_busy || self.hub.catalog_busy.is_some() {
+            return;
+        }
+        self.hub.catalog_busy = Some(plugin.id.clone());
+        self.hub.user_busy = true;
+        self.hub.user_message.clear();
+        self.hub.cancel.store(false, Ordering::SeqCst);
+        let cancel = self.hub.cancel.clone();
+        let userdata = self.userdata_dir();
+        let tx = self.tx.clone();
+        let ctx = self.egui_ctx.clone();
+        thread::spawn(move || {
+            let result =
+                studio_core::extensions::install_catalog_plugin(&userdata, &plugin, &cancel)
+                    .map(|ext| ext.name);
+            let _ = tx.send(WorkerMsg::UserExtensionInstalled(result));
+            ctx.request_repaint();
+        });
+    }
+
+    /// "Plugin Overlay" catalog cards inside the Extension Hub.
+    pub(super) fn ui_plugin_catalog_section(&mut self, ui: &mut egui::Ui, idle: bool) {
+        egui::Frame::new()
+            .fill(BG_SURFACE)
+            .stroke(Stroke::new(1.0_f32, BORDER_CONTROL))
+            .corner_radius(7)
+            .inner_margin(14)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Plugin Overlay")
+                            .strong()
+                            .size(15.0)
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add_enabled(!self.hub.catalog_loading, egui::Button::new("Muat Ulang"))
+                            .clicked()
+                        {
+                            self.start_catalog_fetch();
+                        }
+                    });
+                });
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(
+                        "Overlay siap pakai buat live kamu. Klik Download / Pasang, \
+                         aplikasi yang mengunduh dan memasangnya. Sesudah terpasang, \
+                         tambahkan lewat menu Sources > PLUGIN OVERLAY.",
+                    )
+                    .size(12.0)
+                    .color(TEXT_SECONDARY),
+                );
+                ui.add_space(6.0);
+                if self.hub.catalog_loading {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Memuat katalog plugin...");
+                    });
+                } else if !self.hub.catalog_error.is_empty() {
+                    ui.label(
+                        RichText::new(&self.hub.catalog_error)
+                            .size(12.0)
+                            .color(STATE_RED),
+                    );
+                    ui.add_space(4.0);
+                    if ui.button("Coba Lagi").clicked() {
+                        self.start_catalog_fetch();
+                    }
+                } else if self.hub.catalog_loaded && self.hub.catalog.is_empty() {
+                    ui.small("Katalog plugin masih kosong.");
+                }
+                let catalog = self.hub.catalog.clone();
+                for plugin in &catalog {
+                    let installed = self
+                        .hub
+                        .user_exts
+                        .iter()
+                        .find(|ext| ext.id == plugin.id && ext.present);
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        let mut title = plugin.name.clone();
+                        if !plugin.version.is_empty() {
+                            title.push_str(&format!(" {}", plugin.version));
+                        }
+                        ui.label(RichText::new(title).strong().size(13.0));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if installed.is_some() {
+                                ui.label(
+                                    RichText::new("Terpasang").color(STATE_EMERALD).size(12.0),
+                                );
+                            }
+                        });
+                    });
+                    if !plugin.description.is_empty() {
+                        ui.small(&plugin.description);
+                    }
+                    ui.add_space(3.0);
+                    let busy_here = self.hub.catalog_busy.as_deref() == Some(plugin.id.as_str());
+                    if busy_here {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Mengunduh & memasang...");
+                            if ui.button("Batal").clicked() {
+                                self.hub.cancel.store(true, Ordering::SeqCst);
+                            }
+                        });
+                    } else if installed.is_some() {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    idle && !self.hub.user_busy,
+                                    egui::Button::new("Hapus"),
+                                )
+                                .clicked()
+                            {
+                                match studio_core::extensions::remove_extension(
+                                    &self.userdata_dir(),
+                                    &plugin.id,
+                                ) {
+                                    Ok(()) => {
+                                        let userdata = self.userdata_dir();
+                                        self.hub.refresh_user_extensions(&userdata);
+                                        self.hub.user_message =
+                                            format!("Plugin '{}' dihapus.", plugin.name);
+                                    }
+                                    Err(e) => self.hub.user_message = e,
+                                }
+                            }
+                            if ui
+                                .add_enabled(
+                                    idle && !self.hub.user_busy,
+                                    egui::Button::new("Pasang Ulang"),
+                                )
+                                .clicked()
+                            {
+                                self.start_catalog_install(plugin.clone());
+                            }
+                        });
+                    } else if ui
+                        .add_enabled(
+                            idle && !self.hub.user_busy,
+                            egui::Button::new("Download / Pasang").fill(OBS_BLUE_SELECTED),
+                        )
+                        .clicked()
+                    {
+                        self.start_catalog_install(plugin.clone());
+                    }
+                }
+            });
+        ui.add_space(7.0);
+    }
+}
+
+/// Per-layer overlay animation settings (owner request 2027-01-01):
+/// how long it shows, how it arrives, how it leaves, and the idle
+/// effect while it stays on screen. Stored in the layer payload
+/// (`dwdaAnim`, saved with the profile) and passed to the plug-in /
+/// frame page as query params (`dur`, `enter`, `exit`, `idle`).
+#[derive(Clone, PartialEq)]
+pub(super) struct OverlayAnimSettings {
+    /// Seconds on screen. 0 = plug-in default (alert) / always shown
+    /// (persistent overlays).
+    pub duration_sec: f32,
+    pub enter: String,
+    pub exit: String,
+    pub idle: String,
+}
+
+pub(super) const ANIM_ENTER: [(&str, &str); 7] = [
+    ("pop", "Membesar + mantul"),
+    ("bottom", "Geser dari bawah"),
+    ("left", "Geser dari kiri"),
+    ("right", "Geser dari kanan"),
+    ("top", "Geser dari atas"),
+    ("fade", "Memudar masuk"),
+    ("zoom", "Zoom dari kecil"),
+];
+pub(super) const ANIM_EXIT: [(&str, &str); 7] = [
+    ("shrink", "Mengecil + naik"),
+    ("bottom", "Geser ke bawah"),
+    ("left", "Geser ke kiri"),
+    ("right", "Geser ke kanan"),
+    ("top", "Geser ke atas"),
+    ("fade", "Memudar keluar"),
+    ("zoom", "Zoom membesar lalu hilang"),
+];
+pub(super) const ANIM_IDLE: [(&str, &str); 4] = [
+    ("glow", "Glow berdenyut"),
+    ("float", "Melayang pelan"),
+    ("shine", "Kilau berjalan"),
+    ("none", "Tanpa efek"),
+];
+
+fn valid_anim(value: Option<&str>, options: &[(&str, &str)], fallback: &str) -> String {
+    match value {
+        Some(v) if options.iter().any(|(id, _)| *id == v) => v.to_string(),
+        _ => fallback.to_string(),
+    }
+}
+
+impl Default for OverlayAnimSettings {
+    fn default() -> Self {
+        Self {
+            duration_sec: 0.0,
+            enter: "pop".into(),
+            exit: "shrink".into(),
+            idle: "glow".into(),
+        }
+    }
+}
+
+impl OverlayAnimSettings {
+    pub(super) fn from_layer(layer: &ObsLayer) -> Self {
+        let anim = layer.payload.get("dwdaAnim");
+        let get = |key: &str| anim.and_then(|a| a.get(key));
+        Self {
+            duration_sec: get("durationSec")
+                .and_then(|v| v.as_f64())
+                .map(|v| (v as f32).clamp(0.0, 120.0))
+                .unwrap_or(0.0),
+            enter: valid_anim(get("enter").and_then(|v| v.as_str()), &ANIM_ENTER, "pop"),
+            exit: valid_anim(get("exit").and_then(|v| v.as_str()), &ANIM_EXIT, "shrink"),
+            idle: valid_anim(get("idle").and_then(|v| v.as_str()), &ANIM_IDLE, "glow"),
+        }
+    }
+
+    fn to_payload(&self) -> serde_json::Value {
+        json!({
+            "durationSec": self.duration_sec,
+            "enter": self.enter,
+            "exit": self.exit,
+            "idle": self.idle,
+        })
+    }
+
+    /// Rewrites an overlay/frame URL with these settings, preserving
+    /// other params (`show`, `goal`, ...) and dropping stale anim ones.
+    pub(super) fn apply_to_url(&self, url: &str) -> String {
+        let (base, query) = url.split_once('?').unwrap_or((url, ""));
+        let mut params: Vec<String> = query
+            .split('&')
+            .filter(|pair| {
+                !pair.is_empty()
+                    && !matches!(
+                        pair.split('=').next().unwrap_or_default(),
+                        "dur" | "enter" | "exit" | "idle"
+                    )
+            })
+            .map(str::to_string)
+            .collect();
+        if self.duration_sec > 0.0 {
+            params.push(format!("dur={}", self.duration_sec));
+        }
+        params.push(format!("enter={}", self.enter));
+        params.push(format!("exit={}", self.exit));
+        params.push(format!("idle={}", self.idle));
+        format!("{base}?{}", params.join("&"))
+    }
+}
+
+/// True for layers that carry overlay animation settings: installed
+/// plug-ins (incl. Target Gift) and frames.
+pub(super) fn is_overlay_anim_layer(layer: &ObsLayer) -> bool {
+    layer.payload.get("dwdaPlugin").is_some() || is_frame_layer(layer)
+}
+
+impl StudioLiteApp {
+    /// Applies animation settings from the Properties popup: persist in
+    /// the layer payload (profile) and point the browser layer at the
+    /// updated URL so the plug-in/frame picks them up right away.
+    pub(super) fn apply_overlay_anim_settings(
+        &mut self,
+        layer_id: &str,
+        settings: &OverlayAnimSettings,
+    ) {
+        let Some(layer) = self
+            .active_scene_mut()
+            .layers
+            .iter_mut()
+            .find(|l| l.id == layer_id)
+        else {
+            return;
+        };
+        let url = settings.apply_to_url(&layer.source_key.clone());
+        layer.source_key = url.clone();
+        if let Some(obj) = layer.payload.as_object_mut() {
+            obj.insert("url".into(), json!(url));
+            obj.insert("dwdaAnim".into(), settings.to_payload());
+        }
+        self.browser_loading_layers
+            .insert(layer_id.to_string(), Instant::now());
+        self.mark_scene_dirty();
+        if !self.studio_mode {
+            self.trigger_scene_sync();
+        }
+        self.save_profile();
+    }
+}
+
+/// Animation settings block inside the layer Properties popup.
+/// Edits locals; the caller applies them on Done (Cancel discards).
+pub(super) fn ui_overlay_anim_settings(
+    ui: &mut egui::Ui,
+    settings: &mut OverlayAnimSettings,
+) -> bool {
+    let mut changed = false;
+    ui.separator();
+    ui.label(
+        RichText::new("Animasi Overlay")
+            .strong()
+            .size(13.0)
+            .color(TEXT_PRIMARY),
+    );
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Waktu tampil:").size(12.0));
+        changed |= ui
+            .add(
+                egui::DragValue::new(&mut settings.duration_sec)
+                    .range(0.0..=120.0)
+                    .speed(0.5)
+                    .suffix(" detik"),
+            )
+            .changed();
+        ui.label(
+            RichText::new(if settings.duration_sec <= 0.0 {
+                "0 = selalu tampil / bawaan alert"
+            } else {
+                "lalu keluar sendiri, muncul lagi saat ada event"
+            })
+            .color(TEXT_MUTED)
+            .size(11.0),
+        );
+    });
+    let mut combo = |ui: &mut egui::Ui,
+                     label: &str,
+                     salt: &str,
+                     value: &mut String,
+                     options: &[(&str, &str)]| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(label).size(12.0));
+            let current = options
+                .iter()
+                .find(|(id, _)| *id == value.as_str())
+                .map(|(_, text)| *text)
+                .unwrap_or(value.as_str());
+            egui::ComboBox::from_id_salt(salt)
+                .selected_text(current)
+                .width(240.0)
+                .show_ui(ui, |ui| {
+                    for (id, text) in options {
+                        if ui.selectable_label(value == id, *text).clicked() && value != id {
+                            *value = (*id).to_string();
+                            changed = true;
+                        }
+                    }
+                });
+        });
+    };
+    combo(
+        ui,
+        "Cara datang:",
+        "anim_enter",
+        &mut settings.enter,
+        &ANIM_ENTER,
+    );
+    combo(
+        ui,
+        "Cara pergi:",
+        "anim_exit",
+        &mut settings.exit,
+        &ANIM_EXIT,
+    );
+    combo(
+        ui,
+        "Efek saat tetap tampil:",
+        "anim_idle",
+        &mut settings.idle,
+        &ANIM_IDLE,
+    );
+    changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlay_and_frame_urls_match_the_local_endpoint_contract() {
+        assert_eq!(
+            overlay_url("dwda-overlay-pack", "index.html"),
+            "http://127.0.0.1:8767/overlay/dwda-overlay-pack/index.html"
+        );
+        assert_eq!(
+            overlay_url("gift-alert", "dist/alert page.html"),
+            "http://127.0.0.1:8767/overlay/gift-alert/dist/alert%20page.html"
+        );
+        assert_eq!(
+            frame_url("neon-wide"),
+            "http://127.0.0.1:8767/overlay/_frame/neon-wide"
+        );
+        assert_eq!(FRAME_STYLES_PORTRAIT.len(), 6);
+        assert_eq!(FRAME_STYLES_LANDSCAPE.len(), 6);
+    }
+
+    #[test]
+    fn anim_settings_round_trip_through_url_and_payload() {
+        let settings = OverlayAnimSettings {
+            duration_sec: 5.0,
+            enter: "left".into(),
+            exit: "fade".into(),
+            idle: "float".into(),
+        };
+        // Other params survive; stale anim params are replaced.
+        let url = settings.apply_to_url(
+            "http://127.0.0.1:8767/overlay/dwda-overlay-pack/index.html?show=goal&goal=1000&dur=9&enter=pop",
+        );
+        assert_eq!(
+            url,
+            "http://127.0.0.1:8767/overlay/dwda-overlay-pack/index.html?show=goal&goal=1000&dur=5&enter=left&exit=fade&idle=float"
+        );
+        // Duration 0 = always shown: no dur param.
+        let always = OverlayAnimSettings::default();
+        assert!(
+            !always
+                .apply_to_url("http://x/overlay/_frame/neon")
+                .contains("dur=")
+        );
+        // Invalid stored values fall back to defaults.
+        let mut layer_payload = json!({"dwdaAnim": {"durationSec": 999, "enter": "bogus", "exit": "left", "idle": "shine"}});
+        let parsed = OverlayAnimSettings {
+            duration_sec: layer_payload["dwdaAnim"]["durationSec"]
+                .as_f64()
+                .map(|v| (v as f32).clamp(0.0, 120.0))
+                .unwrap_or(0.0),
+            enter: valid_anim(Some("bogus"), &ANIM_ENTER, "pop"),
+            exit: valid_anim(Some("left"), &ANIM_EXIT, "shrink"),
+            idle: valid_anim(Some("shine"), &ANIM_IDLE, "glow"),
+        };
+        assert_eq!(parsed.duration_sec, 120.0);
+        assert_eq!(parsed.enter, "pop");
+        assert_eq!(parsed.exit, "left");
+        assert_eq!(parsed.idle, "shine");
+        layer_payload["dwdaAnim"] = settings.to_payload();
+        assert_eq!(layer_payload["dwdaAnim"]["enter"], "left");
+    }
+}
+
+/// Target Gift settings block inside the layer Properties popup
+/// (resizable studio modal): progress, target editor + presets, reset.
+/// Edits locals; the caller applies them after the modal so Cancel
+/// discards the change like every other property.
+pub(super) fn ui_gift_goal_settings(
+    ui: &mut egui::Ui,
+    collected: u64,
+    target: &mut u64,
+    reset_clicked: &mut bool,
+) -> bool {
+    use crate::app::gift_goal::{format_coins, goal_percent};
+    let percent = goal_percent(collected, (*target).max(1));
+    ui.separator();
+    ui.label(
+        RichText::new("Pengaturan Target Gift")
+            .strong()
+            .size(13.0)
+            .color(TEXT_PRIMARY),
+    );
+    ui.add(
+        egui::ProgressBar::new(percent as f32 / 100.0)
+            .text(format!(
+                "{}/{} koin · {percent}%",
+                format_coins(collected),
+                format_coins((*target).max(1))
+            ))
+            .fill(STATE_AMBER),
+    );
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Target (koin):").size(12.0));
+        changed |= ui
+            .add(
+                egui::DragValue::new(target)
+                    .range(1..=100_000_000)
+                    .speed(10.0),
+            )
+            .changed();
+        for preset in [100u64, 500, 1000, 5000, 10000] {
+            if ui.small_button(format_coins(preset)).clicked() {
+                *target = preset;
+                changed = true;
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        if ui.button("Reset total terkumpul").clicked() {
+            *reset_clicked = true;
+        }
+        ui.label(
+            RichText::new("Bar bergerak otomatis tiap gift masuk.")
+                .color(TEXT_MUTED)
+                .size(11.0),
+        );
+    });
+    changed
+}
