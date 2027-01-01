@@ -40,6 +40,10 @@ impl ExtensionHub {
         let mut hub = Self {
             accounts: accounts::Accounts::load(userdata),
             open,
+            // Built-in DWDA plug-ins (overlay + soundboard) are visible
+            // and installable immediately, before/without the remote
+            // catalog fetch — never an empty Plugin DWDA section.
+            catalog: studio_core::extensions::builtin_dwda_catalog(),
             ..Default::default()
         };
         match wishes::load_package(&userdata.join(PACK)) {
@@ -317,6 +321,10 @@ impl StudioLiteApp {
                     .min_scrolled_height(hub_scroll_h)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                // Plugin DWDA first (owner bug 2027-01-02: soundboard
+                // "nggak ada" — it was buried under seven add-on cards,
+                // a long scroll down on a 768p screen).
+                self.ui_plugin_catalog_section(ui, idle);
                 addon_card(
                     ui,
                     "Viewer Wishes",
@@ -533,7 +541,6 @@ impl StudioLiteApp {
                     ui.small(&self.hub.pack_message);
                     ui.add_space(7.0);
                 }
-                self.ui_plugin_catalog_section(ui, idle);
                 egui::Frame::new()
                     .fill(BG_SURFACE)
                     .stroke(Stroke::new(1.0_f32, BORDER_CONTROL))

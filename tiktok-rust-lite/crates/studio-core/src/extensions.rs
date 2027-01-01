@@ -841,6 +841,80 @@ pub fn parse_plugin_catalog(bytes: &[u8]) -> Result<Vec<CatalogPlugin>, String> 
     Ok(plugins)
 }
 
+/// Built-in DWDA catalog entries, shown in the Extension Hub before the
+/// remote catalog loads (and kept if it fails or comes back stale), so
+/// the owner's plug-ins — overlay pack and soundboard — are always
+/// visible and installable. Remote entries win on id: a newer published
+/// version replaces the built-in one via `merge_builtin_dwda_catalog`.
+pub fn builtin_dwda_catalog() -> Vec<CatalogPlugin> {
+    vec![
+        CatalogPlugin {
+            id: "dwda-overlay-pack".into(),
+            name: "DWDA Overlay Pack".into(),
+            version: "1.5.3".into(),
+            description: "Paket overlay live DWDA: alert gift/follow/share beranimasi, \
+                          top gifter, Top 3 pemberi hadiah bermahkota, target gift, \
+                          tulisan berjalan, chat overlay, Aktivitas Live roda teks, \
+                          dan Branding Roda Teks. Warna tema, background, dan font \
+                          bisa dipilih per overlay di Properties."
+                .into(),
+            kind: "overlay".into(),
+            download_url:
+                "https://raw.githubusercontent.com/asdania77-oss/dwda-overlay-plugins/main/dwda-overlay-pack.zip"
+                    .into(),
+            sha256: Some(
+                "d8801b4b61f9706393a044bdb0971d4b4ec22c77341547399ae55e321d2d1ca0".into(),
+            ),
+            entry: "index.html".into(),
+            width: 720,
+            height: 1280,
+            capabilities: vec![
+                "overlay".into(),
+                "panel".into(),
+                "trigger:gift".into(),
+                "trigger:chat".into(),
+                "trigger:follow".into(),
+                "trigger:share".into(),
+            ],
+            panel: String::new(),
+        },
+        CatalogPlugin {
+            id: "dwda-soundboard".into(),
+            name: "DWDA Soundboard".into(),
+            version: "1.0.0".into(),
+            description: "Plugin soundboard DWDA: 15 efek suara live (ketawa, tepuk \
+                          tangan, sorak stadion, drumroll, trompet, menang, gagal, \
+                          koin, lonceng, kembang api, confetti, pesta, boom, \
+                          whoosh, riser). Pasang dari sini, efek muncul di panel \
+                          Soundboard, bisa dihapus/diganti file-nya, dan bisa bunyi \
+                          otomatis saat gift TikTok tertentu masuk."
+                .into(),
+            kind: "soundboard".into(),
+            download_url:
+                "https://raw.githubusercontent.com/asdania77-oss/dwda-overlay-plugins/main/dwda-soundboard-pack.zip"
+                    .into(),
+            sha256: Some(
+                "5e3a20803a17b7217ec06e2289b772e44fcaa08be975e99b7a788f69dae739ae".into(),
+            ),
+            entry: String::new(),
+            width: 0,
+            height: 0,
+            capabilities: vec!["sound".into(), "trigger:gift".into()],
+            panel: String::new(),
+        },
+    ]
+}
+
+/// Appends any built-in DWDA plug-in the remote catalog is missing
+/// (stale cache, partial publish) without touching remote entries.
+pub fn merge_builtin_dwda_catalog(plugins: &mut Vec<CatalogPlugin>) {
+    for builtin in builtin_dwda_catalog() {
+        if !plugins.iter().any(|p| p.id == builtin.id) {
+            plugins.push(builtin);
+        }
+    }
+}
+
 /// Fetches the plug-in catalog. Called only when the Extension Hub opens
 /// or the user taps retry/refresh — never polled.
 pub fn fetch_plugin_catalog(cancel: &AtomicBool) -> Result<Vec<CatalogPlugin>, String> {
@@ -862,7 +936,9 @@ pub fn fetch_plugin_catalog(cancel: &AtomicBool) -> Result<Vec<CatalogPlugin>, S
             "Katalog plugin gagal dimuat (HTTP {status}). Coba lagi nanti."
         ));
     }
-    parse_plugin_catalog(&bytes)
+    let mut plugins = parse_plugin_catalog(&bytes)?;
+    merge_builtin_dwda_catalog(&mut plugins);
+    Ok(plugins)
 }
 
 /// Downloads one catalog plug-in zip inside the app, verifies its
@@ -1278,5 +1354,31 @@ mod tests {
         assert!(plugins[0].sha256.is_none());
         assert!(parse_plugin_catalog(b"not json").is_err());
         assert!(parse_plugin_catalog(br#"{"nope":1}"#).is_err());
+    }
+
+    #[test]
+    fn builtin_catalog_always_offers_soundboard() {
+        // Owner bug 2027-01-02: DWDA Soundboard not visible in the hub.
+        let builtin = builtin_dwda_catalog();
+        let sb = builtin
+            .iter()
+            .find(|p| p.id == "dwda-soundboard")
+            .expect("soundboard in built-in catalog");
+        assert_eq!(sb.kind, "soundboard");
+        assert!(sb.capabilities.iter().any(|c| c == "sound"));
+        assert!(sb.download_url.starts_with("https://"));
+        assert_eq!(sb.sha256.as_deref().map(str::len), Some(64));
+        // A stale remote catalog with only the overlay gains the
+        // soundboard; a current one is left untouched (no dupes, the
+        // remote/newer entry wins).
+        let mut stale = vec![builtin[0].clone()];
+        merge_builtin_dwda_catalog(&mut stale);
+        assert_eq!(stale.len(), 2);
+        assert!(stale.iter().any(|p| p.id == "dwda-soundboard"));
+        let mut current = builtin.clone();
+        current[1].version = "9.9.9".into();
+        merge_builtin_dwda_catalog(&mut current);
+        assert_eq!(current.len(), 2);
+        assert_eq!(current[1].version, "9.9.9");
     }
 }
