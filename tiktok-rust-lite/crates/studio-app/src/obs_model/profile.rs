@@ -1089,6 +1089,15 @@ pub struct HardwareCatalog {
 }
 
 impl HardwareCatalog {
+    pub fn gpu_h264(&self) -> Option<&EncoderCandidate> {
+        // Hardware first: NVENC (dedicated), then Intel QSV (iGPU, e.g.
+        // laptops whose NVIDIA MX has no NVENC), then AMD AMF / generic HW.
+        // H264_QSV_EX is disabled in the bridge, so it is not offered here.
+        ["H264_NVENC_EX", "H264_NVENC", "H264_QSV", "H264_AMF_EX", "H264_AMF", "H264_HW"]
+            .into_iter()
+            .find_map(|name| self.video_encoder(name))
+    }
+
     pub fn cpu_h264(&self) -> Option<&EncoderCandidate> {
         ["ByteVC0", "H264_SW"]
             .into_iter()

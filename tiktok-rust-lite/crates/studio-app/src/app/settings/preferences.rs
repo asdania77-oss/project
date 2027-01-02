@@ -294,6 +294,14 @@ impl StudioLiteApp {
                             SettingsTab::Output => {
                                 ui.label(RichText::new("Streaming").strong().size(12.5));
                                 self.ui_video_encoder(ui);
+                                if let Some(gpu) = self.catalog.gpu_h264() {
+                                    let enabled = !self.is_live && !self.is_recording && self.busy_label.is_none();
+                                    if ui.add_enabled(enabled, egui::Button::new(format!("Use GPU H.264 ({})", gpu.name))).clicked() {
+                                        self.profile.select_video_encoder(&gpu.name);
+                                        self.save_profile();
+                                    }
+                                    ui.small("GPU encodes, CPU stays free. Recommended.");
+                                }
                                 if let Some(cpu) = self.catalog.cpu_h264() {
                                     let enabled = !self.is_live && !self.is_recording && self.busy_label.is_none();
                                     if ui.add_enabled(enabled, egui::Button::new("Use CPU H.264")).clicked() {

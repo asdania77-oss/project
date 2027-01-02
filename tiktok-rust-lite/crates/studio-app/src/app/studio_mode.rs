@@ -530,6 +530,18 @@ impl StudioLiteApp {
         let fps = self.profile.fps;
         let bitrate_kbps = self.profile.bitrate_kbps;
         let audio_bitrate_kbps = self.profile.audio_bitrate_kbps;
+        // GPU must do the encoding work: a saved software (CPU) encoder
+        // selection pins the CPU at 100% while the GPU idles, so when a
+        // hardware H.264 encoder exists (NVENC/QSV/AMF) it wins and the
+        // profile is corrected for next time.
+        if matches!(
+            self.profile.video_codec_name.trim().to_ascii_uppercase().as_str(),
+            "BYTEVC0" | "H264_SW" | "SOFTWARE" | "CPU" | "X264"
+        ) && let Some(gpu) = self.catalog.gpu_h264().map(|e| e.name.clone())
+        {
+            self.profile.select_video_encoder(&gpu);
+            self.save_profile();
+        }
         let video_codec_name = self.profile.video_codec_name.clone();
         let preview_enabled = self.profile.preview_enabled;
         let compact_preview = self.profile.low_power_preview;
