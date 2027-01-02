@@ -1587,7 +1587,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_hardware_catalog_excludes_self_studio_windows_from_games_and_windows() {
+    fn parse_hardware_catalog_keeps_own_window_in_windows_not_games() {
         let raw = json!({
             "games": [
                 { "hwnd": "1", "titleName": "TikTok Rust Lite", "executeName": "tiktok-rust-lite.exe" },
@@ -1604,8 +1604,11 @@ mod tests {
         let cat = parse_hardware_catalog(&raw);
         assert_eq!(cat.games.len(), 1);
         assert_eq!(cat.games[0].label, "[javaw.exe] Minecraft 1.21.4");
-        assert_eq!(cat.windows.len(), 1);
-        assert_eq!(cat.windows[0].label, "[Discord.exe] Discord");
+        // Own main window is selectable as Window Capture; helper/old
+        // studio windows with other exes also list, games stay clean.
+        assert_eq!(cat.windows.len(), 3);
+        assert!(cat.windows.iter().any(|w| w.label.contains("TikTok Rust Lite")));
+        assert!(cat.windows.iter().any(|w| w.label == "[Discord.exe] Discord"));
     }
 
     #[test]

@@ -1921,8 +1921,14 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
     const clientId = String(layer.id);
     destroyBrowserSource(clientId);
 
-    const winW = Math.max(16, Math.min(3840, Math.round(Number(layer.sourceWidth) || 1280)));
-    const winH = Math.max(16, Math.min(2160, Math.round(Number(layer.sourceHeight) || 720)));
+    // Geometry must match the un-keyed Window Capture: the real window
+    // size, not the layer's (possibly stale/cropped) source size, or
+    // the keying canvas stretches/shifts the picture. Cap proportionally.
+    let winW = Math.max(16, Math.round(Number(want?.windowSize?.x) || Number(layer.sourceWidth) || 1280));
+    let winH = Math.max(16, Math.round(Number(want?.windowSize?.y) || Number(layer.sourceHeight) || 720));
+    const capScale = Math.min(1, 3840 / winW, 2160 / winH);
+    winW = Math.max(16, Math.round(winW * capScale));
+    winH = Math.max(16, Math.round(winH * capScale));
     const reqFps = Math.max(5, Math.min(60, Math.round(Number(layer.cameraFps) || fps || 30)));
     const animated = !isVideo && /\.gif$/i.test(String(filePath || ''));
     const captureDll = path.resolve(appDir, '../../capture_service_client.dll');
@@ -2299,7 +2305,7 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
     if (!spec) throw new Error('No chroma key on layer');
     const dc = electron?.desktopCapturer;
     if (!dc?.getSources) throw new Error('Desktop capture unavailable for chroma key');
-    const types = want?.screen ? ['screen'] : ['window', 'screen'];
+    const types = want?.screen ? ['screen'] : ['window'];
     const sources = await dc.getSources({ types, thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false });
     const source = sceneVisual.matchDesktopCaptureSource(sources, want || {});
     if (!source?.id) throw new Error('Chroma key capture target not found. Reselect the window/display in Properties.');

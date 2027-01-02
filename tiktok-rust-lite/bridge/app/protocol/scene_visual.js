@@ -2,7 +2,6 @@
 
 const {
   clampFinite,
-  isSelfStudioWindow,
   normalizeExeBasename,
   normalizeHwndKey,
   parsePositivePid,
@@ -912,7 +911,7 @@ function resolveLiveWindowParam(savedPayload, enumeratedWindows) {
   let ambiguous = false;
   for (const w of enumeratedWindows || []) {
     const hwnd = normalizeHwndKey(w?.hwnd);
-    if (!hwnd || isSelfStudioWindow(w)) continue;
+    if (!hwnd) continue; // own studio window is a valid capture target
     const pid = windowPid(w);
     const exe = normalizeExeBasename(windowExe(w));
     const title = windowTitleKey(windowTitle(w));
@@ -1129,29 +1128,38 @@ function layerChromaKeySpec(layer) {
   for (const f of filters) { const s = normalizeChromaKeySpec(f); if (s) return s; }
   return null;
 }
-// Match an Electron desktopCapturer source for a native capture layer:
-// window/game by HWND embedded in source id (window:0xHWND:0), then
-// exact title; monitor by display_id, then index.
+// Match an Electron desktopCapturer source for a native capture layer.
+// Window/game: exact HWND embedded in source id (window:0xHWND:0), then
+// exact title among WINDOW sources only. Never fall back to a screen:
+// that silently captured the whole desktop (own studio UI + target
+// squeezed into the layer) when the HWND/title missed. Monitor: only
+// screen sources, by display_id then index. No match -> null, caller
+// surfaces "reselect" instead of showing the wrong capture.
 function matchDesktopCaptureSource(sources, want = {}) {
   const list = Array.isArray(sources) ? sources : [];
-  const hwnd = Number(want.hwnd) || 0;
+  if (want.screen) {
+    const screens = list.filter((s) => String(s?.id || '').startsWith('screen:'));
+    if (want.displayId !== undefined && want.displayId !== null && String(want.displayId) !== '') {
+      const byDisplay = screens.find((s) => String(s?.display_id ?? '') === String(want.displayId));
+      if (byDisplay) return byDisplay;
+    }
+    if (screens.length && Number.isInteger(want.index)) return screens[want.index] || null;
+    return screens[0] || null;
+  }
+  const windows = list.filter((s) => String(s?.id || '').startsWith('window:'));
+  const rawHwnd = String(want.hwnd ?? '').trim();
+  const hwnd = /^0x[0-9a-f]+$/i.test(rawHwnd) ? parseInt(rawHwnd, 16) : Number(rawHwnd) || 0;
   if (hwnd > 0) {
     const hex = '0x' + hwnd.toString(16);
-    const byHwnd = list.find((s) => String(s?.id || '').toLowerCase().includes(':' + hex + ':'));
+    const byHwnd = windows.find((s) => String(s?.id || '').toLowerCase().includes(':' + hex + ':'));
     if (byHwnd) return byHwnd;
   }
-  const title = String(want.title || '').trim().toLowerCase();
+  const title = String(want.title || want.titleName || '').trim().toLowerCase();
   if (title) {
-    const byTitle = list.find((s) => String(s?.name || '').trim().toLowerCase() === title);
-    if (byTitle) return byTitle;
+    const byTitle = windows.filter((s) => String(s?.name || '').trim().toLowerCase() === title);
+    if (byTitle.length === 1) return byTitle[0];
   }
-  if (want.displayId !== undefined && want.displayId !== null && String(want.displayId) !== '') {
-    const byDisplay = list.find((s) => String(s?.display_id ?? '') === String(want.displayId));
-    if (byDisplay) return byDisplay;
-  }
-  const screens = list.filter((s) => String(s?.id || '').startsWith('screen:'));
-  if (screens.length && Number.isInteger(want.index)) return screens[want.index] || screens[0];
-  return screens[0] || null;
+  return null;
 }
 function buildCaptureKeyHtml(spec, sourceId = '', w = 3840, h = 2160, fps = 30) {
   return ['<!doctype html><html><head><meta charset="utf-8">',
@@ -1247,6 +1255,8 @@ const COLOR_KEY_FRAGMENT_SHADER = [
   'precision mediump float;',
   'varying vec2 vUv;',
   'uniform sampler2D uTex;',
+  'uniform sampler2D uMask;',
+  'uniform float uUseMask;',
   'uniform vec3 uKeyColor;',
   'uniform float uSimilarity;',
   'uniform float uSmoothness;',
@@ -1259,6 +1269,7 @@ const COLOR_KEY_FRAGMENT_SHADER = [
   '  float edge = distance - uSimilarity;',
   '  float coverage = edge <= 0.0 ? 0.0',
   '    : (uSmoothness > 0.0 ? min(1.0, edge / uSmoothness) : 1.0);',
+  '  if (uUseMask > 0.5) coverage = 1.0 - texture2D(uMask, vUv).r;',
   '  float alpha = c.a * coverage * uOpacity;',
   '  vec3 rgb = (c.rgb - 0.5) * (1.0 + uContrast) + 0.5 + uBrightness;',
   '  gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * alpha, alpha);',
@@ -1310,10 +1321,55 @@ function colorKeyPageScript() {
     '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);',
     '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);',
     '  const uni = {};',
-    '  for (const name of ["uTex","uKeyColor","uSimilarity","uSmoothness","uOpacity","uContrast","uBrightness"]) {',
+    '  for (const name of ["uTex","uMask","uUseMask","uKeyColor","uSimilarity","uSmoothness","uOpacity","uContrast","uBrightness"]) {',
     '    uni[name] = gl.getUniformLocation(prog, name);',
     '  }',
     '  gl.uniform1i(uni.uTex, 0);',
+    '  gl.uniform1i(uni.uMask, 1);',
+    '  gl.uniform1f(uni.uUseMask, 0);',
+    // Smart connected-background keying for achromatic keys (black /
+    // white / gray avatar backgrounds): only key-colored pixels
+    // connected to the frame border are removed, so same-colored
+    // interior (black hair) survives. Low-res CPU flood fill throttled
+    // to ~15 Hz, mask upscaled with linear filtering for a soft edge.
+    '  const maskTex = gl.createTexture();',
+    '  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, maskTex);',
+    '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);',
+    '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);',
+    '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);',
+    '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);',
+    '  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0,0,0,255]));',
+    '  gl.activeTexture(gl.TEXTURE0);',
+    '  const maskCanvas = document.createElement("canvas");',
+    '  const maskCtx = maskCanvas.getContext("2d", { willReadFrequently: true });',
+    '  let maskAt = 0;',
+    '  const smartKey = () => { const rgb = (spec && spec.keyColorRgb) || [0,0,0]; return Math.max(rgb[0],rgb[1],rgb[2]) - Math.min(rgb[0],rgb[1],rgb[2]) <= 24; };',
+    '  const updateMask = (w, h) => {',
+    '    if (!smartKey() || !maskCtx) { gl.uniform1f(uni.uUseMask, 0); return; }',
+    '    const now = performance.now(); if (now - maskAt < 66) return; maskAt = now;',
+    '    const scale = Math.min(1, 192 / Math.max(w, h));',
+    '    const mw = Math.max(2, Math.round(w * scale)), mh = Math.max(2, Math.round(h * scale));',
+    '    if (maskCanvas.width !== mw || maskCanvas.height !== mh) { maskCanvas.width = mw; maskCanvas.height = mh; }',
+    '    try { maskCtx.drawImage(src, 0, 0, mw, mh); } catch (e) { gl.uniform1f(uni.uUseMask, 0); return; }',
+    '    let data; try { data = maskCtx.getImageData(0, 0, mw, mh).data; } catch (e) { gl.uniform1f(uni.uUseMask, 0); return; }',
+    '    const rgb = spec.keyColorRgb, sim = (Number(spec.similarity) || 0) * 0.01, smooth = (Number(spec.smoothness) || 0) * 0.01;',
+    '    const thr = ((sim + smooth * 0.5) / 1.4 * 255); const thr2 = thr * thr;',
+    '    const isKey = (i) => { const dr = data[i]-rgb[0], dg = data[i+1]-rgb[1], db = data[i+2]-rgb[2]; return dr*dr+dg*dg+db*db <= thr2; };',
+    '    const mask = new Uint8Array(mw * mh); const queue = new Int32Array(mw * mh); let qh = 0, qt = 0;',
+    '    const seed = (x, y) => { const idx = y * mw + x; if (!mask[idx] && isKey(idx * 4)) { mask[idx] = 1; queue[qt++] = idx; } };',
+    '    for (let x = 0; x < mw; x++) { seed(x, 0); seed(x, mh - 1); }',
+    '    for (let y = 0; y < mh; y++) { seed(0, y); seed(mw - 1, y); }',
+    '    while (qh < qt) { const idx = queue[qh++]; const x = idx % mw, y = (idx / mw) | 0;',
+    '      if (x > 0) seed(x - 1, y); if (x < mw - 1) seed(x + 1, y);',
+    '      if (y > 0) seed(x, y - 1); if (y < mh - 1) seed(x, y + 1); }',
+    '    const out = new Uint8ClampedArray(mw * mh * 4);',
+    '    for (let i = 0; i < mw * mh; i++) { const v = mask[i] ? 255 : 0; out[i*4] = v; out[i*4+3] = 255; }',
+    '    maskCtx.putImageData(new ImageData(out, mw, mh), 0, 0);',
+    '    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, maskTex);',
+    '    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, maskCanvas);',
+    '    gl.activeTexture(gl.TEXTURE0);',
+    '    gl.uniform1f(uni.uUseMask, 1);',
+    '  };',
     '  const applySpec = () => {',
     '    if (!spec) return;',
     '    const rgb = spec.keyColorRgb || [0, 0, 0];',
@@ -1339,6 +1395,7 @@ function colorKeyPageScript() {
     '    // when the frame size actually changed.',
     '    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);',
     '    texW = w; texH = h;',
+    '    updateMask(w, h);',
     '    gl.clearColor(0, 0, 0, 0);',
     '    gl.clear(gl.COLOR_BUFFER_BIT);',
     '    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);',

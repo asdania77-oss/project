@@ -239,7 +239,7 @@ pub fn augment_catalog_with_win32_windows(cat: &mut HardwareCatalog) {
             .collect();
 
         for w in discovered {
-            if is_self_studio_window(&w.title, &w.exe_name) {
+            if is_self_studio_helper_window(&w.exe_name) {
                 continue;
             }
             let hwnd_str = w.hwnd.to_string();
@@ -267,7 +267,7 @@ pub fn augment_catalog_with_win32_windows(cat: &mut HardwareCatalog) {
                     *old = candidate;
                 }
             }
-            if seen_game_hwnds.insert(hwnd_str.clone()) {
+            if !is_self_studio_window(&w.title, &w.exe_name) && seen_game_hwnds.insert(hwnd_str.clone()) {
                 cat.games.push(SourceCandidate {
                     kind: LayerKind::Game,
                     key: format!("game_{hwnd_str}"),

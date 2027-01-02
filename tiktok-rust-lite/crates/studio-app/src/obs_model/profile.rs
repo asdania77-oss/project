@@ -1673,6 +1673,19 @@ pub fn is_self_studio_window(title: &str, execute_name: &str) -> bool {
         || base == "tiktok live studio.exe"
 }
 
+/// Helper/engine windows only. The studio's own main window is a valid
+/// Window Capture target (user request), so it must stay listed and
+/// resolvable; only these helpers stay hidden.
+pub fn is_self_studio_helper_window(execute_name: &str) -> bool {
+    let base = execute_name
+        .trim()
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    base == "mediasdk_server.exe" || base == "tiktok live studio.exe"
+}
+
 // Explorer folders and terminal titles can also contain "scrcpy". Only the
 // renderer belongs to scrcpy.exe; SDL_app alone also matches unrelated games.
 pub(crate) fn is_scrcpy_window(payload: &Value) -> bool {
@@ -1789,7 +1802,7 @@ pub fn parse_hardware_catalog(raw: &Value) -> HardwareCatalog {
         for (i, wobj) in windows.iter().enumerate() {
             let title = wobj["titleName"].as_str().unwrap_or("").trim();
             let exe = wobj["executeName"].as_str().unwrap_or("");
-            if title.is_empty() || is_self_studio_window(title, exe) {
+            if title.is_empty() || is_self_studio_helper_window(exe) {
                 continue;
             }
             let w = wobj["windowSize"]["x"].as_f64().unwrap_or(1280.0) as f32;

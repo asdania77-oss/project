@@ -1,6 +1,6 @@
 use crate::obs_model::{
     HardwareCatalog, LayerKind, ObsLayer, SourceCandidate, browser_frame_latest_path,
-    is_self_studio_window,
+    is_self_studio_helper_window, is_self_studio_window,
 };
 use eframe::egui::{Color32, ColorImage};
 use image::RgbaImage;
@@ -77,7 +77,7 @@ pub(crate) fn capture_windows() -> Vec<serde_json::Value> {
     {
         win32_gdi::enumerate_live_desktop_windows()
             .into_iter()
-            .filter(|w| !is_self_studio_window(&w.title, &w.exe_name))
+            .filter(|w| !is_self_studio_helper_window(&w.exe_name))
             .map(|w| w.capture_payload())
             .collect()
     }

@@ -734,10 +734,18 @@ const IGNORED_OS_WINDOW_TITLES = new Set([
   'microsoft text input application',
 ]);
 
+function isSelfStudioHelperWindow(item) {
+  if (!item || typeof item !== 'object') return true;
+  const exeBase = normalizeExeBasename(item.executeName || item.exePath || item.exe);
+  return exeBase === 'mediasdk_server.exe' || exeBase === 'tiktok live studio.exe';
+}
+
 function filterEnumeratedCaptureWindows(items) {
   if (!Array.isArray(items)) return [];
   return items.filter((item) => {
-    if (!item || isSelfStudioWindow(item)) return false;
+    // The studio's own main window IS a valid Window Capture target;
+    // only its helper/engine windows stay hidden.
+    if (!item || isSelfStudioHelperWindow(item)) return false;
     const title = String(item.titleName || '').trim();
     if (!title) return false;
     if (IGNORED_OS_WINDOW_TITLES.has(title.toLowerCase())) return false;
@@ -2190,6 +2198,7 @@ module.exports = {
   normalizeHwndKey,
   parsePositivePid,
   isSelfStudioWindow,
+  isSelfStudioHelperWindow,
   filterEnumeratedCaptureWindows,
   mergeCaptureWindows,
   filterEnumeratedAppAudios,

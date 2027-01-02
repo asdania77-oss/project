@@ -363,3 +363,19 @@ test('capture-key page takes native texture route, regular keyed page stays pain
   const html = buildCaptureKeyHtml(layerChromaKeySpec({filters:[keyFilter(0,[0,255,0])]}), 'window:0x1a2b:0', 1280, 720, 30);
   assert.match(html, /preserveDrawingBuffer: true/);
 });
+
+test('chroma window match never falls back to whole screen; own window selectable', () => {
+  const sources = [
+    { id: 'screen:0:0', name: 'Entire screen', display_id: '111' },
+    { id: 'window:0x1a2b:0', name: 'Avatar' },
+    { id: 'window:0x99:0', name: 'TikTok Rust Lite' },
+  ];
+  // Stale HWND + layer-name title must not capture the desktop.
+  assert.equal(matchDesktopCaptureSource(sources, { hwnd: 0xdead, title: 'Window Capture 3 2' }), null);
+  assert.equal(matchDesktopCaptureSource(sources, { hwnd: '153' }).name, 'TikTok Rust Lite');
+  assert.equal(matchDesktopCaptureSource(sources, { titleName: 'TikTok Rust Lite' }).id, 'window:0x99:0');
+  assert.equal(matchDesktopCaptureSource(sources, { screen: true, index: 5 }), null);
+  const html = buildCaptureKeyHtml(layerChromaKeySpec({filters:[keyFilter(0,[0,0,0])]}), 'window:0x1a2b:0', 720, 1280, 30);
+  assert.match(html, /updateMask/);
+  assert.match(html, /uUseMask/);
+});

@@ -1951,7 +1951,7 @@ async function createVisualForLayer(layer, canvasW, canvasH, fps, liveSources = 
   if ((kind === 'game' || kind === 'window') && layerChromaKeySpec(layer)) {
     const { windowParam, matchedLive } = liveSources.target;
     const created = await createChromiumCaptureKeyVisualLayer(layer,
-      { hwnd: windowParam?.hwnd, title: windowParam?.title || layer.name }, canvasW, canvasH, fps);
+      { hwnd: windowParam?.hwnd, title: windowParam?.titleName || windowParam?.title || '', windowSize: windowParam?.windowSize }, canvasW, canvasH, fps);
     return { ...created, windowParam, matchedLive };
   }
   if (kind === 'game') {
