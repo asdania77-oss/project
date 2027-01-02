@@ -973,36 +973,62 @@ pub(crate) fn key_color_is_achromatic(color: [u8; 4]) -> bool {
 }
 
 fn apply_chroma_key(pixel: &mut [u8; 4], key: &VisualFilterConfig) {
+    // Fast path: integer squared distance + early exit. Only pixels in
+    // the narrow edge band pay for sqrt; background (keyed out) and
+    // subject interior (full coverage) skip all float work. Same
+    // similarity/smoothness/opacity math as before, so quality is
+    // unchanged while per-pixel CPU drops drastically.
     let achromatic = key_color_is_achromatic(key.color);
-    let distance = if achromatic {
-        // Normalized RGB distance (0..=sqrt(3)); scale so the Similarity
-        // slider means roughly the same tolerance as the chroma path:
-        // similarity 35 keys near-black/near-white video backgrounds
-        // (compression noise included) without touching the subject.
-        let dr = (pixel[0] as f32 - key.color[0] as f32) / 255.0;
-        let dg = (pixel[1] as f32 - key.color[1] as f32) / 255.0;
-        let db = (pixel[2] as f32 - key.color[2] as f32) / 255.0;
-        (dr * dr + dg * dg + db * db).sqrt() * 1.4
+    let sim = key.similarity * 0.01;
+    let smooth = (key.smoothness * 0.01).max(f32::EPSILON);
+    let dist = if achromatic {
+        let dr = pixel[0] as i32 - key.color[0] as i32;
+        let dg = pixel[1] as i32 - key.color[1] as i32;
+        let db = pixel[2] as i32 - key.color[2] as i32;
+        let sum_sq = (dr * dr + dg * dg + db * db) as f32;
+        // dist = sqrt(sum_sq) / 255 * 1.4
+        let lo = sim * 255.0 / 1.4;
+        if sum_sq <= lo * lo {
+            pixel[3] = 0;
+            return;
+        }
+        let hi = (sim + smooth) * 255.0 / 1.4;
+        if sum_sq >= hi * hi {
+            // Full coverage; only opacity/contrast/brightness may apply.
+            if key.opacity != 100.0 {
+                pixel[3] = (pixel[3] as f32 * key.opacity * 0.01).round() as u8;
+            }
+            if key.contrast != 0.0 || key.brightness != 0.0 {
+                for channel in &mut pixel[..3] {
+                    let c = (*channel as f32 - 127.5) * (1.0 + key.contrast * 0.01)
+                        + 127.5
+                        + key.brightness * 2.55;
+                    *channel = c.round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            return;
+        }
+        sum_sq.sqrt() / 255.0 * 1.4
     } else {
         let (u, v) = chroma(*pixel);
         let (ku, kv) = chroma(key.color);
         ((u - ku).powi(2) + (v - kv).powi(2)).sqrt()
     };
-    let edge = distance - key.similarity * 0.01;
+    let edge = dist - sim;
     if edge <= 0.0 {
         pixel[3] = 0;
         return;
     }
-    let coverage = (edge / (key.smoothness * 0.01).max(f32::EPSILON)).min(1.0);
+    let coverage = (edge / smooth).min(1.0);
     pixel[3] = (pixel[3] as f32 * coverage * key.opacity * 0.01).round() as u8;
     if achromatic {
-        // No color spill to suppress on a black/white/gray key; only the
-        // contrast/brightness trims still apply.
-        for channel in &mut pixel[..3] {
-            let c = (*channel as f32 - 127.5) * (1.0 + key.contrast * 0.01)
-                + 127.5
-                + key.brightness * 2.55;
-            *channel = c.round().clamp(0.0, 255.0) as u8;
+        if key.contrast != 0.0 || key.brightness != 0.0 {
+            for channel in &mut pixel[..3] {
+                let c = (*channel as f32 - 127.5) * (1.0 + key.contrast * 0.01)
+                    + 127.5
+                    + key.brightness * 2.55;
+                *channel = c.round().clamp(0.0, 255.0) as u8;
+            }
         }
         return;
     }
