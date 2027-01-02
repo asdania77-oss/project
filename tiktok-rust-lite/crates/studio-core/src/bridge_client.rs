@@ -385,6 +385,9 @@ pub fn runtime_needs_restage(project_root: &Path, source_dir: &Path) -> bool {
 pub const HEADLESS_ELECTRON_SWITCHES: &[&str] = &[
     "--no-sandbox",
     "--use-angle=d3d11",
+    "--ignore-gpu-blocklist",
+    "--enable-gpu-rasterization",
+    "--enable-zero-copy",
     "--autoplay-policy=no-user-gesture-required",
     "--disable-background-networking",
     "--disable-component-update",

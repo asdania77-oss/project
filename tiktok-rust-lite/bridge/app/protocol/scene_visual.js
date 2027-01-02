@@ -1239,6 +1239,24 @@ function matchDesktopCaptureSource(sources, want = {}) {
   }
   return null;
 }
+// Capture/keying size for a chroma window layer: never process more
+// pixels than the layer occupies on the live canvas (x1.25 headroom
+// for a later resize). Full source-window frames (often 1366x768+)
+// keyed/composited/copied through shared memory at stream FPS pinned
+// CPU at 100% on the user's i5-10210U even with GPU keying (v1.6.34);
+// the audience only ever sees the layer at its display size, so
+// output quality is unchanged.
+function computeCaptureKeySize(sourceW, sourceH, displayW, displayH) {
+  const srcW = Math.max(16, Math.min(3840, Math.round(Number(sourceW) || 1280)));
+  const srcH = Math.max(16, Math.min(2160, Math.round(Number(sourceH) || 720)));
+  const dispW = Number(displayW) || 0;
+  const dispH = Number(displayH) || 0;
+  if (!(dispW > 0 && dispH > 0)) return { width: srcW, height: srcH };
+  const scale = Math.min(1, (dispW * 1.25) / srcW, (dispH * 1.25) / srcH);
+  if (scale >= 0.999) return { width: srcW, height: srcH };
+  const even = (v) => { const n = Math.max(16, Math.round(v)); return n % 2 === 0 ? n : n + 1; };
+  return { width: even(srcW * scale), height: even(srcH * scale) };
+}
 function buildCaptureKeyHtml(spec, sourceId = '', w = 3840, h = 2160, fps = 30) {
   return ['<!doctype html><html><head><meta charset="utf-8">',
     '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent}canvas{width:100%;height:100%;display:block}</style>',
@@ -1380,7 +1398,7 @@ function colorKeyPageScript() {
     '  const src = window.__ttlKeySource;',
     '  const canvas = window.__ttlKeyCanvas;',
     '  let spec = window.__ttlKeySpec;',
-    '  const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: true, powerPreference: "low-power" });',
+    '  const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false, powerPreference: "low-power" });',
     '  if (!gl) { window.__ttlKeyError = "webgl unavailable"; return; }',
     '  const compile = (type, text) => {',
     '    const sh = gl.createShader(type);',
@@ -1442,7 +1460,7 @@ function colorKeyPageScript() {
     '  let maskAt = 0;',
     '  const updateMask = (w, h) => {',
     '    if (!spec || !spec.keyColorRgb || !maskCtx) { gl.uniform1f(uni.uUseMask, 0); return; }',
-    '    const now = performance.now(); if (now - maskAt < 200) return; maskAt = now;',
+    '    const now = performance.now(); if (now - maskAt < 400) return; maskAt = now;',
     '    const scale = Math.min(1, 192 / Math.max(w, h));',
     '    const mw = Math.max(2, Math.round(w * scale)), mh = Math.max(2, Math.round(h * scale));',
     '    if (maskCanvas.width !== mw || maskCanvas.height !== mh) { maskCanvas.width = mw; maskCanvas.height = mh; }',
@@ -2618,6 +2636,7 @@ module.exports = {
   layerChromaKeySpec,
   matchDesktopCaptureSource,
   buildCaptureKeyHtml,
+  computeCaptureKeySize,
   computeConnectedKeyMask,
   colorKeyCoverage,
   applyColorKeyToBgra,

@@ -435,11 +435,13 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
     const clientId = String(layer.id || 'browser');
     destroyBrowserSource(clientId);
 
-    const { width: bw, height: bh } = clampBrowserSourceDimensions(
-      layer.sourceWidth,
-      layer.sourceHeight
-    );
-    const bfps = Math.max(5, Math.min(60, Math.round(Number(layer.cameraFps) || fps || 30)));
+    // Capture-key pages render at the capped keying size while the
+    // layer keeps its logical source size, so crop conversion in
+    // resolveLayerWithLiveSourceSize stays correct.
+    const { width: bw, height: bh } = payload?.captureKeySize
+      ? clampBrowserSourceDimensions(payload.captureKeySize.width, payload.captureKeySize.height)
+      : clampBrowserSourceDimensions(layer.sourceWidth, layer.sourceHeight);
+    const bfps = Math.max(5, Math.min(payload?.captureKey ? 30 : 60, Math.round(Number(layer.cameraFps) || fps || 30)));
     const muted = Boolean(payload && payload.muted);
     const customCss = String((payload && payload.customCss) || '').trim();
     const pageKeysItself = Boolean(payload?.captureKey);
@@ -2309,21 +2311,26 @@ async function createBrowserVisualLayer(layer, payload, canvasW, canvasH, fps) {
     const sources = await dc.getSources({ types, thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false });
     const source = sceneVisual.matchDesktopCaptureSource(sources, want || {});
     if (!source?.id) throw new Error('Chroma key capture target not found. Reselect the window/display in Properties.');
-    const winW = Math.max(16, Math.min(3840, Math.round(Number(layer.sourceWidth) || 1280)));
-    const winH = Math.max(16, Math.min(2160, Math.round(Number(layer.sourceHeight) || 720)));
+    // Cap capture+keying to the layer's on-canvas display size (see
+    // computeCaptureKeySize): full-window frames pinned CPU at 100%.
+    const keySize = sceneVisual.computeCaptureKeySize(
+      layer.sourceWidth, layer.sourceHeight, layer.width, layer.height);
+    const winW = keySize.width;
+    const winH = keySize.height;
+    const keyFps = Math.max(5, Math.min(30, Math.round(Number(fps) || 30)));
     const tokenPath = `/capkey/${crypto.randomBytes(16).toString('hex')}`;
     const server = http.createServer((req, res) => {
       if (req.method === 'GET' && req.url === tokenPath) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(sceneVisual.buildCaptureKeyHtml(spec, source.id, winW, winH, fps));
+        res.end(sceneVisual.buildCaptureKeyHtml(spec, source.id, winW, winH, keyFps));
       } else { res.writeHead(404); res.end(); }
     });
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
     const localUrl = `http://127.0.0.1:${server.address().port}${tokenPath}`;
     try {
       const created = await createBrowserVisualLayer(
-        { ...layer, sourceWidth: winW, sourceHeight: winH },
-        { url: localUrl, captureKey: true, muted: true }, canvasW, canvasH, fps);
+        layer,
+        { url: localUrl, captureKey: true, muted: true, captureKeySize: { width: winW, height: winH } }, canvasW, canvasH, keyFps);
       const rec = state.browserWindows.get(String(layer.id));
       if (rec) rec.closeServer = () => { try { server.close(); } catch {} };
       return { ...created, method: 'capture_chroma_key', colorKey: true, matchedLive: true,

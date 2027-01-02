@@ -21,6 +21,7 @@ const {
   matchDesktopCaptureSource,
   buildCaptureKeyHtml,
   computeConnectedKeyMask,
+  computeCaptureKeySize,
 } = require('../app/protocol/scene_visual.js');
 const { browserCaptureRoute } = require('../app/runtime/browser_source.js');
 // ipc_browser needs protobufjs (installed in the staged bridge runtime,
@@ -371,7 +372,7 @@ test('capture-key page takes native texture route, regular keyed page stays pain
   assert.equal(browserCaptureRoute({ colorKeySpec: null, captureKey: false, nativeAvailable: true }), 'native');
   assert.equal(browserCaptureRoute({ colorKeySpec: spec, captureKey: true, nativeAvailable: false }), 'paint');
   const html = buildCaptureKeyHtml(layerChromaKeySpec({filters:[keyFilter(0,[0,255,0])]}), 'window:0x1a2b:0', 1280, 720, 30);
-  assert.match(html, /preserveDrawingBuffer: true/);
+  assert.match(html, /preserveDrawingBuffer: false/);
 });
 
 test('chroma window match never falls back to whole screen; own window selectable', () => {
@@ -458,4 +459,10 @@ test('capture key page: opaque source, spill, mask guard; stale hwnd no fuzzy', 
   const fresh = layerChromaKeySpec({ filters: [{ kind: 'chroma_key', enabled: true, keyColorRgb: [0, 255, 0] }] });
   assert.equal(fresh.similarity, 14);
   assert.equal(fresh.smoothness, 5);
+});
+
+test('capture key size caps to display size, never upscales', () => {
+  assert.deepEqual(computeCaptureKeySize(1366, 768, 720, 405), { width: 900, height: 506 });
+  assert.deepEqual(computeCaptureKeySize(640, 480, 720, 540), { width: 640, height: 480 });
+  assert.deepEqual(computeCaptureKeySize(1280, 720, 0, 0), { width: 1280, height: 720 });
 });
