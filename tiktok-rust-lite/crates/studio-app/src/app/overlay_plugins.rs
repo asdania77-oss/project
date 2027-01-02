@@ -2613,11 +2613,10 @@ impl StudioLiteApp {
                     };
                     self.profile
                         .plugin_properties
-                        .entry(plugin_id)
+                        .entry(plugin_id.clone())
                         .or_default()
                         .insert(key.to_string(), value);
                     self.save_profile();
-                    let plugin_id = plugin_id.clone();
                     self.apply_plugin_property_values_to_layers(&plugin_id);
                 }
             }

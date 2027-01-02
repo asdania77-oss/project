@@ -71,10 +71,12 @@ impl StudioLiteApp {
             .layers
             .iter()
             .find(|l| l.id == edit_id)
-            .filter(|l| crate::app::overlay_plugins::is_overlay_anim_layer(l));
+            .filter(|l| crate::app::overlay_plugins::is_overlay_anim_layer(l))
+            .cloned();
         let is_overlay_anim_layer = overlay_anim_layer.is_some();
         // "Tes Overlay" button: plug-in layers only (not frames).
         let overlay_plugin_show = overlay_anim_layer
+            .as_ref()
             .filter(|l| crate::app::overlay_plugins::is_overlay_plugin_layer(l))
             .map(crate::app::overlay_plugins::overlay_show_of);
         let is_overlay_plugin_layer = overlay_plugin_show.is_some();
@@ -97,12 +99,14 @@ impl StudioLiteApp {
             .filter(|d| d.layer_id == edit_id)
             .or_else(|| {
                 overlay_anim_layer
+                    .as_ref()
                     .map(crate::app::overlay_plugins::OverlayPropsDraft::from_layer)
             });
 
         // Schema Properties deklarasi plugin pemilik layer ini
         // (manifest properties/settings), dirender generik di popup.
         let layer_plugin_id = overlay_anim_layer
+            .as_ref()
             .and_then(crate::app::overlay_plugins::plugin_id_of_layer);
         let layer_plugin_properties: Vec<studio_core::extensions::PluginProperty> =
             layer_plugin_id
