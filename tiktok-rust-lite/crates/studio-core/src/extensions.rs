@@ -910,7 +910,7 @@ const MAX_CATALOG_BYTES: usize = 1024 * 1024;
 const MAX_CATALOG_PLUGINS: usize = 200;
 
 /// One downloadable plug-in from the catalog (any kind).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CatalogPlugin {
     pub id: String,
     pub name: String,
