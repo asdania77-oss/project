@@ -1380,7 +1380,7 @@ function colorKeyPageScript() {
     '  const src = window.__ttlKeySource;',
     '  const canvas = window.__ttlKeyCanvas;',
     '  let spec = window.__ttlKeySpec;',
-    '  const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: true });',
+    '  const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: true, powerPreference: "low-power" });',
     '  if (!gl) { window.__ttlKeyError = "webgl unavailable"; return; }',
     '  const compile = (type, text) => {',
     '    const sh = gl.createShader(type);',

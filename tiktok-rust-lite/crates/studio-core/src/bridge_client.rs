@@ -370,9 +370,12 @@ pub fn runtime_needs_restage(project_root: &Path, source_dir: &Path) -> bool {
     normalize_path_key(Path::new(staged_dir)) != normalize_path_key(source_dir)
 }
 
-/// Lean Chromium + V8 switches applied through Electron after the TikTok launcher starts, so Electron
-/// skips GPU process allocation, caps V8 heap and disk caches, and keeps CPU/VRAM free for games while
-/// still allowing on-demand software-rendered Official Browser Login and offscreen Browser Sources.
+/// Lean Chromium + V8 switches applied through Electron after the TikTok launcher starts, caps V8
+/// heap and disk caches, and keeps CPU free for games while still allowing Official Browser Login
+/// and offscreen Browser Sources. GPU stays ENABLED (ANGLE/D3D11): the chroma/color-key pages key
+/// full capture frames in WebGL at stream FPS, and `--disable-gpu` forced that onto SwiftShader
+/// software rendering, pinning CPU at ~100% on an i5-10210U whenever a Window Capture chroma key
+/// was on air (measured 2027-01-03, v1.6.33). The Intel iGPU does the same shader for a few % GPU.
 /// The TikTok launcher rejects these when passed as process arguments.
 /// `--no-sandbox` is required on Windows because `TikTok LIVE Studio.exe` embeds
 /// `requestedExecutionLevel="highestAvailable"` and is staged under `%LOCALAPPDATA%\Programs`
@@ -381,8 +384,7 @@ pub fn runtime_needs_restage(project_root: &Path, source_dir: &Path) -> bool {
 /// enforced on every BrowserWindow.
 pub const HEADLESS_ELECTRON_SWITCHES: &[&str] = &[
     "--no-sandbox",
-    "--disable-gpu",
-    "--in-process-gpu",
+    "--use-angle=d3d11",
     "--autoplay-policy=no-user-gesture-required",
     "--disable-background-networking",
     "--disable-component-update",
@@ -394,7 +396,6 @@ pub const HEADLESS_ELECTRON_SWITCHES: &[&str] = &[
     "--disable-breakpad",
     "--disable-crash-reporter",
     "--disable-dev-shm-usage",
-    "--disable-gpu-shader-disk-cache",
     "--no-default-browser-check",
     "--metrics-recording-only",
     "--disable-features=MediaRouter,OptimizationHints,Translate,BackForwardCache,SpareRendererForSitePerProcess,AudioServiceOutOfProcess,DIPS",
@@ -1425,12 +1426,15 @@ mod tests {
     }
 
     #[test]
-    fn headless_electron_switches_disable_gpu_cap_v8_and_preserve_software_login() {
+    fn headless_electron_switches_keep_gpu_for_webgl_chroma_and_cap_v8() {
         assert!(HEADLESS_ELECTRON_SWITCHES.contains(&"--no-sandbox"));
-        assert!(HEADLESS_ELECTRON_SWITCHES.contains(&"--disable-gpu"));
-        assert!(HEADLESS_ELECTRON_SWITCHES.contains(&"--in-process-gpu"));
+        // WebGL chroma keying must run on the GPU; --disable-gpu put it on
+        // SwiftShader and pinned CPU ~100% with a chroma Window Capture.
+        assert!(!HEADLESS_ELECTRON_SWITCHES.contains(&"--disable-gpu"));
+        assert!(!HEADLESS_ELECTRON_SWITCHES.contains(&"--in-process-gpu"));
+        assert!(HEADLESS_ELECTRON_SWITCHES.contains(&"--use-angle=d3d11"));
         assert!(HEADLESS_ELECTRON_SWITCHES.contains(&"--autoplay-policy=no-user-gesture-required"));
-        // Keep software compositing enabled so offscreen Browser Source paint events fire cleanly.
+        // Never disable GPU compositing: offscreen Browser Source paint events must fire cleanly.
         assert!(!HEADLESS_ELECTRON_SWITCHES.contains(&"--disable-gpu-compositing"));
         assert!(
             HEADLESS_ELECTRON_SWITCHES
