@@ -25,10 +25,12 @@ pub(super) fn default_chroma_color() -> [u8; 4] {
     [0, 255, 0, 255]
 }
 pub(super) fn default_similarity() -> f32 {
-    35.0
+    // Start low (OBS/Elgato tuning order): raise similarity only until
+    // the background is gone; too high eats the subject.
+    14.0
 }
 pub(super) fn default_smoothness() -> f32 {
-    8.0
+    5.0
 }
 pub(super) fn default_spill() -> f32 {
     10.0
@@ -1188,7 +1190,7 @@ mod tests {
         let j = ck.to_bridge_json();
         assert_eq!(j["kind"], "chroma_key");
         assert_eq!(j["color"], 0x00ff00);
-        assert_eq!(j["similarity"], 35.0);
+        assert_eq!(j["similarity"], 14.0);
 
         let mut cc = VisualFilterConfig::new("f2".into(), VisualFilterKind::ColorCorrection);
         cc.saturation = -50.0;

@@ -1250,7 +1250,7 @@ impl StudioLiteApp {
                         match flt.kind {
                             VisualFilterKind::ChromaKey => {
                                 ui.horizontal(|ui| {
-                                    ui.label("Key Color");
+                                    ui.label("Key Color Type (kotak warna = Custom)");
                                     changed |= ui
                                         .color_edit_button_srgba_unmultiplied(&mut flt.color)
                                         .changed();
@@ -1275,8 +1275,10 @@ impl StudioLiteApp {
                                     RichText::new(
                                         "Pilih warna latar yang mau dihilangkan — \
                                          warna apa pun: hijau/biru/putih/abu/dll, \
-                                         atau klik kotak warna buat ambil warna persis (eyedropper). Naikkan Similarity \
-                                         klo latar belum hilang bersih.",
+                                         atau klik kotak warna buat ambil warna persis (eyedropper). Urutan atur: \
+                                         Similarity dulu naikkan pelan-pelan sampai latar hilang lalu berhenti \
+                                         (kegedean subjek ikut hilang), Smoothness buat tepi potongan, \
+                                         Spill Reduction terakhir buat sisa warna di tepi rambut/bahu.",
                                     )
                                     .color(TEXT_MUTED)
                                     .size(11.0),
@@ -1315,6 +1317,12 @@ impl StudioLiteApp {
                                     .add(
                                         egui::Slider::new(&mut flt.brightness, -100.0..=100.0)
                                             .text("Brightness"),
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::Slider::new(&mut flt.gamma, -100.0..=100.0)
+                                            .text("Gamma"),
                                     )
                                     .changed();
                             }

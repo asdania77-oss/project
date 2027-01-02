@@ -20,6 +20,7 @@ const {
   layerChromaKeySpec,
   matchDesktopCaptureSource,
   buildCaptureKeyHtml,
+  computeConnectedKeyMask,
 } = require('../app/protocol/scene_visual.js');
 const { browserCaptureRoute } = require('../app/runtime/browser_source.js');
 // ipc_browser needs protobufjs (installed in the staged bridge runtime,
@@ -387,4 +388,74 @@ test('chroma window match never falls back to whole screen; own window selectabl
   const html = buildCaptureKeyHtml(layerChromaKeySpec({filters:[keyFilter(0,[0,0,0])]}), 'window:0x1a2b:0', 720, 1280, 30);
   assert.match(html, /updateMask/);
   assert.match(html, /uUseMask/);
+});
+
+test('connected key mask: any color, subject interior survives, leak guarded', () => {
+  // 10x10 frame: key-color background, subject block center whose interior
+  // is also key-colored (black hair / green shirt) surrounded by skin tone.
+  const frame = (bg, ring, core) => {
+    const d = new Uint8ClampedArray(10 * 10 * 4);
+    for (let y = 0; y < 10; y++) for (let x = 0; x < 10; x++) {
+      const c = (x >= 3 && x <= 6 && y >= 3 && y <= 6)
+        ? ((x === 4 || x === 5) && (y === 4 || y === 5) ? core : ring) : bg;
+      const i = (y * 10 + x) * 4;
+      d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
+    }
+    return d;
+  };
+  for (const [bg, core] of [[[0,0,0],[0,0,0]], [[255,255,255],[255,255,255]],
+      [[0,255,0],[0,255,0]], [[0,0,255],[0,0,255]]]) {
+    const spec = { keyColorRgb: bg, similarity: 5, smoothness: 2 };
+    const r = computeConnectedKeyMask(frame(bg, [220, 180, 150], core), 10, 10, spec);
+    assert.equal(r.usable, true, `bg ${bg}`);
+    assert.equal(r.mask[0], 1);            // border background removed
+    assert.equal(r.mask[4 * 10 + 4], 0);   // key-colored interior kept
+    assert.equal(r.mask[3 * 10 + 3], 0);   // subject ring kept
+    assert.ok(r.coverage < 0.92);
+  }
+  // All key-colored frame (leaked flood / black readback): never blank all.
+  const allBlack = new Uint8ClampedArray(10 * 10 * 4);
+  for (let i = 0; i < 100; i++) allBlack[i * 4 + 3] = 255;
+  const leak = computeConnectedKeyMask(allBlack, 10, 10,
+    { keyColorRgb: [0, 0, 0], similarity: 5, smoothness: 2 });
+  assert.equal(leak.usable, false);
+  assert.equal(leak.reason, 'leak');
+  // Alpha-0 readback (desktop capture premultiply loss): mask refused so
+  // the shader distance key on the unpremultiplied texture takes over.
+  const alphaZero = frame([0, 0, 0], [220, 180, 150], [0, 0, 0]);
+  for (let i = 0; i < 100; i++) { alphaZero[i*4] = 0; alphaZero[i*4+1] = 0; alphaZero[i*4+2] = 0; alphaZero[i*4+3] = 0; }
+  const az = computeConnectedKeyMask(alphaZero, 10, 10,
+    { keyColorRgb: [0, 0, 0], similarity: 5, smoothness: 2 });
+  assert.equal(az.usable, false);
+  assert.equal(az.reason, 'alpha');
+  // No key color at border: mask not usable, global distance key applies.
+  const none = computeConnectedKeyMask(frame([220,180,150],[220,180,150],[220,180,150]), 10, 10,
+    { keyColorRgb: [0, 255, 0], similarity: 5, smoothness: 2 });
+  assert.equal(none.usable, false);
+});
+
+test('capture key page: opaque source, spill, mask guard; stale hwnd no fuzzy', () => {
+  const html = buildCaptureKeyHtml(
+    layerChromaKeySpec({ filters: [keyFilter(0, [0, 0, 0], { similarity: 5, smoothness: 2, spill: 0 })] }),
+    'window:6699:0', 721, 1578, 30);
+  assert.match(html, /"opaqueSource":true/);
+  assert.match(html, /uOpaqueSource/);
+  assert.match(html, /uSpill/);
+  assert.match(html, /uGamma/);
+  assert.match(html, /computeConnectedKeyMask/);
+  assert.match(html, /result\.usable/);
+  assert.match(html, /UNPACK_PREMULTIPLY_ALPHA_WEBGL, false/);
+  // Stale HWND + containment-only title must not capture a different window.
+  const sources = [
+    { id: 'window:111:0', name: 'Muse — panggilan' },
+    { id: 'window:222:0', name: 'Muse' },
+  ];
+  assert.equal(matchDesktopCaptureSource(sources, { hwnd: 9999, title: 'panggilan' }), null);
+  // Exact title still re-binds; no-HWND fuzzy drift still works.
+  assert.equal(matchDesktopCaptureSource(sources, { hwnd: 9999, title: 'Muse' }).id, 'window:222:0');
+  assert.equal(matchDesktopCaptureSource(sources, { title: 'panggilan' }).id, 'window:111:0');
+  // Defaults start low so a fresh filter cannot eat the subject.
+  const fresh = layerChromaKeySpec({ filters: [{ kind: 'chroma_key', enabled: true, keyColorRgb: [0, 255, 0] }] });
+  assert.equal(fresh.similarity, 14);
+  assert.equal(fresh.smoothness, 5);
 });

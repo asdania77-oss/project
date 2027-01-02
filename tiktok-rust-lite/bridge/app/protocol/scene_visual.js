@@ -1099,11 +1099,14 @@ function normalizeColorKeySpec(spec) {
   if (!keyColorRgb || !isAchromaticRgb(keyColorRgb)) return null;
   return {
     keyColorRgb,
-    similarity: clampFinite(spec.similarity, 0, 100, 35),
-    smoothness: clampFinite(spec.smoothness, 0, 100, 8),
+    similarity: clampFinite(spec.similarity, 0, 100, 14),
+    smoothness: clampFinite(spec.smoothness, 0, 100, 5),
+    spill: clampFinite(spec.spill, 0, 100, 10),
     opacity: clampFinite(spec.opacity, 0, 100, 100),
     contrast: clampFinite(spec.contrast, -100, 100, 0),
     brightness: clampFinite(spec.brightness, -100, 100, 0),
+    gamma: clampFinite(spec.gamma, -100, 100, 0),
+    opaqueSource: spec.opaqueSource === true,
   };
 }
 
@@ -1117,17 +1120,74 @@ function normalizeChromaKeySpec(spec) {
   const keyColorRgb = colorKeyRgbFromSpec(spec);
   if (!keyColorRgb) return null;
   return { keyColorRgb,
-    similarity: clampFinite(spec.similarity, 0, 100, 35),
-    smoothness: clampFinite(spec.smoothness, 0, 100, 8),
+    similarity: clampFinite(spec.similarity, 0, 100, 14),
+    smoothness: clampFinite(spec.smoothness, 0, 100, 5),
+    spill: clampFinite(spec.spill, 0, 100, 10),
     opacity: clampFinite(spec.opacity, 0, 100, 100),
     contrast: clampFinite(spec.contrast, -100, 100, 0),
-    brightness: clampFinite(spec.brightness, -100, 100, 0) };
+    brightness: clampFinite(spec.brightness, -100, 100, 0),
+    gamma: clampFinite(spec.gamma, -100, 100, 0),
+    opaqueSource: spec.opaqueSource === true };
 }
 function layerChromaKeySpec(layer) {
   const filters = Array.isArray(layer?.filters) ? layer.filters : [];
   for (const f of filters) { const s = normalizeChromaKeySpec(f); if (s) return s; }
   return null;
 }
+// Connected-background mask for ANY key color (black/white/green/blue/...):
+// flood-fill from the frame border through pixels close to the key color,
+// so only background connected to the edge is removed and same-colored
+// subject interior (black hair, green shirt) survives. Self-contained: its
+// source is injected into the keying page, and unit tests call it directly.
+// Guard: a mask covering almost the whole frame means the flood leaked
+// (or the readback frame was all key-colored, e.g. desktop-capture alpha
+// premultiplied the RGB to black) — usable=false then, and the page falls
+// back to per-pixel RGB-distance keying instead of blanking the subject.
+// A mask covering almost nothing is likewise not usable: global distance
+// keying handles disconnected background pockets better.
+function computeConnectedKeyMask(data, width, height, spec) {
+  const mw = Math.floor(Number(width) || 0);
+  const mh = Math.floor(Number(height) || 0);
+  const rgb = spec && Array.isArray(spec.keyColorRgb) ? spec.keyColorRgb : null;
+  if (!data || mw < 2 || mh < 2 || !rgb || data.length < mw * mh * 4) {
+    return { mask: null, coverage: 0, usable: false, reason: 'invalid' };
+  }
+  let alphaZero = 0;
+  for (let i = 3; i < mw * mh * 4; i += 4) if (data[i] < 16) alphaZero += 1;
+  if (alphaZero > mw * mh * 0.5) {
+    // Readback lost its RGB to alpha premultiplication (capture frames
+    // can carry alpha 0): every pixel reads key-black, flood would eat
+    // the whole frame. Refuse the mask; distance keying on the GPU
+    // texture (unpremultiplied) still sees the real subject.
+    return { mask: null, coverage: 0, usable: false, reason: 'alpha' };
+  }
+  const sim = (Number(spec.similarity) || 0) * 0.01;
+  const smooth = (Number(spec.smoothness) || 0) * 0.01;
+  const thr = ((sim + smooth * 0.5) / 1.4) * 255;
+  const thr2 = thr * thr;
+  const isKey = (i) => {
+    const dr = data[i] - rgb[0], dg = data[i + 1] - rgb[1], db = data[i + 2] - rgb[2];
+    return dr * dr + dg * dg + db * db <= thr2;
+  };
+  const mask = new Uint8Array(mw * mh);
+  const queue = new Int32Array(mw * mh);
+  let qh = 0, qt = 0;
+  const seed = (x, y) => {
+    const idx = y * mw + x;
+    if (!mask[idx] && isKey(idx * 4)) { mask[idx] = 1; queue[qt++] = idx; }
+  };
+  for (let x = 0; x < mw; x++) { seed(x, 0); seed(x, mh - 1); }
+  for (let y = 0; y < mh; y++) { seed(0, y); seed(mw - 1, y); }
+  while (qh < qt) {
+    const idx = queue[qh++]; const x = idx % mw, y = (idx / mw) | 0;
+    if (x > 0) seed(x - 1, y); if (x < mw - 1) seed(x + 1, y);
+    if (y > 0) seed(x, y - 1); if (y < mh - 1) seed(x, y + 1);
+  }
+  const coverage = qt / (mw * mh);
+  const usable = coverage >= 0.003 && coverage <= 0.92;
+  return { mask, coverage, usable, reason: usable ? 'ok' : (coverage > 0.92 ? 'leak' : 'empty') };
+}
+
 // Match an Electron desktopCapturer source for a native capture layer.
 // Window/game: exact HWND embedded in source id (window:0xHWND:0), then
 // exact title among WINDOW sources only. Never fall back to a screen:
@@ -1160,16 +1220,19 @@ function matchDesktopCaptureSource(sources, want = {}) {
     });
     if (byHwnd) return byHwnd;
   }
-  const title = String(want.title || want.titleName || '').trim().toLowerCase();
+  const title = windowTitleKey(String(want.title || want.titleName || ''));
   if (title) {
-    const byTitle = windows.filter((s) => String(s?.name || '').trim().toLowerCase() === title);
+    const byTitle = windows.filter((s) => windowTitleKey(String(s?.name || '')) === title);
     if (byTitle.length === 1) return byTitle[0];
     if (byTitle.length > 1) return null;
-    // Window titles drift (app name suffixes, call state). Accept a
-    // unique containment match either way; ambiguous stays null so we
-    // never capture the wrong window.
+    // A saved HWND that no longer exists means the target window closed
+    // or was recreated: a containment title match then risks capturing a
+    // different window of the same app (white UI/icons instead of the
+    // avatar). Only exact title may re-bind in that case; fuzzy drift
+    // matching is reserved for targets saved without an HWND.
+    if (hwnd > 0) return null;
     const fuzzy = windows.filter((s) => {
-      const name = String(s?.name || '').trim().toLowerCase();
+      const name = windowTitleKey(String(s?.name || ''));
       return name && (name.includes(title) || title.includes(name));
     });
     if (fuzzy.length === 1) return fuzzy[0];
@@ -1181,7 +1244,7 @@ function buildCaptureKeyHtml(spec, sourceId = '', w = 3840, h = 2160, fps = 30) 
     '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent}canvas{width:100%;height:100%;display:block}</style>',
     '</head><body><video id="s" autoplay muted playsinline style="display:none"></video><canvas id="k"></canvas><script>',
     'window.__ttlKeySource=document.getElementById("s");window.__ttlKeyCanvas=document.getElementById("k");',
-    `window.__ttlKeySpec=${JSON.stringify(spec || {})};window.__ttlKeyIsVideo=true;`,
+    `window.__ttlKeySpec=${JSON.stringify({ ...(spec || {}), opaqueSource: true })};window.__ttlKeyIsVideo=true;`,
     'window.__ttlStartCapture=async(sourceId,w,h,fps)=>{try{const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{mandatory:{chromeMediaSource:"desktop",chromeMediaSourceId:sourceId,maxWidth:w||3840,maxHeight:h||2160,maxFrameRate:fps||30}}});window.__ttlKeySource.srcObject=stream;await window.__ttlKeySource.play().catch(()=>{});const t=Date.now()+6000;while(Date.now()<t){if(window.__ttlKeySource.videoWidth>=16)return{ok:true,width:window.__ttlKeySource.videoWidth,height:window.__ttlKeySource.videoHeight};await new Promise(r=>setTimeout(r,40));}return{ok:false,error:"capture timeout"};}catch(e){return{ok:false,error:String(e&&e.message||e)};}};',
     colorKeyPageScript(), sourceId ? `window.__ttlStartCapture(${JSON.stringify(sourceId)},${Math.round(w)||3840},${Math.round(h)||2160},${Math.round(fps)||30});` : '', '</script></body></html>'].join('\n');
 }
@@ -1278,6 +1341,9 @@ const COLOR_KEY_FRAGMENT_SHADER = [
   'uniform float uOpacity;',
   'uniform float uContrast;',
   'uniform float uBrightness;',
+  'uniform float uSpill;',
+  'uniform float uOpaqueSource;',
+  'uniform float uGamma;',
   'void main() {',
   '  vec4 c = texture2D(uTex, vUv);',
   '  float distance = length(c.rgb - uKeyColor) * 1.4;',
@@ -1285,8 +1351,19 @@ const COLOR_KEY_FRAGMENT_SHADER = [
   '  float coverage = edge <= 0.0 ? 0.0',
   '    : (uSmoothness > 0.0 ? min(1.0, edge / uSmoothness) : 1.0);',
   '  if (uUseMask > 0.5) coverage = 1.0 - texture2D(uMask, vUv).r;',
-  '  float alpha = c.a * coverage * uOpacity;',
+  // Capture/camera/video frames are opaque even when the texture alpha
+  // channel reads 0 (desktop capture); only still images keep source alpha.
+  '  float srcAlpha = uOpaqueSource > 0.5 ? 1.0 : c.a;',
+  '  float alpha = srcAlpha * coverage * uOpacity;',
   '  vec3 rgb = (c.rgb - 0.5) * (1.0 + uContrast) + 0.5 + uBrightness;',
+  // Spill reduction: desaturate pixels still close to the key color so
+  // key tint on hair/shoulders cleans up. It never removes background;
+  // similarity does that, smoothness only softens the cut edge.
+  '  float spillAmt = uSpill * (1.0 - smoothstep(0.0, 0.35, edge));',
+  '  float lum = dot(rgb, vec3(0.299, 0.587, 0.114));',
+  '  rgb = mix(rgb, vec3(lum), clamp(spillAmt, 0.0, 1.0) * 0.7);',
+  // Gamma (OBS chroma key has it too): same exponent as local preview.
+  '  rgb = pow(clamp(rgb, 0.0, 1.0), vec3(1.0 + uGamma));',
   '  gl_FragColor = vec4(clamp(rgb, 0.0, 1.0) * alpha, alpha);',
   '}',
 ].join('\n');
@@ -1336,17 +1413,20 @@ function colorKeyPageScript() {
     '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);',
     '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);',
     '  const uni = {};',
-    '  for (const name of ["uTex","uMask","uUseMask","uKeyColor","uSimilarity","uSmoothness","uOpacity","uContrast","uBrightness"]) {',
+    '  for (const name of ["uTex","uMask","uUseMask","uKeyColor","uSimilarity","uSmoothness","uOpacity","uContrast","uBrightness","uSpill","uOpaqueSource","uGamma"]) {',
     '    uni[name] = gl.getUniformLocation(prog, name);',
     '  }',
     '  gl.uniform1i(uni.uTex, 0);',
     '  gl.uniform1i(uni.uMask, 1);',
     '  gl.uniform1f(uni.uUseMask, 0);',
-    // Smart connected-background keying for achromatic keys (black /
-    // white / gray avatar backgrounds): only key-colored pixels
-    // connected to the frame border are removed, so same-colored
-    // interior (black hair) survives. Low-res CPU flood fill throttled
-    // to ~15 Hz, mask upscaled with linear filtering for a soft edge.
+    // Connected-background keying for ANY key color: only key-colored
+    // pixels connected to the frame border are removed, so same-colored
+    // interior survives. Low-res CPU flood fill throttled to ~15 Hz,
+    // mask upscaled with linear filtering for a soft edge. The pure
+    // computeConnectedKeyMask (unit-tested in Node) guards against a
+    // leaked/all-key mask blanking the subject: unusable masks fall
+    // back to per-pixel RGB-distance keying in the shader.
+    '  const computeConnectedKeyMask = ' + computeConnectedKeyMask.toString() + ';',
     '  const maskTex = gl.createTexture();',
     '  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, maskTex);',
     '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);',
@@ -1355,30 +1435,25 @@ function colorKeyPageScript() {
     '  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);',
     '  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0,0,0,255]));',
     '  gl.activeTexture(gl.TEXTURE0);',
+    '  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);',
+    '  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);',
     '  const maskCanvas = document.createElement("canvas");',
     '  const maskCtx = maskCanvas.getContext("2d", { willReadFrequently: true });',
     '  let maskAt = 0;',
-    '  const smartKey = () => { const rgb = (spec && spec.keyColorRgb) || [0,0,0]; return Math.max(rgb[0],rgb[1],rgb[2]) - Math.min(rgb[0],rgb[1],rgb[2]) <= 24; };',
     '  const updateMask = (w, h) => {',
-    '    if (!smartKey() || !maskCtx) { gl.uniform1f(uni.uUseMask, 0); return; }',
+    '    if (!spec || !spec.keyColorRgb || !maskCtx) { gl.uniform1f(uni.uUseMask, 0); return; }',
     '    const now = performance.now(); if (now - maskAt < 66) return; maskAt = now;',
     '    const scale = Math.min(1, 192 / Math.max(w, h));',
     '    const mw = Math.max(2, Math.round(w * scale)), mh = Math.max(2, Math.round(h * scale));',
     '    if (maskCanvas.width !== mw || maskCanvas.height !== mh) { maskCanvas.width = mw; maskCanvas.height = mh; }',
-    '    try { maskCtx.drawImage(src, 0, 0, mw, mh); } catch (e) { gl.uniform1f(uni.uUseMask, 0); return; }',
+    // copy (not source-over): the previous mask frame must not bleed
+    // into this readback when the source alpha is below opaque.
+    '    try { maskCtx.globalCompositeOperation = "copy"; maskCtx.drawImage(src, 0, 0, mw, mh); maskCtx.globalCompositeOperation = "source-over"; } catch (e) { gl.uniform1f(uni.uUseMask, 0); return; }',
     '    let data; try { data = maskCtx.getImageData(0, 0, mw, mh).data; } catch (e) { gl.uniform1f(uni.uUseMask, 0); return; }',
-    '    const rgb = spec.keyColorRgb, sim = (Number(spec.similarity) || 0) * 0.01, smooth = (Number(spec.smoothness) || 0) * 0.01;',
-    '    const thr = ((sim + smooth * 0.5) / 1.4 * 255); const thr2 = thr * thr;',
-    '    const isKey = (i) => { const dr = data[i]-rgb[0], dg = data[i+1]-rgb[1], db = data[i+2]-rgb[2]; return dr*dr+dg*dg+db*db <= thr2; };',
-    '    const mask = new Uint8Array(mw * mh); const queue = new Int32Array(mw * mh); let qh = 0, qt = 0;',
-    '    const seed = (x, y) => { const idx = y * mw + x; if (!mask[idx] && isKey(idx * 4)) { mask[idx] = 1; queue[qt++] = idx; } };',
-    '    for (let x = 0; x < mw; x++) { seed(x, 0); seed(x, mh - 1); }',
-    '    for (let y = 0; y < mh; y++) { seed(0, y); seed(mw - 1, y); }',
-    '    while (qh < qt) { const idx = queue[qh++]; const x = idx % mw, y = (idx / mw) | 0;',
-    '      if (x > 0) seed(x - 1, y); if (x < mw - 1) seed(x + 1, y);',
-    '      if (y > 0) seed(x, y - 1); if (y < mh - 1) seed(x, y + 1); }',
+    '    const result = computeConnectedKeyMask(data, mw, mh, spec);',
+    '    if (!result.usable) { gl.uniform1f(uni.uUseMask, 0); return; }',
     '    const out = new Uint8ClampedArray(mw * mh * 4);',
-    '    for (let i = 0; i < mw * mh; i++) { const v = mask[i] ? 255 : 0; out[i*4] = v; out[i*4+3] = 255; }',
+    '    for (let i = 0; i < mw * mh; i++) { const v = result.mask[i] ? 255 : 0; out[i*4] = v; out[i*4+3] = 255; }',
     '    maskCtx.putImageData(new ImageData(out, mw, mh), 0, 0);',
     '    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, maskTex);',
     '    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, maskCanvas);',
@@ -1394,6 +1469,9 @@ function colorKeyPageScript() {
     '    gl.uniform1f(uni.uOpacity, (spec.opacity === undefined ? 100 : Number(spec.opacity)) * 0.01);',
     '    gl.uniform1f(uni.uContrast, (Number(spec.contrast) || 0) * 0.01);',
     '    gl.uniform1f(uni.uBrightness, (Number(spec.brightness) || 0) * 0.01);',
+    '    gl.uniform1f(uni.uSpill, (Number(spec.spill) || 0) * 0.01);',
+    '    gl.uniform1f(uni.uOpaqueSource, spec.opaqueSource ? 1 : 0);',
+    '    gl.uniform1f(uni.uGamma, (Number(spec.gamma) || 0) * 0.01);',
     '  };',
     '  applySpec();',
     '  let texW = 0, texH = 0;',
@@ -1417,7 +1495,7 @@ function colorKeyPageScript() {
     '    return true;',
     '  };',
     '  window.__ttlSetColorKey = (next) => {',
-    '    if (next && typeof next === "object") { spec = next; applySpec(); draw(); }',
+    '    if (next && typeof next === "object") { spec = { ...next, opaqueSource: next.opaqueSource === undefined ? Boolean(spec && spec.opaqueSource) : next.opaqueSource }; applySpec(); draw(); }',
     '  };',
     '  window.__ttlKeyDraw = draw;',
     '  if (window.__ttlKeyIsVideo) {',
@@ -1437,7 +1515,7 @@ function colorKeyPageScript() {
 // capture path carries no audio, and an unmuted page would play on the
 // host speakers instead of the stream.
 function buildColorKeyMediaHtml(spec, { mediaUrl, isVideo, loop, animated } = {}) {
-  const safeSpec = spec && typeof spec === 'object' ? spec : {};
+  const safeSpec = spec && typeof spec === 'object' ? { ...spec, opaqueSource: Boolean(isVideo) } : {};
   const sourceTag = isVideo
     ? `<video id="s" src="${mediaUrl}" autoplay muted playsinline${loop ? ' loop' : ''} style="display:none"></video>`
     : `<img id="s" src="${mediaUrl}" style="display:none">`;
@@ -1507,8 +1585,8 @@ function buildVisualFilterPayload(spec) {
         enable,
         chromaKeyFilter: {
           color,
-          similarity: clampFinite(spec.similarity, 0, 100, 35),
-          smoothness: clampFinite(spec.smoothness, 0, 100, 8),
+          similarity: clampFinite(spec.similarity, 0, 100, 14),
+          smoothness: clampFinite(spec.smoothness, 0, 100, 5),
           spill: clampFinite(spec.spill, 0, 100, 10),
           opacity: clampFinite(spec.opacity, 0, 100, 100),
           gamma: clampFinite(spec.gamma, -100, 100, 0),
@@ -2211,7 +2289,7 @@ function buildCameraCaptureHtml(blurAmount = 0, colorKeySpec = null) {
       ? [
           'window.__ttlKeySource = document.getElementById("v");',
           'window.__ttlKeyCanvas = document.getElementById("k");',
-          `window.__ttlKeySpec = ${JSON.stringify(keySpec)};`,
+          `window.__ttlKeySpec = ${JSON.stringify({ ...keySpec, opaqueSource: true })};`,
           'window.__ttlKeyIsVideo = true;',
           colorKeyPageScript(),
         ]
@@ -2541,6 +2619,7 @@ module.exports = {
   layerChromaKeySpec,
   matchDesktopCaptureSource,
   buildCaptureKeyHtml,
+  computeConnectedKeyMask,
   colorKeyCoverage,
   applyColorKeyToBgra,
   buildColorKeyMediaHtml,
