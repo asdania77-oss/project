@@ -163,6 +163,34 @@ impl StudioLiteApp {
             AddSourceChoice::PackOverlay(show) => {
                 self.add_pack_overlay_solo(show);
             }
+            AddSourceChoice::PluginProperties(inner) => {
+                // Pasang layer-nya klo belum ada (jalur tambah plugin
+                // sudah anti-dobel: yang sudah ada cukup dipilih),
+                // lalu buka Pengaturan layer terpilih.
+                match inner.as_ref() {
+                    AddSourceChoice::PluginOverlay(plugin) => {
+                        if let Some(id) = self
+                            .active_scene()
+                            .layers
+                            .iter()
+                            .find(|l| {
+                                crate::app::overlay_plugins::plugin_id_of_layer(l)
+                                    .as_deref()
+                                    == Some(plugin.id.as_str())
+                            })
+                            .map(|l| l.id.clone())
+                        {
+                            self.selected_layer_id = Some(id);
+                        } else {
+                            self.add_overlay_plugin_layer(plugin);
+                        }
+                    }
+                    other => self.choose_source(other.clone()),
+                }
+                if let Some(id) = self.selected_layer_id.clone() {
+                    self.apply_layer_action(&id, LayerAction::Properties);
+                }
+            }
             AddSourceChoice::Audio(kind) => {
                 self.add_audio_kind = kind;
                 self.add_audio_kind_locked = true;
@@ -245,12 +273,14 @@ impl StudioLiteApp {
         if let Some(id) = &self.selected_layer_id
             && let Some(i) = layers.iter().position(|l| &l.id == id)
         {
+            let plugin_items = self.plugin_menu_items_for_layer(&layers[i]);
             if let Some(action) = layer_menu_items(
                 ui,
                 layers,
                 i,
                 !self.visual_filter_clipboard.is_empty(),
                 &self.profile.hotkeys,
+                &plugin_items,
             ) {
                 let id = id.clone();
                 self.apply_layer_action(&id, action);
@@ -313,6 +343,18 @@ impl StudioLiteApp {
             } else {
                 "editor_preview=normal"
             });
+        }
+        if checked(
+            ui,
+            if self.profile.mode_adem {
+                "❄ Mode Adem: NYALA (preview hemat, output live tetap)"
+            } else {
+                "❄ Mode Adem: MATI"
+            },
+            self.profile.mode_adem,
+        ) {
+            self.profile.mode_adem = !self.profile.mode_adem;
+            self.save_profile();
         }
         if checked(ui, "Eco Mode", self.profile.eco_mode) {
             self.execute_hotkey_action(HotkeyAction::ToggleEcoMode);

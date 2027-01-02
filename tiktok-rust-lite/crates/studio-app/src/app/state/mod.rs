@@ -80,7 +80,7 @@ pub(in crate::app) const TRANSFORM_BAR_ACTIONS: [LayerAction; 7] = [
     LayerAction::Reset,
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::app) enum LayerAction {
     Properties,
     Filters,
@@ -105,10 +105,12 @@ pub(in crate::app) enum LayerAction {
     MoveUp,
     MoveDown,
     Remove,
+    /// Item menu klik kanan deklarasi plugin (aksi host / set:k=v).
+    PluginMenu(String),
 }
 
 impl LayerAction {
-    pub(in crate::app) fn enabled_for(self, layer: &ObsLayer) -> bool {
+    pub(in crate::app) fn enabled_for(&self, layer: &ObsLayer) -> bool {
         match self {
             Self::Fit | Self::Center => !layer.locked,
             Self::Fill | Self::Stretch | Self::Reset => !layer.locked && !layer.ratio_locked,
@@ -1227,6 +1229,14 @@ pub struct StudioLiteApp {
     pub(in crate::app) add_source_browser_muted: bool,
     pub(in crate::app) add_source_browser_css: String,
     pub(in crate::app) decoder_draft: Option<Box<ObsLayer>>,
+    /// Draft Properties overlay (tema/animasi/teks ticker/branding)
+    /// antar-frame; lihat OverlayPropsDraft.
+    pub(in crate::app) overlay_props_draft: Option<crate::app::overlay_plugins::OverlayPropsDraft>,
+    /// Popup Properties milik satu plugin DWDA (panel/soundboard/
+    /// katalog) + draft nilainya antar-frame; lihat
+    /// PluginPropertiesPopup. None = popup tertutup.
+    pub(in crate::app) plugin_properties_popup:
+        Option<crate::app::overlay_plugins::PluginPropertiesPopup>,
     pub(in crate::app) add_source_alert_follow: bool,
     pub(in crate::app) add_source_alert_gift: bool,
     pub(in crate::app) add_source_alert_share: bool,
@@ -1647,6 +1657,8 @@ impl StudioLiteApp {
             add_source_browser_muted: false,
             add_source_browser_css: String::new(),
             decoder_draft: None,
+            overlay_props_draft: None,
+            plugin_properties_popup: None,
             add_source_alert_follow: true,
             add_source_alert_gift: true,
             add_source_alert_share: true,

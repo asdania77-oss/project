@@ -934,6 +934,14 @@ impl StudioLiteApp {
                         Pos2::new(row_rect.max.x - 50.0, row_rect.center().y - 11.5),
                         Vec2::splat(23.0),
                     );
+                    // Tombol ⚙ kecil khusus layer plugin (jalur utama
+                    // tetap klik kanan layer -> menu Pengaturan/Hapus).
+                    let is_plugin_layer =
+                        crate::app::overlay_plugins::is_overlay_plugin_layer(layer);
+                    let gear_rect = Rect::from_min_size(
+                        Pos2::new(row_rect.max.x - 75.0, row_rect.center().y - 11.5),
+                        Vec2::splat(23.0),
+                    );
 
                     let browser_is_loading = layer.kind == LayerKind::Browser
                         && self
@@ -960,10 +968,15 @@ impl StudioLiteApp {
                     } else {
                         mobile_cast_status_tag
                     };
-                    let name_max_x = if row_status_tag.is_some() {
-                        (eye_rect.min.x - 64.0).max(x + 12.0)
+                    let name_right = if is_plugin_layer {
+                        gear_rect.min.x
                     } else {
-                        (eye_rect.min.x - 4.0).max(x + 12.0)
+                        eye_rect.min.x
+                    };
+                    let name_max_x = if row_status_tag.is_some() {
+                        (name_right - 64.0).max(x + 12.0)
+                    } else {
+                        (name_right - 4.0).max(x + 12.0)
                     };
                     let name_clip = Rect::from_min_max(
                         Pos2::new(x, row_rect.min.y),
@@ -999,7 +1012,7 @@ impl StudioLiteApp {
                             FontId::proportional(10.0),
                             load_col,
                         );
-                        let lx = (eye_rect.min.x - load_galley.size().x - 6.0)
+                        let lx = (name_right - load_galley.size().x - 6.0)
                             .max(name_clip.max.x + 2.0);
                         ui.painter().galley(
                             Pos2::new(lx, row_rect.center().y - load_galley.size().y * 0.5),
@@ -1008,6 +1021,29 @@ impl StudioLiteApp {
                         );
                     }
 
+                    let gear_clicked = if is_plugin_layer {
+                        let gear_resp = ui
+                            .interact(gear_rect, row_resp.id.with("plugin_gear"), Sense::click())
+                            .on_hover_text(
+                                "⚙ Pengaturan (Properties) — atau klik kanan layer ini buat menu plugin",
+                            );
+                        if gear_resp.hovered() {
+                            ui.painter()
+                                .rect_filled(gear_rect, CornerRadius::same(4), BG_SURFACE);
+                        }
+                        paint_icon(
+                            ui.painter(),
+                            gear_rect.shrink(2.2),
+                            ObsIcon::Gear,
+                            if is_sel { Color32::WHITE } else { ICON_IDLE },
+                        );
+                        gear_resp.clicked()
+                    } else {
+                        false
+                    };
+                    if gear_clicked {
+                        pending_action = Some((layer.id.clone(), LayerAction::Properties));
+                    }
                     let eye_resp = ui
                         .interact(eye_rect, row_resp.id.with("eye"), Sense::click())
                         .on_hover_text(if layer.visible { "Hide" } else { "Show" });
@@ -1064,7 +1100,7 @@ impl StudioLiteApp {
                         pending_action = Some((layer.id.clone(), LayerAction::ToggleLock));
                     }
 
-                    if !eye_resp.clicked() && !lock_resp.clicked() {
+                    if !gear_clicked && !eye_resp.clicked() && !lock_resp.clicked() {
                         if row_resp.double_clicked() {
                             pending_action = Some((layer.id.clone(), LayerAction::Properties));
                         } else if row_resp.clicked() || row_resp.secondary_clicked() {
@@ -1075,9 +1111,15 @@ impl StudioLiteApp {
                         }
                     }
                     row_resp.context_menu(|ui| {
-                        if let Some(action) =
-                            layer_menu_items(ui, layers, pos, has_vflt_clip, &self.profile.hotkeys)
-                        {
+                        let plugin_items = self.plugin_menu_items_for_layer(layer);
+                        if let Some(action) = layer_menu_items(
+                            ui,
+                            layers,
+                            pos,
+                            has_vflt_clip,
+                            &self.profile.hotkeys,
+                            &plugin_items,
+                        ) {
                             pending_action = Some((layer.id.clone(), action));
                         }
                     });

@@ -380,16 +380,21 @@ impl StudioLiteApp {
             "branding" => ("Branding Roda Teks", 520, 440),
             _ => return,
         };
-        if let Some(id) = self
+        // Layer asli pack yang sama: cukup dipilih. Layer petunjuk teks
+        // lama (dibuat sebelum pack terpasang, nama sama tapi bukan
+        // browser overlay) JANGAN menghalangi: buang lalu buat layer
+        // asli di bawah, klo tidak Properties-nya tidak pernah punya
+        // editor teks/tema dan user terjebak di layer petunjuk.
+        let existing = self
             .active_scene()
             .layers
             .iter()
             .find(|l| {
                 l.name == name || l.payload.get("dwdaShow").and_then(|v| v.as_str()) == Some(show)
             })
-            .map(|l| l.id.clone())
-        {
-            self.selected_layer_id = Some(id);
+            .map(|l| (l.id.clone(), is_overlay_plugin_layer(l)));
+        if let Some((id, true)) = &existing {
+            self.selected_layer_id = Some(id.clone());
             return;
         }
         let pack = self
@@ -399,6 +404,10 @@ impl StudioLiteApp {
             .find(|ext| ext.id == "dwda-overlay-pack" && ext.present && !ext.entry.is_empty())
             .cloned();
         let Some(pack) = pack else {
+            if let Some((id, false)) = &existing {
+                self.selected_layer_id = Some(id.clone());
+                return;
+            }
             self.add_gift_overlay_source(
                 name,
                 format!("{name}\nPasang DWDA Overlay Pack dulu di Extension Hub, lalu tambahkan lagi dari Sources > PLUGIN DWDA."),
@@ -444,6 +453,11 @@ impl StudioLiteApp {
                 layer.width = cw;
             }
             _ => {}
+        }
+        if let Some((hint_id, false)) = &existing {
+            self.active_scene_mut()
+                .layers
+                .retain(|l| &l.id != hint_id);
         }
         if let Some(obj) = layer.payload.as_object_mut() {
             obj.insert("dwdaPlugin".into(), json!(pack.id));
@@ -918,6 +932,13 @@ impl StudioLiteApp {
                         });
                     } else if installed.is_some() {
                         ui.horizontal(|ui| {
+                            if ui
+                                .button("⚙ Properties")
+                                .on_hover_text("Pengaturan plugin ini")
+                                .clicked()
+                            {
+                                self.open_plugin_properties_catalog(plugin);
+                            }
                             if ui.button("Hapus").clicked() {
                                 if !idle {
                                     self.hub.user_message = "Lagi live/recording/engine sibuk — hapus plugin sesudah live selesai.".to_string();
@@ -957,15 +978,29 @@ impl StudioLiteApp {
                                 }
                             }
                         });
-                    } else if ui
-                        .add(egui::Button::new("Download / Pasang").fill(OBS_BLUE_SELECTED))
-                        .clicked()
-                    {
-                        if !idle {
-                            self.hub.user_message = "Lagi live/recording/engine sibuk — pasang plugin sesudah live selesai.".to_string();
-                        } else {
-                            self.start_catalog_install(plugin.clone());
-                        }
+                    } else {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new("Download / Pasang")
+                                        .fill(OBS_BLUE_SELECTED),
+                                )
+                                .clicked()
+                            {
+                                if !idle {
+                                    self.hub.user_message = "Lagi live/recording/engine sibuk — pasang plugin sesudah live selesai.".to_string();
+                                } else {
+                                    self.start_catalog_install(plugin.clone());
+                                }
+                            }
+                            if ui
+                                .button("⚙ Properties")
+                                .on_hover_text("Lihat pengaturan plugin ini")
+                                .clicked()
+                            {
+                                self.open_plugin_properties_catalog(plugin);
+                            }
+                        });
                     }
                 }
 
@@ -996,6 +1031,7 @@ impl StudioLiteApp {
                     );
                     ui.add_space(4.0);
                     let mut theme_click: Option<(&'static str, &'static str, &'static str)> = None;
+                    let mut props_click: Option<&'static str> = None;
                     ui.horizontal_wrapped(|ui| {
                         for (show, label) in [
                             ("branding", "Branding Roda Teks"),
@@ -1053,9 +1089,29 @@ impl StudioLiteApp {
                                             OVERLAY_THEMES[(idx + 1) % OVERLAY_THEMES.len()];
                                         theme_click = Some((show, next_id, next_label));
                                     }
+                                    if ui
+                                        .button("⚙ Pengaturan")
+                                        .on_hover_text(
+                                            "Buka Pengaturan overlay ini (dipasang ke scene klo belum ada)",
+                                        )
+                                        .clicked()
+                                    {
+                                        props_click = Some(show);
+                                    }
                                 });
                         }
                     });
+                    if let Some(show) = props_click {
+                        match show {
+                            "goal" => self.add_gift_goal_overlay(),
+                            "top3" => self.add_top_gifters_overlay(),
+                            "activity" => self.add_activity_overlay(),
+                            other => self.add_pack_overlay_solo(other),
+                        }
+                        if let Some(id) = self.selected_layer_id.clone() {
+                            self.apply_layer_action(&id, LayerAction::Properties);
+                        }
+                    }
                     if let Some((show, theme_id, theme_label)) = theme_click {
                         let changed = self.apply_overlay_theme_to_show(show, theme_id);
                         self.hub.user_message = if changed > 0 {
@@ -1649,6 +1705,47 @@ mod tests {
 
 
     #[test]
+    fn props_draft_keeps_typed_and_deleted_ticker_text() {
+        // Regresi bug "kotak edit teks berjalan mati total": draft
+        // harus mempertahankan ketikan/hapusan antar-frame, bukan
+        // dibuat ulang dari layer tiap frame.
+        let mut layer = ObsLayer::default();
+        layer.id = "ticker-1".into();
+        layer.payload = json!({
+            "dwdaPlugin": "dwda-overlay-pack",
+            "dwdaShow": "ticker",
+            "dwdaTickerText": "Teks lama",
+            "dwdaTickerSpeed": 1.0,
+        });
+        let mut draft = OverlayPropsDraft::from_layer(&layer);
+        assert_eq!(draft.ticker.text, "Teks lama");
+        // Simulasi backspace + ketik ulang di kotak edit.
+        draft.ticker.text = "Teks baru".into();
+        let current = OverlayPropsDraft::from_layer(&layer);
+        assert_ne!(draft.ticker, current.ticker);
+        // Hapus semua teks juga terdeteksi berubah (Done -> bawaan).
+        draft.ticker.text = String::new();
+        assert_ne!(draft.ticker, current.ticker);
+        assert!(ticker_url("http://x/?show=ticker", &draft.ticker)
+            .contains("ticker=Selamat%20datang"));
+    }
+
+    #[test]
+    fn plugin_id_of_layer_from_payload_and_url() {
+        let mut layer = ObsLayer::default();
+        layer.payload = json!({"dwdaPlugin": "dwda-overlay-pack"});
+        assert_eq!(plugin_id_of_layer(&layer).as_deref(), Some("dwda-overlay-pack"));
+        // Layer lama tanpa marker: id dari URL overlay lokal.
+        layer.payload = json!({});
+        layer.source_key =
+            "http://127.0.0.1:8767/overlay/dwda-overlay-pack/index.html?show=ticker".into();
+        assert_eq!(plugin_id_of_layer(&layer).as_deref(), Some("dwda-overlay-pack"));
+        // Frame bukan plugin.
+        layer.source_key = "http://127.0.0.1:8767/overlay/_frame/neon".into();
+        assert_eq!(plugin_id_of_layer(&layer), None);
+    }
+
+    #[test]
     fn ticker_url_replaces_text_and_speed_preserving_params() {
         let settings = TickerSettings { text: "Halo dunia & teman!".into(), speed: 1.5 };
         let url = ticker_url(
@@ -1732,6 +1829,37 @@ pub(super) struct TickerSettings {
 impl Default for TickerSettings {
     fn default() -> Self {
         Self { text: TICKER_DEFAULT_TEXT.into(), speed: 1.0 }
+    }
+}
+
+/// Draft pengaturan overlay di popup Properties, disimpan di state
+/// aplikasi antar-frame. WAJIB persisten: egui immediate-mode, klo
+/// nilai ini dibuat ulang dari layer tiap frame, ketikan/backspace di
+/// kotak teks Tulisan Berjalan (dan pilihan dropdown tema/animasi)
+/// langsung balik ke nilai lama di frame berikutnya — persis bug
+/// "teksnya tidak bisa dihapus" yang dilaporkan pemilik 2027-01-02.
+/// Draft dibuang saat Done/Cancel/popup ditutup; berubah atau tidak
+/// dihitung dengan membandingkan draft vs nilai layer saat Done.
+#[derive(Clone, PartialEq)]
+pub(super) struct OverlayPropsDraft {
+    pub layer_id: String,
+    pub anim: OverlayAnimSettings,
+    pub ticker: TickerSettings,
+    pub branding_texts: Vec<String>,
+    /// Nilai field schema Properties deklarasi plugin; None = belum
+    /// diisi dari profile (diisi popup saat pertama dibuka).
+    pub plugin_values: Option<std::collections::HashMap<String, Value>>,
+}
+
+impl OverlayPropsDraft {
+    pub(super) fn from_layer(layer: &ObsLayer) -> Self {
+        Self {
+            layer_id: layer.id.clone(),
+            anim: OverlayAnimSettings::from_layer(layer),
+            ticker: ticker_settings_from_layer(layer),
+            branding_texts: branding_texts_from_layer(layer),
+            plugin_values: None,
+        }
     }
 }
 
@@ -2137,6 +2265,7 @@ impl StudioLiteApp {
             return;
         }
         let mut add_choice: Option<OverlayPluginChoice> = None;
+        let mut props_ext: Option<studio_core::extensions::InstalledExtension> = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
             for ext in &exts {
                 ui.horizontal(|ui| {
@@ -2180,6 +2309,13 @@ impl StudioLiteApp {
                         );
                         open_plugin_panel_url(&url);
                     }
+                    if ui
+                        .button("⚙ Properties")
+                        .on_hover_text("Pengaturan plugin ini")
+                        .clicked()
+                    {
+                        props_ext = Some(ext.clone());
+                    }
                     if ext.has_capability("sound") {
                         ui.small("Efek suara: tab Soundboard");
                     }
@@ -2194,6 +2330,458 @@ impl StudioLiteApp {
         });
         if let Some(choice) = add_choice {
             self.add_overlay_plugin_layer(&choice);
+        }
+        if let Some(ext) = props_ext {
+            self.open_plugin_properties_installed(&ext);
+        }
+    }
+}
+
+/// Popup Properties milik satu plugin DWDA (dari klik kanan layer,
+/// Extension Hub, atau tab Plugins). Draft nilai disimpan di state
+/// antar-frame — sama alasannya dengan OverlayPropsDraft: klo dibuat
+/// ulang tiap frame, ketikan langsung balik dan kotak terasa mati.
+#[derive(Clone)]
+pub(super) struct PluginPropertiesPopup {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub kind: String,
+    pub description: String,
+    pub capabilities: Vec<String>,
+    pub properties: Vec<studio_core::extensions::PluginProperty>,
+    pub installed: bool,
+    pub values: std::collections::HashMap<String, Value>,
+}
+
+/// Plugin id pemilik sebuah layer: marker payload dulu, lalu URL
+/// overlay/plugin lokal (layer lama hasil tambah manual).
+pub(super) fn plugin_id_of_layer(layer: &ObsLayer) -> Option<String> {
+    if let Some(id) = layer.payload.get("dwdaPlugin").and_then(|v| v.as_str()) {
+        if !id.is_empty() {
+            return Some(id.to_string());
+        }
+    }
+    for marker in ["127.0.0.1:8767/overlay/", "127.0.0.1:8767/plugin/"] {
+        if let Some(rest) = layer.source_key.split(marker).nth(1) {
+            let id = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            if !id.is_empty() && id != "_frame" {
+                return Some(id.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Render field-field schema Properties plugin secara generik.
+/// Mengedit `values` (draft persisten pemanggil); true klo berubah.
+pub(super) fn ui_plugin_property_fields(
+    ui: &mut egui::Ui,
+    properties: &[studio_core::extensions::PluginProperty],
+    values: &mut std::collections::HashMap<String, Value>,
+) -> bool {
+    let mut changed = false;
+    for field in properties {
+        let entry = values
+            .entry(field.key.clone())
+            .or_insert_with(|| field.default.clone());
+        ui.label(RichText::new(&field.label).strong().size(12.0));
+        match field.kind.as_str() {
+            "boolean" => {
+                let mut on = entry.as_bool().unwrap_or(false);
+                if ui.checkbox(&mut on, "Aktif").changed() {
+                    *entry = json!(on);
+                    changed = true;
+                }
+            }
+            "number" => {
+                let mut num = entry.as_f64().unwrap_or(0.0);
+                let mut drag = egui::DragValue::new(&mut num).speed(1.0);
+                if let (Some(min), Some(max)) = (field.min, field.max) {
+                    drag = drag.range(min..=max);
+                }
+                if ui.add(drag).changed() {
+                    *entry = json!(num);
+                    changed = true;
+                }
+            }
+            "select" => {
+                let mut current = entry
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                if current.is_empty() {
+                    current = field.options.first().cloned().unwrap_or_default();
+                }
+                egui::ComboBox::from_id_salt(("plugin_prop", field.key.as_str()))
+                    .selected_text(current.clone())
+                    .width(ui.available_width())
+                    .show_ui(ui, |ui| {
+                        for option in &field.options {
+                            if ui
+                                .selectable_value(&mut current, option.clone(), option)
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                        }
+                    });
+                if changed {
+                    *entry = json!(current);
+                }
+            }
+            _ => {
+                let mut text = entry.as_str().unwrap_or_default().to_string();
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut text)
+                            .desired_width(ui.available_width()),
+                    )
+                    .changed()
+                {
+                    *entry = json!(text);
+                    changed = true;
+                }
+            }
+        }
+        if !field.help.is_empty() {
+            ui.label(RichText::new(&field.help).color(TEXT_MUTED).size(11.0));
+        }
+        ui.add_space(4.0);
+    }
+    changed
+}
+
+impl StudioLiteApp {
+    /// Item menu klik kanan untuk layer plugin: deklarasi manifest
+    /// plugin itu klo ada; plugin lama tanpa deklarasi tetap dapat
+    /// item bawaan host (Pengaturan/Tes/Hapus) di bagian plugin.
+    pub(super) fn plugin_menu_items_for_layer(
+        &self,
+        layer: &ObsLayer,
+    ) -> Vec<studio_core::extensions::PluginMenuItem> {
+        if !is_overlay_plugin_layer(layer) {
+            return Vec::new();
+        }
+        if let Some(plugin_id) = plugin_id_of_layer(layer)
+            && let Some(ext) = self
+                .hub
+                .user_exts
+                .iter()
+                .find(|ext| ext.id == plugin_id && ext.present)
+            && !ext.context_menu.is_empty()
+        {
+            return ext.context_menu.clone();
+        }
+        vec![
+            studio_core::extensions::PluginMenuItem {
+                id: "pengaturan".into(),
+                label: "⚙ Pengaturan (Properties)".into(),
+                action: "properties".into(),
+            },
+            studio_core::extensions::PluginMenuItem {
+                id: "tes-overlay".into(),
+                label: "▶ Tes Overlay (Simulasi)".into(),
+                action: "test_overlay".into(),
+            },
+            studio_core::extensions::PluginMenuItem {
+                id: "hapus-layer".into(),
+                label: "🗑 Hapus Layer Plugin".into(),
+                action: "remove".into(),
+            },
+        ]
+    }
+
+    pub(super) fn open_plugin_properties_installed(
+        &mut self,
+        ext: &studio_core::extensions::InstalledExtension,
+    ) {
+        let values = self
+            .profile
+            .plugin_properties
+            .get(&ext.id)
+            .cloned()
+            .unwrap_or_default();
+        self.plugin_properties_popup = Some(PluginPropertiesPopup {
+            id: ext.id.clone(),
+            name: ext.name.clone(),
+            version: ext.version.clone(),
+            kind: ext.kind.clone(),
+            description: ext.description.clone(),
+            capabilities: ext.capabilities.clone(),
+            properties: ext.properties.clone(),
+            installed: ext.present,
+            values,
+        });
+    }
+
+    pub(super) fn open_plugin_properties_catalog(
+        &mut self,
+        plugin: &studio_core::extensions::CatalogPlugin,
+    ) {
+        if let Some(ext) = self
+            .hub
+            .user_exts
+            .iter()
+            .find(|ext| ext.id == plugin.id && ext.present)
+            .cloned()
+        {
+            self.open_plugin_properties_installed(&ext);
+            return;
+        }
+        let values = self
+            .profile
+            .plugin_properties
+            .get(&plugin.id)
+            .cloned()
+            .unwrap_or_default();
+        self.plugin_properties_popup = Some(PluginPropertiesPopup {
+            id: plugin.id.clone(),
+            name: plugin.name.clone(),
+            version: plugin.version.clone(),
+            kind: plugin.kind.clone(),
+            description: plugin.description.clone(),
+            capabilities: plugin.capabilities.clone(),
+            properties: plugin.properties.clone(),
+            installed: false,
+            values,
+        });
+    }
+
+    /// Jalankan aksi item menu klik kanan deklarasi plugin. Aksi host
+    /// dikenal diteruskan ke jalur layer yang sudah ada; `set:k=v`
+    /// menyimpan nilai Properties plugin; sisanya diabaikan (sudah
+    /// disaring saat plugin dipasang).
+    pub(super) fn apply_plugin_menu_action(&mut self, layer_id: &str, action: &str) {
+        match action {
+            "properties" => self.apply_layer_action(layer_id, LayerAction::Properties),
+            "filters" => self.apply_layer_action(layer_id, LayerAction::Filters),
+            "duplicate" => self.apply_layer_action(layer_id, LayerAction::Duplicate),
+            "toggle_visible" => {
+                self.apply_layer_action(layer_id, LayerAction::ToggleVisible)
+            }
+            "toggle_lock" => self.apply_layer_action(layer_id, LayerAction::ToggleLock),
+            "move_up" => self.apply_layer_action(layer_id, LayerAction::MoveUp),
+            "move_down" => self.apply_layer_action(layer_id, LayerAction::MoveDown),
+            "remove" => self.apply_layer_action(layer_id, LayerAction::Remove),
+            "test_overlay" => {
+                let show = self
+                    .active_scene()
+                    .layers
+                    .iter()
+                    .find(|l| l.id == layer_id)
+                    .and_then(overlay_show_of);
+                send_overlay_test(show);
+            }
+            "plugin_properties" => {
+                let ext = self
+                    .active_scene()
+                    .layers
+                    .iter()
+                    .find(|l| l.id == layer_id)
+                    .and_then(plugin_id_of_layer)
+                    .and_then(|plugin_id| {
+                        self.hub
+                            .user_exts
+                            .iter()
+                            .find(|ext| ext.id == plugin_id)
+                            .cloned()
+                    });
+                if let Some(ext) = ext {
+                    self.open_plugin_properties_installed(&ext);
+                }
+            }
+            _ => {
+                if let Some((key, raw)) = action
+                    .strip_prefix("set:")
+                    .and_then(|rest| rest.split_once('='))
+                    && let Some(plugin_id) = self
+                        .active_scene()
+                        .layers
+                        .iter()
+                        .find(|l| l.id == layer_id)
+                        .and_then(plugin_id_of_layer)
+                {
+                    let value = if raw == "true" {
+                        json!(true)
+                    } else if raw == "false" {
+                        json!(false)
+                    } else if let Ok(num) = raw.parse::<f64>() {
+                        json!(num)
+                    } else {
+                        json!(raw)
+                    };
+                    self.profile
+                        .plugin_properties
+                        .entry(plugin_id)
+                        .or_default()
+                        .insert(key.to_string(), value);
+                    self.save_profile();
+                    let plugin_id = plugin_id.clone();
+                    self.apply_plugin_property_values_to_layers(&plugin_id);
+                }
+            }
+        }
+    }
+
+    /// Teruskan nilai Properties plugin ke layer-layernya di scene
+    /// aktif sebagai query param URL (plugin membacanya dari
+    /// location.search), simpan juga di payload layer.
+    pub(super) fn apply_plugin_property_values_to_layers(&mut self, plugin_id: &str) {
+        let values = self
+            .profile
+            .plugin_properties
+            .get(plugin_id)
+            .cloned()
+            .unwrap_or_default();
+        if values.is_empty() {
+            return;
+        }
+        let mut changed_ids: Vec<String> = Vec::new();
+        for layer in &mut self.active_scene_mut().layers {
+            if plugin_id_of_layer(layer).as_deref() != Some(plugin_id) {
+                continue;
+            }
+            let (base, query) = layer
+                .source_key
+                .split_once('?')
+                .unwrap_or((layer.source_key.as_str(), ""));
+            let base = base.to_string();
+            let mut params: Vec<String> = query
+                .split('&')
+                .filter(|pair| {
+                    !pair.is_empty()
+                        && !values.contains_key(pair.split('=').next().unwrap_or_default())
+                })
+                .map(str::to_string)
+                .collect();
+            let mut keys: Vec<&String> = values.keys().collect();
+            keys.sort();
+            for key in keys {
+                let raw = match &values[key] {
+                    Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                };
+                params.push(format!("{key}={}", percent_encode(&raw)));
+            }
+            let url = format!("{base}?{}", params.join("&"));
+            if url != layer.source_key {
+                layer.source_key = url.clone();
+                if let Some(obj) = layer.payload.as_object_mut() {
+                    obj.insert("url".into(), json!(url));
+                    obj.insert(
+                        "dwdaPluginProperties".into(),
+                        serde_json::to_value(&values).unwrap_or_default(),
+                    );
+                }
+                changed_ids.push(layer.id.clone());
+            }
+        }
+        if !changed_ids.is_empty() {
+            for id in changed_ids {
+                self.browser_loading_layers.insert(id, Instant::now());
+            }
+            self.mark_scene_dirty();
+            if !self.studio_mode {
+                self.trigger_scene_sync();
+            }
+        }
+    }
+
+    /// Popup Properties plugin: field schema generik klo plugin
+    /// mendeklarasikan, klo tidak popup info yang menjelaskan plugin
+    /// ini tidak punya pengaturan tambahan (bukan tombol mati).
+    pub(in crate::app) fn ui_modal_plugin_properties(&mut self, ctx: &egui::Context) {
+        let Some(mut popup) = self.plugin_properties_popup.take() else {
+            return;
+        };
+        let mut open = true;
+        let mut save = false;
+        let mut close = false;
+        let title = format!("⚙ Properties — {}", popup.name);
+        show_studio_modal(
+            ctx,
+            "dwda_plugin_properties_modal",
+            title,
+            Some(ObsIcon::Gear),
+            440.0,
+            &mut open,
+            |ui, _inner_w| {
+                let mut meta = format!(
+                    "Jenis: {}",
+                    if popup.kind.is_empty() { "plugin" } else { &popup.kind }
+                );
+                if !popup.version.is_empty() {
+                    meta.push_str(&format!(" · Versi {}", popup.version));
+                }
+                if !popup.capabilities.is_empty() {
+                    meta.push_str(&format!(
+                        " · Kemampuan: {}",
+                        popup.capabilities.join(", ")
+                    ));
+                }
+                ui.label(RichText::new(meta).color(TEXT_SECONDARY).size(11.5));
+                if !popup.description.is_empty() {
+                    ui.label(
+                        RichText::new(&popup.description)
+                            .color(TEXT_MUTED)
+                            .size(11.5),
+                    );
+                }
+                if !popup.installed {
+                    ui.label(
+                        RichText::new(
+                            "Plugin ini belum terpasang. Pasang dulu lewat \
+                             Download / Pasang; pengaturan di bawah tetap \
+                             bisa disiapkan dan tersimpan.",
+                        )
+                        .color(STATE_AMBER)
+                        .size(11.5),
+                    );
+                }
+                ui.separator();
+                if popup.properties.is_empty() {
+                    ui.label(
+                        RichText::new(
+                            "Plugin ini tidak punya pengaturan tambahan. \
+                             Pengaturan overlay-nya (tema, background, font, \
+                             animasi, teks) ada di klik kanan layer plugin \
+                             di scene > Pengaturan (Properties).",
+                        )
+                        .size(12.0),
+                    );
+                } else {
+                    ui_plugin_property_fields(ui, &popup.properties, &mut popup.values);
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if !popup.properties.is_empty()
+                        && ui
+                            .add(
+                                egui::Button::new("💾 Simpan Pengaturan")
+                                    .fill(OBS_BLUE_SELECTED),
+                            )
+                            .clicked()
+                    {
+                        save = true;
+                    }
+                    if ui.button("Tutup").clicked() {
+                        close = true;
+                    }
+                });
+            },
+        );
+        if save {
+            self.profile
+                .plugin_properties
+                .insert(popup.id.clone(), popup.values.clone());
+            self.save_profile();
+            self.apply_plugin_property_values_to_layers(&popup.id.clone());
+            self.hub.user_message = format!("Pengaturan plugin '{}' tersimpan.", popup.name);
+            return;
+        }
+        if open && !close {
+            self.plugin_properties_popup = Some(popup);
         }
     }
 }

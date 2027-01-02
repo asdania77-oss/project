@@ -3625,12 +3625,14 @@ impl StudioLiteApp {
                 if let Some(id) = &self.selected_layer_id
                     && let Some(pos) = layers.iter().position(|l| &l.id == id)
                 {
+                    let plugin_items = self.plugin_menu_items_for_layer(&layers[pos]);
                     if let Some(action) = layer_menu_items(
                         ui,
                         layers,
                         pos,
                         !self.visual_filter_clipboard.is_empty(),
                         &self.profile.hotkeys,
+                        &plugin_items,
                     ) {
                         edit = Some((id.clone(), action));
                     }

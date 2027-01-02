@@ -5,6 +5,7 @@ impl StudioLiteApp {
         let Some(edit_id) = self.edit_source_layer_id.clone() else {
             self.properties_before = None;
             self.decoder_draft = None;
+            self.overlay_props_draft = None;
             return;
         };
         if self
@@ -71,11 +72,7 @@ impl StudioLiteApp {
             .iter()
             .find(|l| l.id == edit_id)
             .filter(|l| crate::app::overlay_plugins::is_overlay_anim_layer(l));
-        let mut overlay_anim = overlay_anim_layer
-            .map(crate::app::overlay_plugins::OverlayAnimSettings::from_layer)
-            .unwrap_or_default();
         let is_overlay_anim_layer = overlay_anim_layer.is_some();
-        let mut overlay_anim_changed = false;
         // "Tes Overlay" button: plug-in layers only (not frames).
         let overlay_plugin_show = overlay_anim_layer
             .filter(|l| crate::app::overlay_plugins::is_overlay_plugin_layer(l))
@@ -86,18 +83,50 @@ impl StudioLiteApp {
         let is_branding_layer = overlay_plugin_show
             .as_ref()
             .is_some_and(|show| show.as_deref() == Some("branding"));
-        let mut branding_texts = overlay_anim_layer
-            .map(crate::app::overlay_plugins::branding_texts_from_layer)
-            .unwrap_or_default();
-        let mut branding_texts_changed = false;
         // Tulisan Berjalan: editable text + speed in this popup.
         let is_ticker_layer = overlay_plugin_show
             .as_ref()
             .is_some_and(|show| show.as_deref() == Some("ticker"));
-        let mut ticker_settings = overlay_anim_layer
-            .map(crate::app::overlay_plugins::ticker_settings_from_layer)
-            .unwrap_or_default();
-        let mut ticker_settings_changed = false;
+        // Draft persisten antar-frame (tema/animasi/teks ticker/
+        // branding). JANGAN dibuat ulang dari layer tiap frame: itu
+        // bikin ketikan/backspace langsung balik ke teks lama, kotak
+        // edit terasa mati total.
+        let mut overlay_draft = self
+            .overlay_props_draft
+            .take()
+            .filter(|d| d.layer_id == edit_id)
+            .or_else(|| {
+                overlay_anim_layer
+                    .map(crate::app::overlay_plugins::OverlayPropsDraft::from_layer)
+            });
+
+        // Schema Properties deklarasi plugin pemilik layer ini
+        // (manifest properties/settings), dirender generik di popup.
+        let layer_plugin_id = overlay_anim_layer
+            .and_then(crate::app::overlay_plugins::plugin_id_of_layer);
+        let layer_plugin_properties: Vec<studio_core::extensions::PluginProperty> =
+            layer_plugin_id
+                .as_ref()
+                .and_then(|plugin_id| {
+                    self.hub
+                        .user_exts
+                        .iter()
+                        .find(|ext| &ext.id == plugin_id && ext.present)
+                })
+                .map(|ext| ext.properties.clone())
+                .unwrap_or_default();
+        if let (Some(draft), Some(plugin_id)) =
+            (overlay_draft.as_mut(), layer_plugin_id.as_ref())
+            && draft.plugin_values.is_none()
+        {
+            draft.plugin_values = Some(
+                self.profile
+                    .plugin_properties
+                    .get(plugin_id)
+                    .cloned()
+                    .unwrap_or_default(),
+            );
+        }
 
         // The properties window can cover the entire canvas. Show the actual generated card here too.
         let preview_file = self
@@ -208,12 +237,13 @@ impl StudioLiteApp {
                     overlay_test_clicked |=
                         crate::app::overlay_plugins::ui_overlay_test_button(ui, layer);
                 }
-                if is_overlay_anim_layer {
-                    overlay_anim_changed |=
-                        crate::app::overlay_plugins::ui_overlay_appearance_settings(
-                            ui,
-                            &mut overlay_anim,
-                        );
+                if is_overlay_anim_layer
+                    && let Some(draft) = overlay_draft.as_mut()
+                {
+                    crate::app::overlay_plugins::ui_overlay_appearance_settings(
+                        ui,
+                        &mut draft.anim,
+                    );
                 }
                 if is_gift_goal_layer {
                     gift_goal_target_changed |= crate::app::overlay_plugins::ui_gift_goal_settings(
@@ -223,24 +253,39 @@ impl StudioLiteApp {
                         &mut gift_goal_reset,
                     );
                 }
-                if is_ticker_layer {
-                    ticker_settings_changed |=
-                        crate::app::overlay_plugins::ui_ticker_settings(
-                            ui,
-                            &mut ticker_settings,
-                        );
+                if is_ticker_layer
+                    && let Some(draft) = overlay_draft.as_mut()
+                {
+                    crate::app::overlay_plugins::ui_ticker_settings(ui, &mut draft.ticker);
                 }
-                if is_branding_layer {
-                    branding_texts_changed |=
-                        crate::app::overlay_plugins::ui_branding_texts_settings(
-                            ui,
-                            &mut branding_texts,
-                        );
-                }
-                if is_overlay_anim_layer {
-                    overlay_anim_changed |= crate::app::overlay_plugins::ui_overlay_anim_settings(
+                if is_branding_layer
+                    && let Some(draft) = overlay_draft.as_mut()
+                {
+                    crate::app::overlay_plugins::ui_branding_texts_settings(
                         ui,
-                        &mut overlay_anim,
+                        &mut draft.branding_texts,
+                    );
+                }
+                if is_overlay_anim_layer
+                    && let Some(draft) = overlay_draft.as_mut()
+                {
+                    crate::app::overlay_plugins::ui_overlay_anim_settings(ui, &mut draft.anim);
+                }
+                if !layer_plugin_properties.is_empty()
+                    && let Some(draft) = overlay_draft.as_mut()
+                    && let Some(values) = draft.plugin_values.as_mut()
+                {
+                    ui.separator();
+                    ui.label(
+                        RichText::new("Pengaturan Plugin")
+                            .strong()
+                            .size(13.0)
+                            .color(TEXT_PRIMARY),
+                    );
+                    crate::app::overlay_plugins::ui_plugin_property_fields(
+                        ui,
+                        &layer_plugin_properties,
+                        values,
                     );
                 }
                 ui.separator();
@@ -1612,6 +1657,7 @@ impl StudioLiteApp {
             }
             self.edit_source_layer_id = None;
             self.decoder_draft = None;
+            self.overlay_props_draft = None;
             self.alert_preview_texture = None;
             return;
         }
@@ -1708,14 +1754,37 @@ impl StudioLiteApp {
         {
             trigger_full_sync |= apply_decoder_settings(layer, d);
         }
-        if clicked_done_props && overlay_anim_changed {
-            self.apply_overlay_anim_settings(&edit_id, &overlay_anim);
-        }
-        if clicked_done_props && ticker_settings_changed {
-            self.apply_ticker_settings(&edit_id, &ticker_settings);
-        }
-        if clicked_done_props && branding_texts_changed {
-            self.apply_branding_texts(&edit_id, &branding_texts);
+        if clicked_done_props
+            && let Some(draft) = overlay_draft.take()
+        {
+            // Berubah = draft beda dari nilai layer sekarang.
+            let current = self
+                .active_scene()
+                .layers
+                .iter()
+                .find(|l| l.id == edit_id)
+                .map(crate::app::overlay_plugins::OverlayPropsDraft::from_layer);
+            if let Some(current) = current {
+                if draft.anim != current.anim {
+                    self.apply_overlay_anim_settings(&edit_id, &draft.anim);
+                }
+                if is_ticker_layer && draft.ticker != current.ticker {
+                    self.apply_ticker_settings(&edit_id, &draft.ticker);
+                }
+                if is_branding_layer && draft.branding_texts != current.branding_texts {
+                    self.apply_branding_texts(&edit_id, &draft.branding_texts);
+                }
+            }
+            if let (Some(values), Some(plugin_id)) =
+                (draft.plugin_values.clone(), layer_plugin_id.clone())
+                && self.profile.plugin_properties.get(&plugin_id) != Some(&values)
+            {
+                self.profile
+                    .plugin_properties
+                    .insert(plugin_id.clone(), values);
+                self.save_profile();
+                self.apply_plugin_property_values_to_layers(&plugin_id);
+            }
         }
         if overlay_test_clicked {
             // POST /overlay/test on a background thread; the event is
@@ -1764,8 +1833,10 @@ impl StudioLiteApp {
             self.alert_preview_texture = None;
             self.edit_source_layer_id = None;
             self.decoder_draft = None;
+            self.overlay_props_draft = None;
         } else {
             self.decoder_draft = draft;
+            self.overlay_props_draft = overlay_draft;
         }
     }
 }

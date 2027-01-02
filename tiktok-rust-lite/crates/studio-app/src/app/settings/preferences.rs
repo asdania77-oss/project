@@ -564,6 +564,16 @@ impl StudioLiteApp {
                                 ui.add_space(6.0);
                                 if ui
                                     .checkbox(
+                                        &mut self.profile.mode_adem,
+                                        "❄ Mode Adem (hemat laptop: preview lokal diperlambat/dikecilkan, kualitas live ke penonton tetap)",
+                                    )
+                                    .changed()
+                                {
+                                    self.save_profile();
+                                }
+                                ui.small("Saat tidak live preview jalan pelan, saat live yang dihemat cuma preview di layar ini. Canvas, encoder, dan bitrate tidak berubah.");
+                                if ui
+                                    .checkbox(
                                         &mut self.profile.eco_mode,
                                         "Eco mode (pause preview while live, cap offline preview)",
                                     )

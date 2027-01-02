@@ -82,6 +82,7 @@ impl StudioLiteApp {
             self.hub.open = true;
         }
         self.ui_extension_hub(ctx);
+        self.ui_modal_plugin_properties(ctx);
         self.ui_app_update(ctx);
         self.diagnostics
             .show(ctx, self.is_live, &self.preview_worker.metrics);

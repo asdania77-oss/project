@@ -2208,6 +2208,10 @@ impl StudioLiteApp {
                     self.mark_scene_dirty();
                 }
             }
+            LayerAction::PluginMenu(menu_action) => {
+                self.selected_layer_id = Some(id.to_string());
+                self.apply_plugin_menu_action(id, &menu_action);
+            }
             LayerAction::Remove => {
                 // Removing a Group header ungroups its children; bake the
                 // header transform into them first so they do not jump.

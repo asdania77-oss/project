@@ -53,6 +53,10 @@ pub enum AddSourceChoice {
     /// One DWDA pack overlay per layer ("alert" | "topgifter" |
     /// "chat" | "ticker" | "branding"), sized to its own content.
     PackOverlay(&'static str),
+    /// Tombol ⚙ di item plugin menu Sources: pasang layer-nya klo
+    /// belum ada (tanpa dobel), lalu buka Pengaturan layer itu.
+    /// Jalur utama tetap klik kanan layer di scene.
+    PluginProperties(Box<AddSourceChoice>),
 }
 
 pub fn source_add_menu_label(choice: &AddSourceChoice) -> &'static str {
@@ -73,6 +77,7 @@ pub fn source_add_menu_label(choice: &AddSourceChoice) -> &'static str {
         AddSourceChoice::PackOverlay("ticker") => "Tulisan Berjalan",
         AddSourceChoice::PackOverlay("branding") => "Branding Roda Teks",
         AddSourceChoice::PackOverlay(_) => "Plugin Overlay",
+        AddSourceChoice::PluginProperties(inner) => source_add_menu_label(inner),
     }
 }
 
@@ -110,6 +115,7 @@ pub fn source_add_menu_visible(
         AddSourceChoice::PluginOverlay(_) => true,
         AddSourceChoice::GiftGoal | AddSourceChoice::TopGifters | AddSourceChoice::Activity => true,
         AddSourceChoice::PackOverlay(_) => true,
+        AddSourceChoice::PluginProperties(_) => true,
     }
 }
 
@@ -127,6 +133,10 @@ pub fn source_add_menu_matches(choice: &AddSourceChoice, section: &str, query: &
     }
     let label = match choice {
         AddSourceChoice::PluginOverlay(plugin) => plugin.name.to_ascii_lowercase(),
+        AddSourceChoice::PluginProperties(inner) => match inner.as_ref() {
+            AddSourceChoice::PluginOverlay(plugin) => plugin.name.to_ascii_lowercase(),
+            _ => source_add_menu_label(choice).to_ascii_lowercase(),
+        },
         _ => source_add_menu_label(choice).to_ascii_lowercase(),
     };
     let section_lower = section.to_ascii_lowercase();
@@ -136,6 +146,29 @@ pub fn source_add_menu_matches(choice: &AddSourceChoice, section: &str, query: &
             || section_lower.contains(token)
             || keywords.iter().any(|kw| kw.contains(token))
     })
+}
+
+/// Tombol ⚙ kecil di kanan baris item plugin menu Sources.
+/// True klo diklik (klik baris utama harus diabaikan frame itu).
+fn plugin_row_gear(ui: &mut egui::Ui, row: Rect, id: egui::Id) -> bool {
+    let gear_rect = Rect::from_min_size(
+        Pos2::new(row.max.x - 26.0, row.center().y - 11.0),
+        Vec2::splat(22.0),
+    );
+    let resp = ui
+        .interact(gear_rect, id.with("plugin_gear"), Sense::click())
+        .on_hover_text("⚙ Pengaturan (Properties) plugin ini");
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(gear_rect, CornerRadius::same(4), OBS_BLUE_SELECTED);
+    }
+    paint_icon(
+        ui.painter(),
+        gear_rect.shrink(3.0),
+        ObsIcon::Gear,
+        Color32::from_gray(236),
+    );
+    resp.clicked()
 }
 
 pub fn sources_add_popup_menu(
@@ -215,7 +248,8 @@ pub fn sources_add_popup_menu(
                         | AddSourceChoice::GiftGoal
                         | AddSourceChoice::TopGifters
                         | AddSourceChoice::Activity
-                        | AddSourceChoice::PackOverlay(_) => ObsIcon::for_layer(Browser),
+                        | AddSourceChoice::PackOverlay(_)
+                        | AddSourceChoice::PluginProperties(_) => ObsIcon::for_layer(Browser),
                     };
                     let label = source_add_menu_label(choice);
                     if !source_add_menu_matches(choice, section, &filter) {
@@ -438,7 +472,12 @@ pub fn sources_add_popup_menu(
                             FontId::proportional(12.5),
                             fg,
                         );
-                        if resp.on_hover_text(hint).clicked() {
+                        if plugin_row_gear(ui, r, resp.id) {
+                            picked = Some(AddSourceChoice::PluginProperties(Box::new(
+                                choice,
+                            )));
+                            ui.close_menu();
+                        } else if resp.on_hover_text(hint).clicked() {
                             picked = Some(choice);
                             ui.close_menu();
                         }
@@ -472,8 +511,15 @@ pub fn sources_add_popup_menu(
                             FontId::proportional(12.5),
                             fg,
                         );
-                        if resp
-                            .on_hover_text("Klik: langsung masuk scene aktif")
+                        if plugin_row_gear(ui, r, resp.id) {
+                            picked = Some(AddSourceChoice::PluginProperties(Box::new(
+                                AddSourceChoice::PluginOverlay(plugin.clone()),
+                            )));
+                            ui.close_menu();
+                        } else if resp
+                            .on_hover_text(
+                                "Klik: langsung masuk scene aktif · Klik kanan layer-nya di scene buat menu Pengaturan/Hapus",
+                            )
                             .clicked()
                         {
                             picked = Some(AddSourceChoice::PluginOverlay(plugin.clone()));

@@ -1209,6 +1209,7 @@ mod tests {
             is_live: false,
             is_recording: false,
             eco_mode: false,
+            mode_adem: false,
             busy_or_polling: false,
             fullscreen_game_foreground: false,
             under_load: false,
@@ -1301,6 +1302,7 @@ mod tests {
                     },
                     RuntimePowerInput {
                         eco_mode: true,
+                        mode_adem: false,
                         ..input
                     },
                     RuntimePowerInput {
@@ -1378,6 +1380,7 @@ mod tests {
         // Eco mode while live: preview auto-paused and buffers dropped
         let eco_live = compute_runtime_cadence(RuntimePowerInput {
             eco_mode: true,
+            mode_adem: false,
             is_live: true,
             ..base
         });
@@ -1403,6 +1406,7 @@ mod tests {
             fullscreen_game_foreground: true,
             focused: false,
             eco_mode: true,
+            mode_adem: false,
             ..base
         });
         assert_eq!(game_offline_eco.preview_interval_ms, None);

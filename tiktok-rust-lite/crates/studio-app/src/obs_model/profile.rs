@@ -171,6 +171,10 @@ pub struct ObsProfile {
     pub record_bitrate_kbps: i32,
     #[serde(default)]
     pub eco_mode: bool,
+    /// Mode Adem: hemat CPU/GPU lokal (preview/capture editor) tanpa
+    /// menurunkan kualitas output live. Default nyala.
+    #[serde(default = "default_true")]
+    pub mode_adem: bool,
     #[serde(default = "default_true")]
     pub low_power_preview: bool,
     #[serde(default)]
@@ -223,6 +227,12 @@ pub struct ObsProfile {
     /// User-resized studio popup sizes by modal id: [width, height].
     #[serde(default)]
     pub modal_sizes: std::collections::HashMap<String, [f32; 2]>,
+    /// Nilai Properties tiap plugin DWDA (plugin id -> key -> nilai),
+    /// diisi dari popup Properties plugin itu sendiri. Plugin lama
+    /// tanpa schema tidak punya entri di sini.
+    #[serde(default)]
+    pub plugin_properties:
+        std::collections::HashMap<String, std::collections::HashMap<String, serde_json::Value>>,
 }
 
 impl ObsProfile {
@@ -430,6 +440,7 @@ impl Default for ObsProfile {
             record_format: default_record_format(),
             record_bitrate_kbps: 0,
             eco_mode: false,
+            mode_adem: true,
             low_power_preview: false,
             compatibility_preview: false,
             show_preview_panel: true,
@@ -452,6 +463,7 @@ impl Default for ObsProfile {
             live_feed_settings: LiveFeedSettings::default(),
             hotkeys: HotkeyMap::default(),
             modal_sizes: std::collections::HashMap::new(),
+            plugin_properties: std::collections::HashMap::new(),
         }
     }
 }
@@ -552,6 +564,7 @@ pub struct RuntimePowerInput {
     pub is_live: bool,
     pub is_recording: bool,
     pub eco_mode: bool,
+    pub mode_adem: bool,
     pub busy_or_polling: bool,
     /// Another process owns a fullscreen foreground window (a game covering a monitor).
     /// The editor preview then yields the GPU to it instead of snapshotting at full rate.
@@ -681,6 +694,18 @@ pub fn compute_runtime_cadence(input: RuntimePowerInput) -> RuntimeCadence {
         !input.is_live && !input.is_recording && !input.busy_or_polling && !input.interacting;
     let preview_interval_ms = if !preview_active {
         None
+    } else if input.mode_adem {
+        // Mode Adem: yang dihemat cuma preview lokal. Output live
+        // (canvas/encoder/bitrate) tidak disentuh sama sekali.
+        Some(if input.is_live || input.is_recording {
+            if active_ui { 100 } else { 250 }
+        } else if idle_offline {
+            if active_ui { 250 } else { 500 }
+        } else if active_ui {
+            100
+        } else {
+            250
+        })
     } else if input.eco_mode {
         Some(if active_ui { 200 } else { 600 })
     } else if idle_offline {
@@ -720,6 +745,8 @@ pub fn compute_runtime_cadence(input: RuntimePowerInput) -> RuntimeCadence {
         // Nobody is watching the meter bounce at 10 Hz while Ready;
         // it still updates twice a second and instantly on interaction.
         Some(500)
+    } else if input.mode_adem {
+        Some(if active_ui { 500 } else { 1000 })
     } else if input.eco_mode {
         Some(if active_ui { 250 } else { 500 })
     } else if saving && !active_ui {
@@ -752,7 +779,7 @@ pub fn compute_runtime_cadence(input: RuntimePowerInput) -> RuntimeCadence {
     }
 
     // Preserve detail for editing. Off-focus copies only need monitor-size previews.
-    let max_preview_dim = match (input.eco_mode, active_ui, input.under_load) {
+    let max_preview_dim = match (input.eco_mode || input.mode_adem, active_ui, input.under_load) {
         (true, _, _) | (_, false, true) => 640,
         _ => 1280,
     };
@@ -781,7 +808,7 @@ pub fn compute_runtime_cadence(input: RuntimePowerInput) -> RuntimeCadence {
         drop_preview_buffers,
         preview_paused_by_eco,
         allow_mediasdk_snapshot,
-        fast_preview_scale: input.eco_mode || !active_ui,
+        fast_preview_scale: input.eco_mode || input.mode_adem || !active_ui,
         max_preview_dim,
         idle_offline,
     }
@@ -2021,6 +2048,45 @@ fn orientation_lock_blocks_only_landscape_portrait_flips() {
 mod tests {
     use super::*;
 
+
+    #[test]
+    fn mode_adem_slows_local_preview_only() {
+        let base = RuntimePowerInput {
+            portrait: true,
+            minimized: false,
+            focused: true,
+            preview_enabled: true,
+            has_visible_layers: true,
+            has_audio_channels: true,
+            is_live: false,
+            is_recording: false,
+            eco_mode: false,
+            mode_adem: true,
+            busy_or_polling: false,
+            fullscreen_game_foreground: false,
+            under_load: false,
+            low_power_preview: false,
+            live_feed_popped_out: false,
+            interacting: false,
+        };
+        // Offline idle: preview 4 FPS, kecil, meter pelan.
+        let idle = compute_runtime_cadence(base);
+        assert_eq!(idle.preview_interval_ms, Some(250));
+        assert_eq!(idle.max_preview_dim, 640);
+        assert_eq!(idle.peaks_interval_ms, Some(500));
+        assert!(!idle.drop_preview_buffers);
+        // Live: preview lokal 10 FPS saja; cadence tidak membawa
+        // field encoder/canvas, output tidak bisa ikut turun dari sini.
+        let live = compute_runtime_cadence(RuntimePowerInput { is_live: true, ..base });
+        assert_eq!(live.preview_interval_ms, Some(100));
+        assert_eq!(live.max_preview_dim, 640);
+        // Mati: kembali ke cadence lama.
+        let off = compute_runtime_cadence(RuntimePowerInput { mode_adem: false, ..base });
+        assert_eq!(off.preview_interval_ms, Some(67));
+        // Default profile nyala.
+        assert!(ObsProfile::default().mode_adem);
+    }
+
     #[test]
     fn offline_unfocused_preview_never_drops_buffers_when_eco_mode_is_off() {
         let base = RuntimePowerInput {
@@ -2033,6 +2099,7 @@ mod tests {
             is_live: false,
             is_recording: false,
             eco_mode: false,
+            mode_adem: false,
             busy_or_polling: false,
             fullscreen_game_foreground: false,
             under_load: false,
@@ -2073,6 +2140,7 @@ mod tests {
         let fullscreen_eco = compute_runtime_cadence(RuntimePowerInput {
             fullscreen_game_foreground: true,
             eco_mode: true,
+            mode_adem: false,
             ..base
         });
         assert!(fullscreen_eco.drop_preview_buffers);
@@ -2093,6 +2161,7 @@ mod tests {
             is_live: false,
             is_recording: false,
             eco_mode: false,
+            mode_adem: false,
             busy_or_polling: false,
             fullscreen_game_foreground: false,
             under_load: false,

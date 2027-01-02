@@ -534,6 +534,7 @@ pub(in crate::app) fn layer_menu_items(
     pos: usize,
     has_filter_clipboard: bool,
     hotkeys: &HotkeyMap,
+    plugin_items: &[studio_core::extensions::PluginMenuItem],
 ) -> Option<LayerAction> {
     use LayerAction::*;
     let layer = &scene_layers[pos];
@@ -545,7 +546,7 @@ pub(in crate::app) fn layer_menu_items(
     let visual = layer.kind.is_visual_renderable();
     let mut picked = None;
     let mut item = |ui: &mut egui::Ui, label: &str, action: LayerAction, enabled: bool| {
-        let binding = match action {
+        let binding = match &action {
             Duplicate => hotkeys.get(HotkeyAction::DuplicateSource),
             ToggleVisible => hotkeys.get(HotkeyAction::ToggleSourceVisible),
             ToggleLock => hotkeys.get(HotkeyAction::ToggleSourceLock),
@@ -557,7 +558,29 @@ pub(in crate::app) fn layer_menu_items(
             picked = Some(action);
         }
     };
-    item(ui, "Properties...", Properties, true);
+    // Menu klik kanan deklarasi plugin (manifest context_menu) di
+    // paling atas: Pengaturan, Tes, Hapus, dll sesuai plugin-nya.
+    // Item plugin bisa berubah lewat update plugin saja.
+    if !plugin_items.is_empty() {
+        ui.label(
+            RichText::new("Plugin DWDA")
+                .size(10.5)
+                .strong()
+                .color(TEXT_MUTED),
+        );
+        for menu_item in plugin_items {
+            item(
+                ui,
+                &menu_item.label,
+                PluginMenu(menu_item.action.clone()),
+                true,
+            );
+        }
+        ui.separator();
+    }
+    if !plugin_items.iter().any(|i| i.action == "properties") {
+        item(ui, "⚙ Pengaturan (Properties)...", Properties, true);
+    }
     item(ui, "Filters...", Filters, visual);
     item(
         ui,
@@ -585,8 +608,8 @@ pub(in crate::app) fn layer_menu_items(
     });
     ui.menu_button("Order", |ui| {
         ui.set_min_width(140.0);
-        item(ui, "Move Up", MoveUp, can_move_up);
-        item(ui, "Move Down", MoveDown, can_move_down);
+        item(ui, "Naik (ke Atas)", MoveUp, can_move_up);
+        item(ui, "Turun (ke Bawah)", MoveDown, can_move_down);
     });
     ui.menu_button("Group", |ui| {
         ui.set_min_width(205.0);
@@ -640,19 +663,23 @@ pub(in crate::app) fn layer_menu_items(
         }
     });
     ui.separator();
-    item(ui, "Duplicate", Duplicate, true);
+    item(ui, "Duplikat", Duplicate, true);
     item(
         ui,
-        if layer.visible { "Hide" } else { "Show" },
+        if layer.visible {
+            "Sembunyikan"
+        } else {
+            "Tampilkan"
+        },
         ToggleVisible,
         true,
     );
     item(
         ui,
         if layer.locked {
-            "Unlock Position"
+            "Buka Kunci Posisi"
         } else {
-            "Lock Position"
+            "Kunci Posisi"
         },
         ToggleLock,
         true,
@@ -668,7 +695,7 @@ pub(in crate::app) fn layer_menu_items(
         visual,
     );
     ui.separator();
-    item(ui, "Remove", Remove, true);
+    item(ui, "🗑 Hapus", Remove, true);
     picked
 }
 

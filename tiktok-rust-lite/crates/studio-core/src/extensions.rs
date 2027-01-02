@@ -42,6 +42,24 @@
 //! - `trigger:<event>`: declarative `triggers` fire on live events
 //!   (gift/chat/follow/share/join/like/subscribe/repost) and play the
 //!   named sound effect from the same pack.
+//! A plug-in may also declare its own Properties schema:
+//! `"properties":[{"key":"judul","label":"Judul","type":"text",
+//! "default":"Halo"},{"key":"volume","label":"Volume","type":"number",
+//! "default":80,"min":0,"max":100},{"key":"aktif","label":"Aktif",
+//! "type":"boolean","default":true},{"key":"gaya","label":"Gaya",
+//! "type":"select","default":"neon","options":["neon","gold"]}]`
+//! (`settings` is accepted as an alias). The host renders those fields
+//! generically in the plug-in's own Properties popup and stores the
+//! values in the profile; old plug-ins without a schema keep working
+//! and simply get an info-only Properties popup.
+//! A plug-in may also declare right-click menu items for its layers:
+//! `"context_menu":[{"id":"pengaturan","label":"Pengaturan",
+//! "action":"properties"},{"id":"tes","label":"Tes Overlay",
+//! "action":"test_overlay"}]`. Host actions: properties,
+//! plugin_properties, test_overlay, filters, duplicate,
+//! toggle_visible, toggle_lock, move_up, move_down, remove, plus
+//! declarative `set:<key>=<value>` which stores a Properties value.
+//! Unknown actions are dropped at install, never executed.
 //! Unknown kinds/capabilities are kept, shown in the hub/dock, and any
 //! declared capability above still works. Old packs keep working:
 //! capabilities are inferred from kind + files when not declared
@@ -95,6 +113,15 @@ pub struct InstalledExtension {
     /// Declarative live-event triggers declared by the manifest.
     #[serde(default)]
     pub triggers: Vec<PluginTrigger>,
+    /// Properties schema declared by the manifest (`properties` /
+    /// `settings`), rendered generically by the host. Empty for old
+    /// plug-ins: their Properties popup is info-only.
+    #[serde(default)]
+    pub properties: Vec<PluginProperty>,
+    /// Right-click menu items declared by the manifest
+    /// (`context_menu`), shown by the host on this plug-in's layers.
+    #[serde(default)]
+    pub context_menu: Vec<PluginMenuItem>,
     /// `file:<file name>` or the exact HTTPS URL the user pasted.
     pub source: String,
     pub installed_unix: u64,
@@ -107,6 +134,135 @@ pub struct InstalledExtension {
     /// outside the app.
     #[serde(skip)]
     pub present: bool,
+}
+
+/// One field of a plug-in's own Properties schema, declared in
+/// `extension.json` (`properties`, alias `settings`) or the catalog.
+/// The host renders it generically (text / number / boolean / select)
+/// in that plug-in's Properties popup; values persist in the profile.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PluginProperty {
+    pub key: String,
+    #[serde(default)]
+    pub label: String,
+    /// "text" | "number" | "boolean" | "select" (aliases string/bool/
+    /// enum are normalised at install/catalog parse).
+    #[serde(default = "default_property_kind", rename = "type", alias = "kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub default: serde_json::Value,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub help: String,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+}
+
+fn default_property_kind() -> String {
+    "text".to_string()
+}
+
+/// Sanitises a declared Properties schema: safe unique keys, known
+/// field types only, capped counts/lengths. Bad fields are dropped,
+/// never fatal — an old or sloppy manifest still installs.
+pub fn sanitize_plugin_properties(raw: &[PluginProperty]) -> Vec<PluginProperty> {
+    let mut out: Vec<PluginProperty> = Vec::new();
+    for field in raw.iter().take(32) {
+        let Some(key) = sanitize_capability(&field.key) else {
+            continue;
+        };
+        if out.iter().any(|f: &PluginProperty| f.key == key) {
+            continue;
+        }
+        let kind = match field.kind.trim().to_ascii_lowercase().as_str() {
+            "text" | "string" => "text",
+            "number" | "float" | "int" | "integer" => "number",
+            "boolean" | "bool" | "checkbox" | "toggle" => "boolean",
+            "select" | "enum" | "dropdown" => "select",
+            _ => continue,
+        };
+        let options: Vec<String> = field
+            .options
+            .iter()
+            .map(|o| o.trim().chars().take(64).collect::<String>())
+            .filter(|o| !o.is_empty())
+            .take(32)
+            .collect();
+        if kind == "select" && options.is_empty() {
+            continue;
+        }
+        let label = field.label.trim().chars().take(80).collect::<String>();
+        out.push(PluginProperty {
+            label: if label.is_empty() { key.clone() } else { label },
+            key,
+            kind: kind.to_string(),
+            default: field.default.clone(),
+            options,
+            help: field.help.trim().chars().take(200).collect(),
+            min: field.min.filter(|v| v.is_finite()),
+            max: field.max.filter(|v| v.is_finite()),
+        });
+    }
+    out
+}
+
+/// One right-click menu item declared by a plug-in manifest
+/// (`context_menu`). `action` is a host action name or a declarative
+/// `set:<key>=<value>`; anything else is dropped by the sanitiser.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginMenuItem {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub action: String,
+}
+
+pub const PLUGIN_MENU_ACTIONS: &[&str] = &[
+    "properties",
+    "plugin_properties",
+    "test_overlay",
+    "filters",
+    "duplicate",
+    "toggle_visible",
+    "toggle_lock",
+    "move_up",
+    "move_down",
+    "remove",
+];
+
+/// Sanitises declared context-menu items: known host actions (or a
+/// safe `set:key=value`) only, capped count/labels, unique ids.
+pub fn sanitize_plugin_menu(raw: &[PluginMenuItem]) -> Vec<PluginMenuItem> {
+    let mut out: Vec<PluginMenuItem> = Vec::new();
+    for item in raw.iter().take(16) {
+        let label = item.label.trim().chars().take(64).collect::<String>();
+        let action = item.action.trim().to_string();
+        let action_ok = PLUGIN_MENU_ACTIONS.contains(&action.as_str())
+            || action
+                .strip_prefix("set:")
+                .and_then(|rest| rest.split_once('='))
+                .is_some_and(|(key, value)| {
+                    sanitize_capability(key).is_some()
+                        && !value.is_empty()
+                        && value.len() <= 128
+                        && !value.chars().any(|c| c.is_control())
+                });
+        if label.is_empty() || !action_ok {
+            continue;
+        }
+        let id = sanitize_capability(&item.id)
+            .unwrap_or_else(|| format!("item-{}", out.len() + 1));
+        if out.iter().any(|i: &PluginMenuItem| i.id == id) {
+            continue;
+        }
+        out.push(PluginMenuItem { id, label, action });
+    }
+    out
 }
 
 /// One declarative trigger from a plug-in manifest: when a live event
@@ -217,6 +373,34 @@ pub fn list_installed_extensions(userdata: &Path) -> Vec<InstalledExtension> {
             caps.dedup();
             ext.capabilities = caps;
         }
+        // Registry entries written before plug-in Properties have no
+        // schema recorded: backfill it from the pack manifest on disk
+        // so an already-installed plug-in gains its Properties fields
+        // without a reinstall.
+        if (ext.properties.is_empty() || ext.context_menu.is_empty()) && ext.present {
+            if let Ok(raw) = std::fs::read(dir.join("extension.json")) {
+                if let Ok(manifest) = serde_json::from_slice::<PackManifest>(&raw) {
+                    if ext.properties.is_empty() {
+                        ext.properties =
+                            sanitize_plugin_properties(&manifest.properties);
+                    }
+                    if ext.context_menu.is_empty() {
+                        ext.context_menu =
+                            sanitize_plugin_menu(&manifest.context_menu);
+                    }
+                    if !ext.properties.is_empty()
+                        && !ext.has_capability("properties")
+                    {
+                        ext.capabilities.push("properties".into());
+                    }
+                    if !ext.context_menu.is_empty()
+                        && !ext.has_capability("context_menu")
+                    {
+                        ext.capabilities.push("context_menu".into());
+                    }
+                }
+            }
+        }
     }
     registry.extensions
 }
@@ -273,6 +457,10 @@ struct PackManifest {
     sounds: String,
     #[serde(default)]
     triggers: Vec<PluginTrigger>,
+    #[serde(default, alias = "settings")]
+    properties: Vec<PluginProperty>,
+    #[serde(default)]
+    context_menu: Vec<PluginMenuItem>,
 }
 
 /// Default overlay layer size when a plug-in manifest omits width/height.
@@ -343,6 +531,8 @@ struct PluginFields {
     capabilities: Vec<String>,
     panel: String,
     triggers: Vec<PluginTrigger>,
+    properties: Vec<PluginProperty>,
+    context_menu: Vec<PluginMenuItem>,
 }
 
 /// Resolves the declarative plug-in fields recorded for an installed
@@ -441,6 +631,14 @@ fn resolve_plugin_fields(manifest: &PackManifest, root: &Path) -> Result<PluginF
             sound,
         });
     }
+    let properties = sanitize_plugin_properties(&manifest.properties);
+    if !properties.is_empty() {
+        add_cap(&mut caps, "properties");
+    }
+    let context_menu = sanitize_plugin_menu(&manifest.context_menu);
+    if !context_menu.is_empty() {
+        add_cap(&mut caps, "context_menu");
+    }
     caps.sort();
     caps.dedup();
     let (width, height) = if entry.is_empty() {
@@ -466,6 +664,8 @@ fn resolve_plugin_fields(manifest: &PackManifest, root: &Path) -> Result<PluginF
         capabilities: caps,
         panel,
         triggers,
+        properties,
+        context_menu,
     })
 }
 
@@ -563,6 +763,8 @@ fn install_zip_bytes(
             capabilities: fields.capabilities,
             panel: fields.panel,
             triggers: fields.triggers,
+            properties: fields.properties,
+            context_menu: fields.context_menu,
             source: source.to_string(),
             installed_unix: now_unix(),
             file_count: extracted.len(),
@@ -736,6 +938,15 @@ pub struct CatalogPlugin {
     pub capabilities: Vec<String>,
     #[serde(default)]
     pub panel: String,
+    /// Properties schema advertised by the catalog (same shape as the
+    /// manifest one), so the hub can show the plug-in's Properties
+    /// even before it is installed.
+    #[serde(default)]
+    pub properties: Vec<PluginProperty>,
+    /// Right-click menu items declared by the manifest
+    /// (`context_menu`), shown by the host on this plug-in's layers.
+    #[serde(default)]
+    pub context_menu: Vec<PluginMenuItem>,
 }
 
 fn catalog_str(obj: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> String {
@@ -836,6 +1047,21 @@ pub fn parse_plugin_catalog(bytes: &[u8]) -> Result<Vec<CatalogPlugin>, String> 
                 })
                 .unwrap_or_default(),
             panel: catalog_str(obj, &["panel"]),
+            properties: obj
+                .get("properties")
+                .or_else(|| obj.get("settings"))
+                .and_then(|v| {
+                    serde_json::from_value::<Vec<PluginProperty>>(v.clone()).ok()
+                })
+                .map(|fields| sanitize_plugin_properties(&fields))
+                .unwrap_or_default(),
+            context_menu: obj
+                .get("context_menu")
+                .and_then(|v| {
+                    serde_json::from_value::<Vec<PluginMenuItem>>(v.clone()).ok()
+                })
+                .map(|items| sanitize_plugin_menu(&items))
+                .unwrap_or_default(),
         });
     }
     Ok(plugins)
@@ -851,7 +1077,7 @@ pub fn builtin_dwda_catalog() -> Vec<CatalogPlugin> {
         CatalogPlugin {
             id: "dwda-overlay-pack".into(),
             name: "DWDA Overlay Pack".into(),
-            version: "1.5.3".into(),
+            version: "1.5.4".into(),
             description: "Paket overlay live DWDA: alert gift/follow/share beranimasi, \
                           top gifter, Top 3 pemberi hadiah bermahkota, target gift, \
                           tulisan berjalan, chat overlay, Aktivitas Live roda teks, \
@@ -863,7 +1089,7 @@ pub fn builtin_dwda_catalog() -> Vec<CatalogPlugin> {
                 "https://raw.githubusercontent.com/asdania77-oss/dwda-overlay-plugins/main/dwda-overlay-pack.zip"
                     .into(),
             sha256: Some(
-                "d8801b4b61f9706393a044bdb0971d4b4ec22c77341547399ae55e321d2d1ca0".into(),
+                "9343cdc50d74e51b59ec4460dbeb2684f31a77fdfb9fad4c73f792bcb1d08fd0".into(),
             ),
             entry: "index.html".into(),
             width: 720,
@@ -871,12 +1097,22 @@ pub fn builtin_dwda_catalog() -> Vec<CatalogPlugin> {
             capabilities: vec![
                 "overlay".into(),
                 "panel".into(),
+                "properties".into(),
+                "context_menu".into(),
                 "trigger:gift".into(),
                 "trigger:chat".into(),
                 "trigger:follow".into(),
                 "trigger:share".into(),
             ],
             panel: String::new(),
+            properties: serde_json::from_str::<Vec<PluginProperty>>(
+                r#"[{"key": "sapaan", "label": "Teks Sapaan / Tulisan Berjalan Bawaan", "type": "text", "default": "Selamat datang di live! Tap-tap layar, follow, dan kirim gift untuk mendukung host 💖", "help": "Dipakai klo teks Tulisan Berjalan di Pengaturan layer kosong."}, {"key": "label_target", "label": "Label Target Gift", "type": "text", "default": "Target Gift", "help": "Judul bar Target Gift."}, {"key": "ukuran_teks", "label": "Ukuran Teks Overlay (%)", "type": "number", "default": 100, "min": 50, "max": 200, "help": "100 = normal."}]"#,
+            )
+            .unwrap_or_default(),
+            context_menu: serde_json::from_str::<Vec<PluginMenuItem>>(
+                r#"[{"id": "pengaturan", "label": "⚙ Pengaturan (Properties)", "action": "properties"}, {"id": "pengaturan-plugin", "label": "🧩 Pengaturan Plugin", "action": "plugin_properties"}, {"id": "tes-overlay", "label": "▶ Tes Overlay (Simulasi)", "action": "test_overlay"}, {"id": "duplikat", "label": "⧉ Duplikat Layer", "action": "duplicate"}, {"id": "sembunyikan-tampilkan", "label": "👁 Sembunyikan / Tampilkan", "action": "toggle_visible"}, {"id": "kunci", "label": "🔒 Kunci / Buka Kunci Posisi", "action": "toggle_lock"}, {"id": "naik", "label": "⬆ Naik (ke Atas)", "action": "move_up"}, {"id": "turun", "label": "⬇ Turun (ke Bawah)", "action": "move_down"}, {"id": "hapus", "label": "🗑 Hapus Layer Plugin", "action": "remove"}]"#,
+            )
+            .unwrap_or_default(),
         },
         CatalogPlugin {
             id: "dwda-soundboard".into(),
@@ -901,6 +1137,8 @@ pub fn builtin_dwda_catalog() -> Vec<CatalogPlugin> {
             height: 0,
             capabilities: vec!["sound".into(), "trigger:gift".into()],
             panel: String::new(),
+            properties: Vec::new(),
+            context_menu: Vec::new(),
         },
     ]
 }
@@ -1253,7 +1491,7 @@ mod tests {
         let zip = crate::zip_extract::write_zip_entries(&[
             (
                 "extension.json".into(),
-                br#"{"id":"dwda-game","name":"DWDA Game","version":"2.0","kind":"minigame","capabilities":["overlay","panel","sound","trigger:chat","hologram"],"entry":"game.html","panel":"panel.html","width":540,"height":960,"triggers":[{"event":"gift","gift":"Rose","min_coins":1,"sound":"ding"},{"event":"chat","sound":"pop.wav"},{"event":"bogus","sound":"x"}]}"#
+                br#"{"id":"dwda-game","name":"DWDA Game","version":"2.0","kind":"minigame","capabilities":["overlay","panel","sound","trigger:chat","hologram"],"entry":"game.html","panel":"panel.html","width":540,"height":960,"triggers":[{"event":"gift","gift":"Rose","min_coins":1,"sound":"ding"},{"event":"chat","sound":"pop.wav"},{"event":"bogus","sound":"x"}],"properties":[{"key":"judul","label":"Judul","type":"text","default":"Halo"},{"key":"volume","label":"Volume","type":"number","default":80,"min":0,"max":100},{"key":"aktif","label":"Aktif","type":"bool","default":true},{"key":"gaya","label":"Gaya","type":"select","default":"neon","options":["neon","gold"]},{"key":"judul","label":"Dupe","type":"text"},{"key":"rusak","label":"Rusak","type":"hologram"}],"context_menu":[{"id":"pengaturan","label":"Pengaturan","action":"properties"},{"id":"tes","label":"Tes","action":"test_overlay"},{"id":"jahat","label":"Jahat","action":"run_exe"}]}"#
                     .to_vec(),
             ),
             ("game.html".into(), b"<html>game</html>".to_vec()),
@@ -1272,14 +1510,23 @@ mod tests {
         assert!(installed.has_capability("sound"));
         assert!(installed.has_capability("hologram")); // future cap kept
         assert_eq!(installed.triggers.len(), 2); // bogus event dropped
+        // Properties schema: 4 valid fields, dupe + unknown type dropped.
+        assert_eq!(installed.properties.len(), 4);
+        assert!(installed.has_capability("properties"));
+        assert_eq!(installed.properties[2].kind, "boolean"); // bool alias
+        assert_eq!(installed.properties[3].options, vec!["neon", "gold"]);
+        // Context menu: known host actions kept, unknown dropped.
+        assert_eq!(installed.context_menu.len(), 2);
+        assert!(installed.has_capability("context_menu"));
         assert_eq!(installed.triggers[0].gift, "Rose");
         // Catalog accepts the unknown kind + capabilities verbatim.
         let plugins = parse_plugin_catalog(
-            br#"[{"id":"dwda-game","name":"DWDA Game","kind":"minigame","capabilities":["overlay","panel","sound","trigger:chat"],"url":"https://example.com/game.zip"}]"#,
+            br#"[{"id":"dwda-game","name":"DWDA Game","kind":"minigame","capabilities":["overlay","panel","sound","trigger:chat"],"url":"https://example.com/game.zip","settings":[{"key":"judul","label":"Judul","type":"text","default":"Halo"}]}]"#,
         )
         .unwrap();
         assert_eq!(plugins[0].kind, "minigame");
         assert_eq!(plugins[0].capabilities.len(), 4);
+        assert_eq!(plugins[0].properties.len(), 1); // settings alias
         // Old soundboard pack: capabilities inferred, no manifest caps.
         let zip = crate::zip_extract::write_zip_entries(&[
             (

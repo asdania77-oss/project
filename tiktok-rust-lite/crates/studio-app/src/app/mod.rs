@@ -315,6 +315,7 @@ impl eframe::App for StudioLiteApp {
             is_live: self.is_live,
             is_recording: self.is_recording,
             eco_mode: self.profile.eco_mode,
+            mode_adem: self.profile.mode_adem,
             fullscreen_game_foreground,
             busy_or_polling: self.qr_token.is_some()
                 || self.busy_label.is_some()
@@ -391,6 +392,9 @@ impl eframe::App for StudioLiteApp {
             } else if !self.is_live && !self.is_recording {
                 // Browser hit-test readbacks only feed editor auto-fit;
                 // offline idle does not need them four times a second.
+                1000
+            } else if self.profile.mode_adem && (self.is_live || self.is_recording) {
+                // Mode Adem: readback editor cukup 1x/detik saat live.
                 1000
             } else if self.profile.low_power_preview && (self.is_live || self.is_recording) {
                 500
