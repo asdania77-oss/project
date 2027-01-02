@@ -341,6 +341,15 @@ test('native capture chroma: any color spec, source match, capture page', () => 
     { id: 'screen:1:0', name: 'Screen 2', display_id: '222' },
   ];
   assert.equal(matchDesktopCaptureSource(sources, { hwnd: 0x1a2b }).name, 'Avatar');
+  // Real Electron ids on Windows carry the HWND decimal: window:<hwnd>:0.
+  const decimalSources = [
+    { id: 'window:6699:0', name: 'Muse' },
+    { id: 'window:1234:0', name: 'TikTok Rust Lite' },
+  ];
+  assert.equal(matchDesktopCaptureSource(decimalSources, { hwnd: 6699 }).name, 'Muse');
+  assert.equal(matchDesktopCaptureSource(decimalSources, { hwnd: '6699' }).name, 'Muse');
+  assert.equal(matchDesktopCaptureSource(decimalSources, { title: 'Muse — panggilan' }).name, 'Muse');
+  assert.equal(matchDesktopCaptureSource(decimalSources, { hwnd: 9999, title: 'tidak ada' }), null);
   assert.equal(matchDesktopCaptureSource(sources, { title: 'avatar' }).id, 'window:0x1a2b:0');
   assert.equal(matchDesktopCaptureSource(sources, { screen: true, displayId: '222' }).id, 'screen:1:0');
   assert.equal(matchDesktopCaptureSource(sources, { screen: true, index: 1 }).id, 'screen:1:0');

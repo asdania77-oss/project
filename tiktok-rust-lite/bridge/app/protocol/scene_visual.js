@@ -1150,14 +1150,29 @@ function matchDesktopCaptureSource(sources, want = {}) {
   const rawHwnd = String(want.hwnd ?? '').trim();
   const hwnd = /^0x[0-9a-f]+$/i.test(rawHwnd) ? parseInt(rawHwnd, 16) : Number(rawHwnd) || 0;
   if (hwnd > 0) {
-    const hex = '0x' + hwnd.toString(16);
-    const byHwnd = windows.find((s) => String(s?.id || '').toLowerCase().includes(':' + hex + ':'));
+    // Electron desktopCapturer ids on Windows embed the HWND as a
+    // DECIMAL segment (window:<hwnd>:0), not hex. Parse the segment
+    // numerically (decimal or 0x-prefixed) and compare values.
+    const byHwnd = windows.find((s) => {
+      const seg = String(s?.id || '').split(':')[1] || '';
+      const value = /^0x[0-9a-f]+$/i.test(seg) ? parseInt(seg, 16) : Number(seg) || 0;
+      return value === hwnd;
+    });
     if (byHwnd) return byHwnd;
   }
   const title = String(want.title || want.titleName || '').trim().toLowerCase();
   if (title) {
     const byTitle = windows.filter((s) => String(s?.name || '').trim().toLowerCase() === title);
     if (byTitle.length === 1) return byTitle[0];
+    if (byTitle.length > 1) return null;
+    // Window titles drift (app name suffixes, call state). Accept a
+    // unique containment match either way; ambiguous stays null so we
+    // never capture the wrong window.
+    const fuzzy = windows.filter((s) => {
+      const name = String(s?.name || '').trim().toLowerCase();
+      return name && (name.includes(title) || title.includes(name));
+    });
+    if (fuzzy.length === 1) return fuzzy[0];
   }
   return null;
 }
